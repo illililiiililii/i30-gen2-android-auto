@@ -263,4 +263,4 @@ Move-Item src/ce/tls_creds.h build/local-tls-fixtures/tls_creds.h.saved
 - 기본 AARE 프로필은 여전히 Enrolled CA/client/key와 pin 파일을 요구하며, USB/AOA/AAP/영상/입력/오디오 경로는 변경하지 않았다.
 - 실제 전화기·차량 검증은 하지 않았다. 필요하면 별도 승인 후 기본 AARE 이미지로만 진행한다.
 
-커밋 기록: (Phase 2 코드 커밋 후 이 줄에 SHA를 기록한다.)
+코드 커밋: `7fdafbe3cf8d44aaaf80e2fe05da2f398debe44e` (`feat: generate and verify local mTLS credentials`). 이 인계 기록은 별도 문서 커밋에 담는다. Phase 2는 여기서 종료하고, 추가 자격 증명 회전이나 실제 단말 시험은 하지 않는다.
