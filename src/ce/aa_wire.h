@@ -28,6 +28,8 @@ typedef struct I30Link {
     int (*write)(void *context, const uint8_t *buffer, unsigned size);
     /* Only installed while awaiting a new encrypted frame header. */
     void (*poll_read)(void *context, I30ReadPoll poll, void *poll_context);
+    /* Optional exact-read sizing for the plaintext version response. */
+    void (*set_read_size)(void *context, unsigned size);
 } I30Link;
 
 enum I30WireResult i30_wire_header(const uint8_t *data, unsigned size, I30FrameHeader *header);

@@ -77,7 +77,7 @@ _Static_assert(sizeof(UsbRequest) == 8, "USB setup packet size");
 enum { USB_IN = 0x80, USB_NO_WAIT = 0x100, USB_SHORT_TRANSFER_OK = 0x200, USB_BULK = 2,
        USB_MASS_STORAGE = 8, USB_VENDOR_CLASS = 0xff, USB_ADB_SUBCLASS = 0x42 };
 enum { USB_INTERFACE_COUNT_MAX = 32, USB_ENDPOINT_COUNT_MAX = 16 };
-enum { AA_VERSION_FRAME = 12, EVENT_ALREADY_EXISTS = 183, WAIT_TIMEOUT = 258 };
+enum { AA_VERSION_HEADER = 4, AA_VERSION_MIN_FRAME = 12, EVENT_ALREADY_EXISTS = 183, WAIT_TIMEOUT = 258 };
 enum { USB_VERSION_MS = 3000, USB_TLS_MS = 8000, USB_VIDEO_MS = 20000 };
 
 typedef struct UsbLink {
@@ -85,6 +85,7 @@ typedef struct UsbLink {
     CE_HANDLE stop, input, output, video;
     uint32_t start;
     unsigned offset, used, read_size, timeout;
+    void (*set_read_size)(void *, unsigned);
 #ifdef I30_NATIVE_TLS
     I30ReadPoll poll;
     void *poll_context;
@@ -263,7 +264,7 @@ static int read_link(void *opaque, uint8_t *data, unsigned capacity)
     }
     if (link->offset == link->used) {
         unsigned flags = USB_IN | USB_NO_WAIT;
-        if (link->read_size != AA_VERSION_FRAME)
+        if (link->read_size >= sizeof(link->staged))
             flags |= USB_SHORT_TRANSFER_OK;
         do {
             length = finish(link, link->api->bulk_transfer(link->input, 0, 0, flags, link->read_size,
@@ -292,6 +293,16 @@ static int read_link(void *opaque, uint8_t *data, unsigned capacity)
         data[i] = link->staged[link->offset + i];
     link->offset += count;
     return (int)count;
+}
+
+/* Version negotiation reads one framed response at a time. Keep the bulk
+ * transfer request exact so a longer response cannot leave a partial frame in
+ * the staged buffer and corrupt the first TLS read. */
+static void set_read_size(void *opaque, unsigned size)
+{
+    UsbLink *link = opaque;
+    if (size && size <= sizeof(link->staged))
+        link->read_size = size;
 }
 
 #ifdef I30_NATIVE_TLS
@@ -426,7 +437,7 @@ static int negotiate(UsbLink *link, CE_HANDLE device, const UsbInterface *interf
     const uint8_t *input = 0, *output = 0;
     uint16_t minor = 0;
     int success = 0;
-    I30Link wire = {link, read_link, write_link, 0};
+    I30Link wire = {link, read_link, write_link, 0, set_read_size};
     if (!bulk_pair(interface, &input, &output))
         return 0;
     link->input = link->api->open_pipe(device, input);
@@ -435,13 +446,13 @@ static int negotiate(UsbLink *link, CE_HANDLE device, const UsbInterface *interf
         if (link->output) {
             /* USBD owns attachment and removal separately from the AAP session result. */
             *accepted = 1;
-            success = i30_aa_negotiate_version(&wire, &minor) == I30_WIRE_OK && minor >= 6U;
+            success = i30_aa_negotiate_version(&wire, &minor) == I30_WIRE_OK;
+            link->read_size = sizeof(link->staged);
 #ifdef I30_NATIVE_TLS
             if (success) {
                 signal_status(I30_AA_VERSION);
                 link->start = GetTickCount();
                 link->timeout = USB_TLS_MS;
-                link->read_size = sizeof(link->staged);
                 link->video = 0;
                 wire.write = write_tls;
                 wire.poll_read = poll_read;
@@ -510,8 +521,9 @@ int USBDeviceAttach(CE_HANDLE device, const UsbFunctions *api, const UsbInterfac
     link.api = api;
     link.start = GetTickCount();
     link.timeout = USB_VERSION_MS;
-    link.read_size = AA_VERSION_FRAME;
+    link.read_size = AA_VERSION_HEADER;
     link.offset = link.used = 0;
+    link.set_read_size = 0;
 #ifdef I30_NATIVE_TLS
     link.poll = 0;
     link.resident = 0;

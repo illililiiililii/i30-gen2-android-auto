@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tracemalloc
 import unittest
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -16,7 +17,7 @@ from i30_receiver import schema
 from i30_receiver.mock import MockUsb, PORT, VirtualClock, mock_client, test_identity
 from i30_receiver.platform import DiagnosticSink, Platform, quiet
 from i30_receiver.probe import probe
-from i30_receiver.protocol import ProtocolSession, Stage, ctrl, version_request
+from i30_receiver.protocol import ProtocolSession, Stage, ctrl, version_request, version_response
 from i30_receiver.session import SessionManager, State
 from i30_receiver.tls import client_context
 from i30_receiver.transport import AoaTransport, InterfaceNotReady, Timeout
@@ -27,6 +28,49 @@ from i30_receiver.wire import (BULK, ENCRYPTED, FIRST, LAST, Frame, FrameReader,
 class WireTests(unittest.TestCase):
     def test_real_request_wire_vector(self):
         self.assertEqual(list(encode(version_request())), [bytes.fromhex("00 03 00 06 00 01 00 01 00 06")])
+
+    def test_version_response_lengths_status_and_options(self):
+        base = bytes.fromhex("00 01 00 07 00 00")
+        options = bytes.fromhex("0a0d0a0b08c03e10e80718c8012005")
+
+        def response(payload):
+            return Message(0, 0, ctrl("VERSION_RESPONSE"), payload)
+
+        self.assertEqual(version_response(response(base)), (1, 7))
+        self.assertEqual(version_response(response(base[:2] + b"\x00\x06" + base[4:])), (1, 6))
+        self.assertEqual(version_response(response(base + options)), (1, 7))
+        bad = {
+            "truncated": base[:5],
+            "overlength": base + b"\x0a\x40" + bytes(63),
+            "failure status": base[:4] + b"\x00\x01",
+            "unsupported major": b"\x00\x02" + base[2:],
+            "unsupported minor": base[:4] + b"\x00\x08\x00\x00",
+            "unknown option": base + b"\x12\x00",
+            "truncated option": base + b"\x0a\x05\x08\x01",
+        }
+        for name, payload in bad.items():
+            with self.subTest(name=name), self.assertRaises(ProtocolError):
+                version_response(response(payload))
+
+    def test_extended_version_response_keeps_next_frame_boundary(self):
+        base = bytes.fromhex("00 01 00 07 00 00")
+        options = bytes.fromhex("0a0d0a0b08c03e10e80718c8012005")
+        message = Message(0, 0, ctrl("VERSION_RESPONSE"), base + options)
+        wire = b"".join(encode(message)) + bytes.fromhex("00 03 00 01 ff")
+        frames = list(FrameReader().feed(wire))
+        self.assertEqual([frame.payload for frame in frames],
+                         [b"\x00\x02" + base + options, b"\xff"])
+
+        tls = Mock(handshake=lambda *_: b"", ready=False)
+        receiver = ProtocolSession(lambda *_: None, lambda: tls, Platform(),
+                                   DiagnosticSink(quiet), lambda *_: None)
+        receiver.feed(b"".join(encode(message)))
+        self.assertEqual(receiver.stage, Stage.TLS)
+
+        receiver = ProtocolSession(lambda *_: None, lambda: self.fail("unexpected TLS start"),
+                                   Platform(), DiagnosticSink(quiet), lambda *_: None)
+        with self.assertRaisesRegex(ProtocolError, "single frame"):
+            receiver.feed(b"".join(encode(Message(0, 0, ctrl("VERSION_RESPONSE"), base), fragment_size=2)))
 
     def test_interleaved_channels_and_one_byte_reads(self):
         a = Message(3, 0, 0x8000, b"abcdef")

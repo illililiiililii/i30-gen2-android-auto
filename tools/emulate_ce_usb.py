@@ -155,6 +155,8 @@ class UsbClient(Machine):
         self.next_transfer = 0x80000
         self.wire_writes = []
         self.debug = []
+        self.version_header_sent = False
+        self.version_body_sent = False
         self.kind = 'mtp' if case in ('switch', 'storage', 'unsupported') else 'accessory'
         self.interfaces = RAM + 0x2000
         self.device = RAM + 0x400
@@ -203,11 +205,32 @@ class UsbClient(Machine):
         elif case == 'missing-bulk':
             endpoint_sets = [[endpoints[0], bytes((7, 5, 0x01, 3, 0, 2, 0))]]
 
+        self.version_frame = self.build_version_frame(case)
         self.load_descriptors(desc, interfaces, selected, endpoint_sets)
         if case == 'malformed-interface':
             self.cpu.mem_write(self.interfaces + 5, bytes((8,)))
         elif case == 'malformed-endpoint':
             self.put(self.endpoint + 4, 19)
+
+    @staticmethod
+    def build_version_frame(case):
+        frame = bytearray(bytes.fromhex('00 03 00 08 00 02 00 01 00 07 00 00'))
+        if case == 'version-options':
+            options = bytes.fromhex('0a0d0a0b08c03e10e80718c8012005')
+            frame[2:4] = (len(frame) - 4 + len(options)).to_bytes(2, 'big')
+            frame.extend(options)
+        elif case == 'version-short':
+            frame = bytearray(bytes.fromhex('00 03 00 05 00 02 00 01 00 07'))
+        elif case == 'version-overlength':
+            frame[2:4] = (8 + 65).to_bytes(2, 'big')
+            frame.extend(b'\x0a\x40' + b'\0' * 63)
+        elif case == 'version-status':
+            frame[10:12] = b'\x00\x01'
+        elif case == 'version-unsupported':
+            frame[6:8] = b'\x00\x02'
+        elif case == 'version-old-minor':
+            frame[8:10] = b'\x00\x05'
+        return bytes(frame)
 
     def load_descriptors(self, device, interfaces, selected, endpoint_sets):
         assert 0 < len(interfaces) <= 32 and 0 <= selected < len(interfaces)
@@ -307,11 +330,19 @@ class UsbClient(Machine):
     def bulk(self, pipe, callback, context, flag, size, data, pa):
         assert not callback and not context and not pa
         if flag & 0x80:
-            assert pipe == self.expected_input and size == 12
+            assert pipe == self.expected_input
             if self.case == 'version-disconnect':
                 return 0
-            frame = bytes.fromhex('00 03 00 08 00 02 00 01 00 07 00 00')
-            self.cpu.mem_write(data, frame)
+            if not self.version_header_sent:
+                assert size == 4
+                self.cpu.mem_write(data, self.version_frame[:4])
+                self.version_header_sent = True
+            elif not self.version_body_sent:
+                assert size == len(self.version_frame) - 4
+                self.cpu.mem_write(data, self.version_frame[4:])
+                self.version_body_sent = True
+            else:
+                raise AssertionError('Unexpected bulk read after the version response')
         else:
             assert pipe == self.expected_output
             self.wire_writes.append(bytes(self.cpu.mem_read(data, size)).hex())
@@ -659,7 +690,7 @@ class TlsUsbClient(UsbClient):
         return 0 if transfer == self.stalled_transfer else super().complete(transfer)
 
     def bulk(self, pipe, callback, context, flag, size, data, pa):
-        if ((flag & 0x80 and size == 12) or (not flag & 0x80 and not self.wire_writes)):
+        if ((flag & 0x80 and not self.version_body_sent) or (not flag & 0x80 and not self.wire_writes)):
             return super().bulk(pipe, callback, context, flag, size, data, pa)
         if flag & 0x80:
             assert (pipe, size, flag) == (0x81, 512, 0x380)
@@ -726,6 +757,7 @@ class NativeUsbStress(TlsUsbClient):
         for queue in (self.pending, self.received, self.signaled, self.debug, self.wire_writes,
                       self.touch_reports, self.frame_times):
             queue.clear()
+        self.version_header_sent = self.version_body_sent = False
         self.gesture_index = self.projected = self.video_acks = self.peak_bytes = 0
         self.services = self.peer_error = None
         self.authenticated = self.closed_gracefully = self.input_bound = self.goodbye_sent = False
@@ -1955,15 +1987,17 @@ def main():
     usb_cases = ('switch', 'version', 'not-armed', 'storage', 'unsupported', 'wrong-interface',
                  'second-pipe-fails', 'timeout', 'version-disconnect', 'pid-2d04', 'pid-2d05',
                  'audio-only', 'adb-first', 'extra-endpoints', 'missing-bulk', 'malformed-interface',
-                 'malformed-endpoint', 'unrelated-vendor')
+                 'malformed-endpoint', 'unrelated-vendor', 'version-options', 'version-short',
+                 'version-overlength', 'version-status', 'version-unsupported', 'version-old-minor')
     client = {case: UsbClient(args.artifacts / 'i30usb.dll', case).attach() for case in usb_cases}
     assert client['switch']['accepted'] and client['switch']['controls'] == [51, 52, 52, 52, 52, 53]
     assert client['version']['accepted'] and client['version']['signals'] == ['Switch', 'Ready']
     assert client['version']['inputs'] == ['00030006000100010006']
-    for case in ('pid-2d04', 'pid-2d05', 'adb-first', 'extra-endpoints'):
+    for case in ('pid-2d04', 'pid-2d05', 'adb-first', 'extra-endpoints', 'version-options'):
         assert client[case]['accepted'] and client[case]['signals'] == ['Switch', 'Ready'], case
         assert client[case]['opened'] == [0x81, 0x01], case
-    for case in ('timeout', 'version-disconnect'):
+    for case in ('timeout', 'version-disconnect', 'version-short', 'version-overlength',
+                 'version-status', 'version-unsupported', 'version-old-minor'):
         assert client[case]['accepted'] and client[case]['signals'] == ['Switch', 'Failure'], case
     assert all(not client[case]['accepted'] for case in ('not-armed', 'storage', 'unsupported',
                                                         'wrong-interface', 'second-pipe-fails',
