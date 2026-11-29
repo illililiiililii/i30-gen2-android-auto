@@ -1203,6 +1203,71 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
         return report
 
 
+def local_mtls_context(openssl, certificate, key, ca, cipher):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+    context.load_verify_locations(cafile=ca)
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1_2
+    context.set_ciphers(cipher)
+    return context
+
+
+def test_local_mtls(path, openssl, fixtures):
+    """Exercise the opt-in ARM profile against throwaway locally generated credentials."""
+    sys.path.insert(0, str(FORMAT.parents[2] / 'src'))
+    abi = json.loads(path.with_name('abi.json').read_text(encoding='utf-8'))[path.name]
+    assert abi.get('local_mtls_test') is True, abi
+    assert sha256(path.read_bytes()).hexdigest() == abi['sha256']
+    cipher = 'ECDHE-RSA-AES128-GCM-SHA256'
+    files = {'i30-aare.opt': b'1\n'}
+    client_der = (fixtures / 'client.der').read_bytes()
+    client_pin = sha256(client_der).hexdigest()
+
+    good_context = local_mtls_context(openssl, fixtures / 'server.pem',
+                                      fixtures / 'server-key.pem', fixtures / 'ca.pem', cipher)
+    good = TlsUsbClient(path, files, good_context)
+    result = good.attach()
+    assert good.authenticated and good.closed_gracefully and not good.services.channels, result
+    assert result['debug'][-1] == 'i30 CE authenticated service discovery completed.', result
+    assert 'i30 CE TLS profile: LOCAL_MTLS_TEST.' in result['debug'], result
+    assert good.peer.cipher() == (cipher, 'TLSv1.2', 128), good.peer.cipher()
+    peer_cert = good.peer.getpeercert(binary_form=True)
+    assert peer_cert is not None and sha256(peer_cert).hexdigest() == client_pin, result
+    assert f'i30 CE TLS sent leaf SHA-256: {client_pin}' in result['debug'], result
+    assert 'i30 CE TLS trust CA missing, unreadable or invalid.' not in result['debug'], result
+    report = {'profile': 'LOCAL_MTLS_TEST',
+              'mutual_tls': result['debug'][-1],
+              'negotiated_cipher': cipher,
+              'client_leaf_sha256': client_pin,
+              'media_channels': len(good.services.channels),
+              'graceful_close': good.closed_gracefully,
+              'enrolled_credential_files_required': False}
+
+    wrong_server_context = local_mtls_context(openssl, fixtures / 'other-server.pem',
+                                              fixtures / 'other-server-key.pem', fixtures / 'ca.pem', cipher)
+    wrong_server = TlsUsbClient(path, files, wrong_server_context)
+    result = wrong_server.attach()
+    assert not wrong_server.authenticated, result
+    guest_errors = [entry for entry in result['debug'] if entry.startswith('i30 CE TLS BearSSL error:') or
+                    entry.startswith('i30 CE TLS local test BearSSL error:')]
+    assert guest_errors, result
+    report['wrong_server_public_key'] = {'authenticated': wrong_server.authenticated,
+                                         'peer_error': wrong_server.peer_error,
+                                         'guest_error': guest_errors[-1]}
+
+    reject_context = local_mtls_context(openssl, fixtures / 'server.pem',
+                                        fixtures / 'server-key.pem', fixtures / 'reject-ca.pem', cipher)
+    rejected_client = TlsUsbClient(path, files, reject_context)
+    result = rejected_client.attach()
+    assert not rejected_client.authenticated, result
+    assert rejected_client.peer_error == 'TLSV1_ALERT_UNKNOWN_CA' or any(
+        'i30 CE TLS peer fatal alert: 48' in entry for entry in result['debug']), result
+    report['client_certificate_rejected'] = {'authenticated': rejected_client.authenticated,
+                                             'peer_error': rejected_client.peer_error}
+    return report
+
+
 class Settings(Machine):
     KEY_SUFFIX = r'\I30AA_GD13MY_061_USB_1'
 
@@ -1892,6 +1957,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('artifacts', type=Path)
     parser.add_argument('--tls-openssl', type=Path, help='Exercise the native TLS build with an ephemeral test identity')
+    parser.add_argument('--local-mtls-test', type=Path,
+                        help='Exercise an isolated local mTLS profile with generated throwaway credentials')
     parser.add_argument('--projection', action='store_true', help='Run the native USB-to-GDI video and preemption test')
     parser.add_argument('--stress-rounds', type=int, default=0, help='Repeat full ARM projection and resource cleanup')
     parser.add_argument('--continuous-seconds', type=int, default=0, help='Run a nominal-length ARM video stream')
@@ -1907,22 +1974,28 @@ def main():
     args = parser.parse_args()
     if not args.tls_openssl and (args.stress_rounds or args.continuous_seconds):
         parser.error('ARM stress and continuous video require --tls-openssl')
+    if args.local_mtls_test and not args.tls_openssl:
+        parser.error('--local-mtls-test requires --tls-openssl')
+    if args.local_mtls_test and (args.stress_rounds or args.continuous_seconds):
+        parser.error('--local-mtls-test cannot be combined with stress or continuous video')
     if args.stress_rounds < 0 or args.continuous_seconds < 0:
         parser.error('Test lengths cannot be negative')
     if (args.continuous_progress or args.motion_pattern or args.profile_video or
             args.profile_h264_functions) and not args.continuous_seconds:
         parser.error('Video options require --continuous-seconds')
-    client = {case: UsbClient(args.artifacts / 'i30usb.dll', case).attach()
-              for case in ('switch', 'version', 'not-armed', 'storage', 'unsupported', 'wrong-interface',
-                           'second-pipe-fails', 'timeout', 'version-disconnect')}
-    assert client['switch']['accepted'] and client['switch']['controls'] == [51, 52, 52, 52, 52, 53]
-    assert client['version']['accepted'] and client['version']['signals'] == ['Switch', 'Ready']
-    assert client['version']['inputs'] == ['00030006000100010006']
-    for case in ('timeout', 'version-disconnect'):
-        assert client[case]['accepted'] and client[case]['signals'] == ['Switch', 'Failure']
-    assert all(not client[case]['accepted'] for case in ('not-armed', 'storage', 'unsupported', 'wrong-interface',
-                                                        'second-pipe-fails'))
-    assert client['timeout']['wait_ms'] == 3000 and client['timeout']['closed_transfers'] == 1
+    client = {}
+    if not args.local_mtls_test:
+        client = {case: UsbClient(args.artifacts / 'i30usb.dll', case).attach()
+                  for case in ('switch', 'version', 'not-armed', 'storage', 'unsupported', 'wrong-interface',
+                               'second-pipe-fails', 'timeout', 'version-disconnect')}
+        assert client['switch']['accepted'] and client['switch']['controls'] == [51, 52, 52, 52, 52, 53]
+        assert client['version']['accepted'] and client['version']['signals'] == ['Switch', 'Ready']
+        assert client['version']['inputs'] == ['00030006000100010006']
+        for case in ('timeout', 'version-disconnect'):
+            assert client[case]['accepted'] and client[case]['signals'] == ['Switch', 'Failure']
+        assert all(not client[case]['accepted'] for case in ('not-armed', 'storage', 'unsupported', 'wrong-interface',
+                                                            'second-pipe-fails'))
+        assert client['timeout']['wait_ms'] == 3000 and client['timeout']['closed_transfers'] == 1
     settings = {case: Settings(args.artifacts / 'i30aa.exe', case).start()
                 for case in ('version-ok', 'version-failed', 'timeout', 'no-accessory-reenumeration', 'usb-auto', 'wake',
                              'cancel', 'missing-driver', 'already-running', 'create-failure', 'write-failure',
@@ -1954,7 +2027,10 @@ def main():
     assert owners == {'owner-current': 0x1234abcd, 'owner-replaced': None}
     report = {'method': 'Relocated ARM PE with WinCE USB and coredll API doubles',
               'client': client, 'settings': settings, 'preferences': preferences, 'projection_owner': owners}
-    if args.tls_openssl:
+    if args.local_mtls_test:
+        report['local_mtls_test'] = test_local_mtls(args.artifacts / 'i30usb.dll', args.tls_openssl,
+                                                    args.local_mtls_test)
+    elif args.tls_openssl:
         report['native_tls'] = test_tls(args.artifacts / 'i30usb.dll', args.tls_openssl, args.projection,
                                         args.reject_rgb565)
     if args.stress_rounds:

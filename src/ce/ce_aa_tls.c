@@ -102,6 +102,12 @@ typedef struct Session {
     unsigned dn_size, fragment_remaining, message_remaining;
 } Session;
 
+#if I30_LOCAL_MTLS_TEST
+/* The selected profile calls configure_local_test(); keep the default helper
+   compiled without changing its body or losing -Wunused-function coverage. */
+static const CE_WCHAR *configure(Session *s, CE_HANDLE ca_file) __attribute__((unused));
+#endif
+
 typedef struct Der {
     const uint8_t *bytes;
     size_t length;
