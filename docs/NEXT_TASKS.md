@@ -1,6 +1,11 @@
 # 다음 작업
 
-AARE 프로젝트의 다음 작업은 순정 지도 자원과 순정 영상 출력이다. 실제 차량 기록은 별도 안전 검증 전 금지한다.
+**우선 순위 변경(2026-11-29 사용자 지시):** 아래 기존 로드맵(순정 지도 자원, UYVY/DSP)보다 먼저 연결 안정화와 티맵 화면을 다룬다. 완료된 빌드·인증서 연구·오류 16 조사·과거 환경 복원은 반복하지 않는다. [작업 카드](testing/AARE_CONNECT_STABILITY_TASK.md), [검증 기록](testing/AARE_CONNECT_STABILITY_VERIFICATION_20261129.md).
+
+1. **사용자 승인 대기**: 연결 안정화 이미지 `build/connect-stability-20261129/gd13my-connect-stability.img`로 실폰 재연결, 시동 OFF→ON, 앱 목록/터치, 후방카메라 시험을 진행할지 승인을 받는다. 승인 전에는 요청하지 않는다. 기존 성공 이미지와 상태 DB는 그대로 보존한다.
+2. **티맵 증상 원인 확정**: 실폰/가상폰 같은 세션에서 discovery 지오메트리, `0x8009`/`0x800A` 트래픽, GD13MY 실제 safe area(픽셀), 터치 좌표 기준을 함께 캡처한다. 측정값이 나온 뒤에만 `--ui-config-content`/`--ui-config-stable` 인셋을 정하고 단일 변수 이미지로 재검증한다. 임의 좌표·DPI·인셋으로 해결을 보고하지 않는다. UiConfig 와이어 경로 자체는 이미 ARM/API와 가상폰에서 검증됐다.
+
+기존 로드맵은 위 두 항목의 승인·측정 이후에 진행한다. 실제 차량 기록은 별도 안전 검증 전 금지한다.
 
 1. 순정 WinCE에서 프로세스·스레드 CPU와 힙·핸들 계측을 확보한다. 같은 지도 상태에서 협력적 렌더링 일시 중지 후보를 찾은 뒤 A/B를 비교한다. 지도 종료 C는 독립 투사와 복구 계약이 확보되면 검토한다. [A 기준 및 의존성](testing/AARE_STOCK_RESOURCE_BASELINE.md)
 2. HAL이 UYVY를 광고한다. 800×480 표면의 Create·Lock 결과와 Flip 완료, 후방카메라의 점유 반환을 실제 드라이버에서 확인한 뒤 선택형 출력에 연결한다. CE6 호출 계약과 실패 처리는 별도 명세를 따른다. [출력 근거 및 ARM 비교](testing/AARE_STOCK_RESOURCE_BASELINE.md#hal과-arm-성능-대조), [UYVY 구현 명세](android-auto/aare/UYVY_DIRECTDRAW_IMPLEMENTATION_SPEC.md)

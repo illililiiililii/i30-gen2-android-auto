@@ -13,7 +13,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from gd13my_disk_state import persistent_diska
 from gd13my_guest_clock import UTC_PLACEHOLDER
 from gd13my_mmio import MicomCdp, OmapUart, ReadOnlyHsMmc
-from view_gd13my import AppPartitionOverlay, NAVIGATION_MENU_ACK, USB_TEST_READY, USB_TEST_SUCCESS, WindowedRun
+from view_gd13my import (
+    AppPartitionOverlay, NAVIGATION_MENU_ACK, PROJECTION_RELEASED, USB_RECOVERY_LIMIT,
+    USB_SESSION_READY, USB_TEST_READY, USB_TEST_SUCCESS, WindowedRun,
+)
 
 
 class Gd13myWindowInputTests(unittest.TestCase):
@@ -24,6 +27,7 @@ class Gd13myWindowInputTests(unittest.TestCase):
         self.run.menu_button.set()
         self.run.menu_sent = None
         self.run.menu_slow = False
+        self.run.usb_recovery_attempts = 0
         self.run.navigation_ready = False
         self.run.messages = SimpleQueue()
         self.run.micom = MicomCdp(OmapUart())
@@ -101,6 +105,37 @@ class Gd13myWindowInputTests(unittest.TestCase):
         self.run.service_usb_test()
         self.run.phone_port.reconnect.assert_called_once_with()
         self.run.phone_port.take_projection_link.assert_called_once_with()
+
+    def test_unexpected_projection_release_rearms_usb_with_bounded_retries(self):
+        self.run.phone_port = Mock()
+        self.run.projection = Mock(running=True)
+        self.run.projection.stop = Event()
+        self.run.usb_test_offset = 0
+        for attempt in range(1, USB_RECOVERY_LIMIT + 1):
+            self.run.uart.output.extend(PROJECTION_RELEASED)
+            self.run.service_usb_test()
+            self.assertEqual(self.run.usb_recovery_attempts, attempt)
+        self.assertEqual(self.run.phone_port.reconnect.call_count, USB_RECOVERY_LIMIT)
+        self.run.uart.output.extend(PROJECTION_RELEASED)
+        self.run.service_usb_test()
+        self.assertEqual(self.run.phone_port.reconnect.call_count, USB_RECOVERY_LIMIT)
+        self.run.uart.output.extend(USB_SESSION_READY)
+        self.run.service_usb_test()
+        self.assertEqual(self.run.usb_recovery_attempts, 0)
+        self.run.uart.output.extend(PROJECTION_RELEASED)
+        self.run.service_usb_test()
+        self.assertEqual(self.run.phone_port.reconnect.call_count, USB_RECOVERY_LIMIT + 1)
+
+    def test_user_requested_projection_stop_does_not_rearm_usb(self):
+        self.run.phone_port = Mock()
+        self.run.projection = Mock(running=True)
+        self.run.projection.stop = Event()
+        self.run.projection.stop.set()
+        self.run.usb_test_offset = 0
+        self.run.uart.output.extend(PROJECTION_RELEASED)
+        self.run.service_usb_test()
+        self.run.phone_port.reconnect.assert_not_called()
+        self.assertEqual(self.run.usb_recovery_attempts, 0)
 
 
 class Gd13myDiskStateTests(unittest.TestCase):

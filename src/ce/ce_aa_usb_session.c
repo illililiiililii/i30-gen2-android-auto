@@ -42,7 +42,7 @@ static CE_HANDLE new_event(const CE_WCHAR *name)
     return event;
 }
 
-static int register_clients(unsigned *installed)
+static int register_clients(uint32_t *created)
 {
     for (unsigned i = 0; i < sizeof(client_keys) / sizeof(client_keys[0]); ++i) {
         CE_HANDLE key;
@@ -50,13 +50,16 @@ static int register_clients(unsigned *installed)
         int status = RegCreateKeyExW(HKLM, client_keys[i], 0, 0, 0, 0, 0, &key, &disposition);
         if (status)
             return 0;
-        if (disposition == REG_CREATED_NEW_KEY) {
-            ++*installed;
-            if (i)
-                status = RegSetValueExW(key, L"DLL", 0, REG_SZ, I30_AA_DRIVER_PATH, sizeof(I30_AA_DRIVER_PATH));
-        }
+        /* A listener that exited abnormally can leave our keys behind. Reuse
+         * them instead of refusing every later attach. Remember exactly which
+         * keys this run created; a count cannot express a gap in the list. */
+        if (disposition == REG_CREATED_NEW_KEY)
+            *created |= 1U << i;
+        if (i)
+            status = RegSetValueExW(key, L"DLL", 0, REG_SZ, I30_AA_DRIVER_PATH,
+                                    sizeof(I30_AA_DRIVER_PATH));
         RegCloseKey(key);
-        if (disposition != REG_CREATED_NEW_KEY || status)
+        if (status)
             return 0;
     }
     return 1;
@@ -103,7 +106,7 @@ static const CE_WCHAR *listen(enum I30UsbListenMode mode, CE_HANDLE cancel,
     const CE_WCHAR *message = L"Could not create the USB test session.";
     const int automatic = mode == I30_USB_AUTOSTART;
     const uint32_t wait_ms = automatic ? 1000 : 35000;
-    unsigned installed = 0;
+    uint32_t created = 0;
     int clean = 1;
     gate = new_event(I30_AA_GATE);
     if (!gate)
@@ -126,7 +129,7 @@ static const CE_WCHAR *listen(enum I30UsbListenMode mode, CE_HANDLE cancel,
     if (switching && signals[0] && signals[1] &&
         (!report || (cancel && opened == sizeof(phase_names) / sizeof(phase_names[0])))) {
         message = L"Could not register the USB test driver.";
-        if (register_clients(&installed)) {
+        if (register_clients(&created)) {
             OutputDebugStringW(L"i30 USB attach ready. Connect Samsung phone.\r\n");
             if (report) {
                 wait_for_projection(events, report, context);
@@ -165,8 +168,11 @@ static const CE_WCHAR *listen(enum I30UsbListenMode mode, CE_HANDLE cancel,
         }
     }
     SetEvent(gate);
-    while (installed)
-        clean = (RegDeleteKeyW(HKLM, client_keys[--installed]) == 0) && clean;
+    for (unsigned i = sizeof(client_keys) / sizeof(client_keys[0]); i; ) {
+        --i;
+        if (created & (1U << i))
+            clean = (RegDeleteKeyW(HKLM, client_keys[i]) == 0) && clean;
+    }
     if (!clean)
         message = L"USB test ended, but the temporary driver registration could not be removed.";
     while (opened)

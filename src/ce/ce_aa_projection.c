@@ -3,6 +3,9 @@
 
 #include "ce_aa_video.h"
 #include "ce_aa_native_win.h"
+#ifdef I30_UI_CONFIG_EXPERIMENT
+#include "ce_aa_uiconfig.h"
+#endif
 
 CE_HANDLE GetForegroundWindow(void);
 CE_HANDLE GetDC(CE_HANDLE);
@@ -26,6 +29,10 @@ static int automatic_render_pending(void)
 enum { VIDEO_CHANNEL = I30_PROJECTION_VIDEO_CHANNEL, CONTROL = 4, H264_BASELINE = 3 };
 enum { OPEN = 7, CLOSE = 9, PING = 11, GOODBYE = 15, AUDIO_FOCUS_REQUEST = 18 };
 enum { DATA = 0, CODEC = 1, SETUP = 0x8000, START = 0x8001, STOP = 0x8002, FOCUS = 0x8007 };
+#ifdef I30_UI_CONFIG_EXPERIMENT
+/* 0x8009 is HU->phone; a phone sending it here is ignored, never fatal. */
+enum { UPDATE_UI_CONFIG_REQUEST = 0x8009, UPDATE_UI_CONFIG_REPLY = 0x800A };
+#endif
 enum { PROJECTED = 1, NATIVE = 2, PROJECTED_NO_INPUT = 4 };
 enum VideoState { ADVERTISED, OPENED, CONFIGURED, STREAMING };
 enum { INPUT_CHANNEL = I30_PROJECTION_INPUT_CHANNEL, INPUT_REPORT = 0x8001, KEY_BINDING = 0x8002,
@@ -43,6 +50,10 @@ typedef struct Projection {
     unsigned x, y, touch_timeouts;
     uint32_t next_poll, last_tick;
     uint64_t touch_time;
+#ifdef I30_UI_CONFIG_EXPERIMENT
+    int ui_config_requested;
+    I30UiConfig ui_config_reply;
+#endif
 } Projection;
 
 static void report_rejected_message(unsigned channel, unsigned flags, unsigned code)
@@ -344,6 +355,33 @@ static int input_message(Projection *video, unsigned flags, unsigned code, const
     return wire->send(wire->context, INPUT_CHANNEL, 0, reply, (unsigned)(end - reply));
 }
 
+#ifdef I30_UI_CONFIG_EXPERIMENT
+static int send_ui_config_request(const I30SecureChannel *wire, Projection *video)
+{
+    uint8_t message[128];
+    I30UiConfig config;
+    unsigned size;
+    i30_uiconfig_experiment_default(&config);
+    size = i30_uiconfig_encode(message, sizeof(message), UPDATE_UI_CONFIG_REQUEST, &config);
+    if (!size || !wire->send(wire->context, VIDEO_CHANNEL, 0, message, size))
+        return 0;
+    video->ui_config_requested = 1;
+    OutputDebugStringW(L"i30 CE UI config update request sent.\r\n");
+    return 1;
+}
+
+static void receive_ui_config_reply(Projection *video, const uint8_t *message, unsigned length)
+{
+    if (length < 2 || message[0] != (unsigned)(UPDATE_UI_CONFIG_REPLY >> 8) ||
+        message[1] != (unsigned)(UPDATE_UI_CONFIG_REPLY & 255U) ||
+        !i30_uiconfig_decode(message + 2, length - 2, &video->ui_config_reply)) {
+        OutputDebugStringW(L"i30 CE UI config update reply rejected.\r\n");
+        return;
+    }
+    OutputDebugStringW(L"i30 CE UI config update reply received.\r\n");
+}
+#endif
+
 static int control(const I30SecureChannel *wire, Projection *video, unsigned code,
                    uint8_t *message, unsigned length)
 {
@@ -397,6 +435,16 @@ static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
     uint32_t one = 0, two = 0;
     if (code == DATA || code == CODEC)
         return paint_packet(wire, video, code, message, length);
+#ifdef I30_UI_CONFIG_EXPERIMENT
+    /* A request in this direction is a peer mistake, not a reason to end a
+     * healthy projection. The reply is the phone's answer to our request. */
+    if (code == UPDATE_UI_CONFIG_REQUEST)
+        return 1;
+    if (code == UPDATE_UI_CONFIG_REPLY) {
+        receive_ui_config_reply(video, message, length);
+        return 1;
+    }
+#endif
     int present = fields(message + 2, length - 2, &one, &two);
     if (present < 0 || video->state == ADVERTISED)
         return 0;
@@ -413,11 +461,16 @@ static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
         if (present != 3 || (one & 0x80000000U) || two || video->state != CONFIGURED)
             return 0;
         video->decoder = i30_video_open();
+        if (!video->decoder)
+            return 0;
         video->session = one;
         video->state = STREAMING;
-        if (video->decoder)
-            OutputDebugStringW(L"i30 CE H.264 video stream started.\r\n");
-        return video->decoder != 0;
+        OutputDebugStringW(L"i30 CE H.264 video stream started.\r\n");
+#ifdef I30_UI_CONFIG_EXPERIMENT
+        if (!video->ui_config_requested && !send_ui_config_request(wire, video))
+            return 0;
+#endif
+        return 1;
     case STOP:
         reset_video(video);
         video->state = OPENED;

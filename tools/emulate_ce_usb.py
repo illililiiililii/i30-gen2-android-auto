@@ -34,6 +34,12 @@ def artifact_video_format(path):
     return abi.get(path.name, {}).get('video_format', 'bgra')
 
 
+def artifact_ui_config_experiment(path):
+    """Opt-in UiConfig wire experiment recorded in the CE build report."""
+    abi = json.loads(path.with_name('abi.json').read_text(encoding='utf-8'))
+    return bool(abi.get(path.name, {}).get('ui_config_experiment', False))
+
+
 def artifact_aoa_manufacturer(path):
     """Read the build-time AOA manufacturer from the ABI report; older artifacts use i30 Research."""
     abi = json.loads(path.with_name('abi.json').read_text(encoding='utf-8'))
@@ -317,6 +323,9 @@ class TlsUsbClient(UsbClient):
                  video_deadline=False, handshake_reply=None, interleave_control=False):
         super().__init__(path, 'version')
         self.rgb565 = artifact_video_format(path) == 'rgb565'
+        self.ui_config_experiment = artifact_ui_config_experiment(path)
+        self.ui_config_requests = []
+        self.ui_config_replies = []
         self.rejected_rgb565 = False
         self.blit_times = []
         self.files = files
@@ -427,6 +436,11 @@ class TlsUsbClient(UsbClient):
             self.ms += 1000  # Video begins past the original shared eight-second deadline.
             self.service_frame(b'\x80\x01\x08\x23\x10\x00', 3)
             self.service_frame(b'\x80\x07\x10\x01', 3)
+        elif code == 0x8009:
+            assert self.ui_config_experiment
+            self.ui_config_requests.append(message[2:])
+            self.service_frame(b'\x80\x0a' + message[2:], 3)
+            self.ui_config_replies.append(message[2:])
         elif code == 0x8008:
             assert flags == 11
             focus, unsolicited = message[3], message[5]
@@ -1171,6 +1185,11 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
                 assert projected.ms >= 8900
                 assert projected.focus_history == ([(1, 0), (2, 1), (1, 1)] if preempt else [(1, 0)])
                 assert 'i30 CE projection frame presented.' in result['debug']
+                if projected.ui_config_experiment:
+                    assert projected.ui_config_requests and projected.ui_config_replies, result
+                    if mode == 'video':
+                        report['ui_config'] = {'requests': len(projected.ui_config_requests),
+                                               'replies': len(projected.ui_config_replies)}
                 report[mode] = result['debug'][2:]
             if reject_rgb565:
                 assert artifact_video_format(path) == 'rgb565', 'fallback fixture requires an RGB565 build'
@@ -1369,13 +1388,13 @@ class Settings(Machine):
     def RegCreateKeyExW(self, root, path, reserved, class_name, options, access, security, output, disposition):
         assert root == 0x80000002 and not any((reserved, class_name, options, access, security))
         key = self.text(path)
-        assert key == self.keys[len(self.registrations)] and not self.handles
+        assert key == self.keys[len(self.values)] and not self.handles
         if self.case == 'create-failure' and key == self.keys[-1]:
             return 5
         exists = self.case == 'existing-key' and key == self.keys[2]
+        self.values[key] = None
         if not exists:
             self.registrations.append(key)
-            self.values[key] = None
         handle = 100 + self.keys.index(key)
         self.handles[handle] = key
         self.put(output, handle)
@@ -1433,7 +1452,10 @@ class Settings(Machine):
     def start(self):
         assert not self.run(self.pe.OPTIONAL_HEADER.AddressOfEntryPoint)
         assert self.removed == list(reversed(self.registrations))
-        assert not self.values and not self.handles
+        # Keys left by an earlier abnormal exit stay registered; only this run's
+        # keys are removed. The DLL value is refreshed so the stale key is usable.
+        leftover = {self.keys[2]} if self.case == 'existing-key' else set()
+        assert set(self.values) <= leftover and not self.handles
         return {'registrations': self.registrations, 'registered_then_removed': self.removed,
                 'result': self.messages[-1] if self.messages else 'skipped', 'status_resets': self.resets,
                 'files': sorted(self.files)}
@@ -1909,7 +1931,9 @@ def main():
     assert 'No supported phone' in settings['timeout']['result']
     assert len(settings['create-failure']['registrations']) == 3
     assert len(settings['write-failure']['registrations']) == 4
-    assert len(settings['existing-key']['registrations']) == 2
+    # A stale key from an earlier abnormal exit is reused, not fatal; this run
+    # still creates the remaining three keys and leaves the stale one intact.
+    assert len(settings['existing-key']['registrations']) == 3
     assert not settings['already-running']['registrations'] and not settings['missing-driver']['registrations']
     assert not settings['boot-disabled']['registrations']
     assert not settings['clock-boot']['registrations']

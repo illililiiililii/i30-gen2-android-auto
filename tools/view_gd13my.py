@@ -71,6 +71,9 @@ USB_MARKERS = (USB_TEST_READY, USB_TEST_SUCCESS, USB_TEST_FAILURE, *USB_AUTH_STA
 USB_TEST_EVENT = re.compile(b'|'.join(re.escape(marker) for marker in USB_MARKERS))
 LCD_BLIT_EVENT = re.compile(rb'i30 LCD blit (begin|end)\r*\n')
 USB_TEST_TAIL = max(map(len, USB_MARKERS)) - 1
+PROJECTION_RELEASED = b'i30 CE projection released the display.'
+USB_SESSION_READY = b'i30 CE authenticated service discovery completed.'
+USB_RECOVERY_LIMIT = 3
 NAVIGATION_KEYS = {
     'position': (b'\x60\x02\x1f\x01', '현위치'),
     'destination': (b'\x60\x02\x38\x01', '목적지'),
@@ -171,6 +174,7 @@ class WindowedRun(KernelRun):
         self.serial_length = 0
         self.usb_test_offset = 0
         self.usb_auth_status = None
+        self.usb_recovery_attempts = 0
         self.next_touch_tick = 0
         self.held_contact = None
         self.last_frame = None
@@ -232,14 +236,39 @@ class WindowedRun(KernelRun):
             self.messages.put(('menu', f'{name} · MICOM 입력 전송'))
         return True
 
+    def recover_projection_link(self):
+        """Host-only recovery after an unexpected guest projection drop.
+
+        The projection worker owns the WinUSB handle once CE has claimed it, so
+        phone_port.poll() stays paused. A guest session that ends without a
+        user stop must re-arm the virtual cable before CE can attach again.
+        The budget is per successful session and is never unbounded.
+        """
+        if self.projection is None or self.phone_port is None:
+            return
+        stop = getattr(self.projection, 'stop', None)
+        if hasattr(stop, 'is_set') and stop.is_set():
+            return
+        if self.usb_recovery_attempts >= USB_RECOVERY_LIMIT:
+            self.messages.put(('usb', '투사 재연결 시도 횟수 초과 · 물리 USB를 분리한 뒤 다시 연결하세요'))
+            return
+        self.usb_recovery_attempts += 1
+        self.messages.put(('usb', f'투사 세션 비정상 종료 · USB 재연결 {self.usb_recovery_attempts}/{USB_RECOVERY_LIMIT}'))
+        self.phone_port.reconnect()
+
     def service_usb_test(self):
         if self.phone_port is None or len(self.uart.output) <= self.usb_test_offset:
             return
         for event in USB_TEST_EVENT.finditer(self.uart.output, self.usb_test_offset):
             self.usb_test_offset = event.end()
+            marker = event.group()
+            if marker == PROJECTION_RELEASED:
+                self.recover_projection_link()
+                continue
+            if marker == USB_SESSION_READY:
+                self.usb_recovery_attempts = 0
             if self.projection is not None and self.projection.running:
                 continue
-            marker = event.group()
             if marker == USB_TEST_READY:
                 self.usb_auth_status = None
                 self.use_usb_clock()

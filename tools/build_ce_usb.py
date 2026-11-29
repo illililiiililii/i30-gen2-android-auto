@@ -186,9 +186,25 @@ def build_bearssl(compiler, source, work, options, run_tool):
                          (f'-I{source / "inc"}', f'-I{source / "src"}', *platform), run_tool)
 
 
+def inset_defines(name, value):
+    """Turn a TOP,BOTTOM,LEFT,RIGHT experiment value into compile-time macros."""
+    if value is None:
+        return ()
+    try:
+        edges = [int(part, 0) for part in value.split(',')]
+    except ValueError as error:
+        raise ValueError(f'{name} must be four integers separated by commas') from error
+    if len(edges) != 4 or any(edge < 0 or edge > 0xffffffff for edge in edges):
+        raise ValueError(f'{name} must be four uint32 values TOP,BOTTOM,LEFT,RIGHT')
+    return tuple(f'-DI30_UI_CONFIG_{name}_{key}={edge}U'
+                 for key, edge in zip(('TOP', 'BOTTOM', 'LEFT', 'RIGHT'), edges))
+
+
 def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_bench=False,
           video_format='bgra', codegen='armv4t-os', h264_profile=False, h264_fast_copy=False,
-          aoa_model='Android Auto', aoa_version='1.0', aoa_manufacturer='i30 Research'):
+          aoa_model='Android Auto', aoa_version='1.0', aoa_manufacturer='i30 Research',
+          ui_config_experiment=False, ui_config_discovery=False,
+          ui_config_margins=None, ui_config_content=None, ui_config_stable=None):
     source = ROOT / 'src/ce'
     exports = rom_exports()
     target_flags, decoder_flags = CODEGEN_FLAGS[codegen]
@@ -254,6 +270,15 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                         units.append('-DI30_VIDEO_RGB565')
                     if virtual_lcd_bench:
                         units.append('-DI30_VIRTUAL_LCD_BENCH')
+                    if ui_config_experiment or ui_config_discovery:
+                        units.append(source / 'ce_aa_uiconfig.c')
+                        units.extend(inset_defines('MARGINS', ui_config_margins))
+                        units.extend(inset_defines('CONTENT', ui_config_content))
+                        units.extend(inset_defines('STABLE', ui_config_stable))
+                    if ui_config_experiment:
+                        units.append('-DI30_UI_CONFIG_EXPERIMENT')
+                    if ui_config_discovery:
+                        units.append('-DI30_UI_CONFIG_DISCOVERY')
                 units.extend((tls_library, *link_libs))
             linker = f'-Wl,--emit-relocs,-T,{source / "ce_minimal.ld"}'
             keep_usb_entry = ('-Wl,--gc-sections,-u,USBDeviceAttach',) if video else ()
@@ -281,6 +306,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
             if video:
                 report[target]['video_format'] = video_format
                 report[target]['h264_fast_copy'] = h264_fast_copy
+                report[target]['ui_config_experiment'] = bool(ui_config_experiment)
+                report[target]['ui_config_discovery'] = bool(ui_config_discovery)
                 sample_symbols = {'h264bsdDecode', 'h264bsdNextOutputPictureBGRA',
                                   'h264bsdConvertToBGRA', 'i30_yuv420_to_rgb565', 'i30_video_push',
                                   '__cyg_profile_func_enter', '__cyg_profile_func_exit'}
@@ -345,6 +372,13 @@ def main():
                         help='AOA version string; AARE v1.6.0 ignores it; 2.0 changes the Android default-app key')
     parser.add_argument('--aoa-manufacturer', default='i30 Research',
                         help='AOA manufacturer string; AARE v1.6.0 ignores it; changes the Android accessory identity')
+    parser.add_argument('--ui-config-experiment', action='store_true',
+                        help='Opt-in video-channel 0x8009 request and 0x800A reply handling')
+    parser.add_argument('--ui-config-discovery', action='store_true',
+                        help='Opt-in VideoConfiguration.ui_config in service discovery')
+    parser.add_argument('--ui-config-margins', help='Margins TOP,BOTTOM,LEFT,RIGHT for the experiment')
+    parser.add_argument('--ui-config-content', help='Content insets TOP,BOTTOM,LEFT,RIGHT for the experiment')
+    parser.add_argument('--ui-config-stable', help='Stable insets TOP,BOTTOM,LEFT,RIGHT for the experiment')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
     if args.h264_source and (not args.bearssl_source or not (args.h264_source / 'src/h264bsd_decoder.h').is_file() or
@@ -363,7 +397,12 @@ def main():
                    args.h264_source.resolve(strict=True) if args.h264_source else None, args.virtual_lcd_bench,
                    args.video_format, args.codegen, args.h264_profile, args.h264_fast_copy,
                    aoa_model=args.aoa_model, aoa_version=args.aoa_version,
-                   aoa_manufacturer=args.aoa_manufacturer)
+                   aoa_manufacturer=args.aoa_manufacturer,
+                   ui_config_experiment=args.ui_config_experiment,
+                   ui_config_discovery=args.ui_config_discovery,
+                   ui_config_margins=args.ui_config_margins,
+                   ui_config_content=args.ui_config_content,
+                   ui_config_stable=args.ui_config_stable)
     print(json.dumps(report, indent=2))
 
 
