@@ -36,7 +36,7 @@
 | 9 | 누락 기능·잠재 결함 | DONE (06·07 요약 통합, 상세는 06·07 참조) | `09_MISSING_FEATURES_AND_BUGS.md` — 누락 15 + 잠재 결함 10 |
 | 10 | 재사용 후보 분류 A/B/C/D/UNKNOWN | DONE (06·07 통합 완료) | `10_REUSE_CANDIDATES.md` — A 0, B 9, C 22+, D 15+, UNKNOWN 6 |
 | 11 | Codex 인계 | DONE | `11_CODEX_HANDOFF.md` — 프로젝트 9+1, 108행, 111파일, A 0/B 9, WinCE 장애 7 |
-| 12 | 커밋·푸시 | PENDING | 최종 보고서 |
+| 12 | 커밋·푸시 | DONE | 문서 커밋 `8efd9727cd1568fcde90286ed6101cdc58f45731`, 후속 SHA 기록 커밋 후 `origin/research/upstream-headunit-comparison`에 푸시 완료 |
 
 ## 조사 대상(1차)
 
