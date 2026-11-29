@@ -31,4 +31,6 @@ v8 게스트 자동 실행은 `b912009`에서 추가됐다. 실폰 USB 시험의
 
 사용자 보고: 티맵 분할 화면 차량 아이콘 위치 및 속도계 이상, 체감 성능 부족. 원인 및 수정 여부는 미검증. [다음 작업](NEXT_TASKS.md).
 
+AARE 전용 정리는 복구 커밋과 분리된 소스 정리로 적용했다. Google AA 앱 제어 분기는 코드에 없었고, 레거시 `i30-ca`/`i30-client` 인증 선택기와 순정 메뉴 CA gate, 상태 문구 분기를 제거했다. 검증된 실폰 이미지와 인증서는 재빌드·변경하지 않았다. [AARE 전용 정리](android-auto/aare/AARE_ONLY_RECEIVER_CLEANUP_20261129.md).
+
 2026-11-29 11:21에는 63 B AOA 구성의 두 WinUSB interface가 libusb에서 모두 interface 0으로 매핑되어 ADB 핸들이 AOA bulk에 쓰인 것이 확인됐다. 호스트 전송 어댑터에 AOA 경로 직접 WinUSB 핸들을 적용했고, 11:38 재연결 세션에서 `transport=winusb-direct`로 AAP Version Response → TLS 1.2 상호인증 → `AUTH_COMPLETE` → 서비스 탐색 → H.264 첫 프레임까지 실폰 복구를 VERIFIED했다. 초기 cycle의 `native=121`은 후속 증상이며 단일 폰 측 원인으로 확정하지 않는다. state DB hash는 baseline과 동일했다. [바인딩 진단과 수정](testing/USB_WINUSB_INTERFACE_BINDING_FIX_20261129.md), [작업 카드](testing/AARE_REGRESSION_TASK.md).

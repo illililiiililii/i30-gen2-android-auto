@@ -712,17 +712,13 @@ def verify(args):
                 files.remove('/Application/uComH_New.exe')
                 files.writebytes('/Application/uComH_New.exe', startup)
             navi = '/Application/NAVI/'
-            # The virtual phone owns a short-lived test CA. Remove any AARE
-            # identity selector from this disposable image copy so its client
+            # The virtual phone owns a short-lived test CA. Populate the AARE
+            # credential names in this disposable image copy so its client
             # certificate matches the temporary server identity below.
-            for name in ('i30-aare.opt', 'i30-aare-ca.pem', 'i30-aare-client.pem',
-                         'i30-aare-client-key.pem', 'i30-aare-peer-sha256.txt'):
-                if files.exists(navi + name):
-                    files.remove(navi + name)
-            files.writebytes(navi + 'i30-ca.pem', cert.read_bytes())
-            files.writebytes(navi + 'i30-client.pem', cert.read_bytes())
-            files.writebytes(navi + 'i30-client-key.pem', key.read_bytes())
-            files.writebytes(navi + 'i30-peer.txt', b'i30-mock.local\n')
+            files.writebytes(navi + 'i30-aare.opt', b'1\n')
+            files.writebytes(navi + 'i30-aare-ca.pem', cert.read_bytes())
+            files.writebytes(navi + 'i30-aare-client.pem', cert.read_bytes())
+            files.writebytes(navi + 'i30-aare-client-key.pem', key.read_bytes())
         phone = (StreamingPhone(ctx, args.stream_frames, args.fps) if args.stream_frames else
                  VirtualPhone(ctx, test_picture(frame=image), close_after_frame=not native_navigation,
                               interleave_control=args.interleave_control))

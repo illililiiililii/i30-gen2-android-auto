@@ -176,16 +176,14 @@ bool hide(CE_HANDLE window)
            SetWindowPos(window, nullptr, 0, 0, 0, 0, visibility_flags | swp_hide);
 }
 
-const CE_WCHAR *status_text(int32_t status, bool aare)
+const CE_WCHAR *status_text(int32_t status)
 {
     switch (status) {
     case I30_USB_WAITING: return L"휴대폰 연결 대기 중";
     case I30_USB_CONNECTING: return L"USB 연결 준비 중";
     case I30_USB_AUTHENTICATING: return L"프로토콜 연결됨 · 인증서 확인 중";
-    case I30_USB_AUTH_REQUIRED: return aare ? L"수신기 인증서를 설정한 뒤 다시 연결해 주세요." :
-                                             L"휴대폰 연결됨 · 헤드유닛 인증 설정 필요";
-    case I30_USB_APPROVAL: return aare ? L"AARE에서 수신기 지문을 확인하고 USB를 다시 연결하세요." :
-                                         L"휴대폰이 수신기 인증서를 거부했습니다.";
+    case I30_USB_AUTH_REQUIRED: return L"수신기 인증서를 설정한 뒤 다시 연결해 주세요.";
+    case I30_USB_APPROVAL: return L"AARE에서 수신기 지문을 확인하고 USB를 다시 연결하세요.";
     case I30_USB_AUTH_FAILED: return L"인증 실패 · 인증서 등록과 USB 연결을 확인하세요.";
     case I30_USB_MEDIA: return L"인증 완료 · 영상 연결 준비 중";
     case I30_USB_MEDIA_FAILED: return L"영상 연결 실패 · USB를 다시 연결해 주세요.";
@@ -340,12 +338,12 @@ void paint_status(CE_HANDLE window, Projection *state)
         } else if (state->aare) {
             draw_text(dc, state->heading, L"Android Auto", {24, 65, 776, 124});
             draw_text(dc, state->body, L"휴대폰에서 AARE를 실행한 후 USB 케이블을 연결하세요.", {24, 150, 776, 200});
-            painted = draw_text(dc, state->body, status_text(state->displayed, true), {24, 235, 776, 294});
+            painted = draw_text(dc, state->body, status_text(state->displayed), {24, 235, 776, 294});
             paint_button(dc, state->body, L"취소", cancel_button);
             paint_button(dc, state->body, L"사용법 보기", help_button);
         } else {
             draw_text(dc, state->heading, L"Android Auto", {30, 130, 770, 198});
-            painted = draw_text(dc, state->body, status_text(state->displayed, false), {30, 207, 770, 269});
+            painted = draw_text(dc, state->body, status_text(state->displayed), {30, 207, 770, 269});
             paint_button(dc, state->body, L"지도 돌아가기", map_button);
         }
         if (painted && state->painted != state->displayed) {

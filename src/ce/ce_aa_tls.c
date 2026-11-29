@@ -10,7 +10,6 @@
 
 CE_HANDLE LocalAlloc(uint32_t, uint32_t);
 CE_HANDLE LocalFree(CE_HANDLE);
-uint32_t GetFileAttributesW(const CE_WCHAR *);
 int CeGenRandom(uint32_t size, uint8_t *bytes);
 void GetSystemTimeAsFileTime(uint64_t *time);
 
@@ -573,7 +572,7 @@ static int client_chain_valid(Session *s, unsigned count, Utc now)
     return 1;
 }
 
-static const CE_WCHAR *configure(Session *s, CE_HANDLE ca_file, int aare)
+static const CE_WCHAR *configure(Session *s, CE_HANDLE ca_file)
 {
     uint8_t seed[32], digest[32];
     br_sha256_context hash;
@@ -590,9 +589,8 @@ static const CE_WCHAR *configure(Session *s, CE_HANDLE ca_file, int aare)
     }
     if (!read_utc(&now))
         return L"i30 CE TLS guest UTC unavailable or invalid.\r\n";
-    name_size = aare ? 0U : bounded_file(TLS_PATH L"i30-peer.txt", s->peer, sizeof(s->peer) - 1U);
-    pin_size = bounded_file(aare ? TLS_PATH L"i30-aare-peer-sha256.txt" : TLS_PATH L"i30-peer-sha256.txt",
-                            pin, sizeof(pin));
+    name_size = 0U;
+    pin_size = bounded_file(TLS_PATH L"i30-aare-peer-sha256.txt", pin, sizeof(pin));
     name_size = trim_line(s->peer, name_size);
     pin_size = trim_line(pin, pin_size);
     if ((name_size != 0) == (pin_size != 0) ||
@@ -605,8 +603,8 @@ static const CE_WCHAR *configure(Session *s, CE_HANDLE ca_file, int aare)
             return L"i30 CE TLS peer hostname or fingerprint configuration invalid.\r\n";
     }
     s->peer[name_size] = '\0';
-    int identity_count = read_credentials(s, aare ? TLS_PATH L"i30-aare-client.der" : TLS_PATH L"i30-client.der",
-                                          aare ? TLS_PATH L"i30-aare-client.pem" : TLS_PATH L"i30-client.pem",
+    int identity_count = read_credentials(s, TLS_PATH L"i30-aare-client.der",
+                                          TLS_PATH L"i30-aare-client.pem",
                                           s->client_cert, sizeof(s->client_cert), s->identity, CLIENT_CHAIN_MAX, 0);
     if (identity_count < 0) {
         debug_file_error(identity_count);
@@ -628,8 +626,8 @@ static const CE_WCHAR *configure(Session *s, CE_HANDLE ca_file, int aare)
         return L"i30 CE TLS head unit certificate is not yet valid at guest UTC.\r\n";
     if (utc_before(end, now))
         return L"i30 CE TLS head unit certificate expired at guest UTC.\r\n";
-    result = read_credentials(s, aare ? TLS_PATH L"i30-aare-client-key.der" : TLS_PATH L"i30-client-key.der",
-                              aare ? TLS_PATH L"i30-aare-client-key.pem" : TLS_PATH L"i30-client-key.pem",
+    result = read_credentials(s, TLS_PATH L"i30-aare-client-key.der",
+                              TLS_PATH L"i30-aare-client-key.pem",
                               s->key_der, sizeof(s->key_der), &key_file, 1, 1);
     if (result < 0) {
         debug_file_error(result);
@@ -1094,10 +1092,7 @@ static void notify_aare_untrusted_phone(Session *s, const I30Link *link)
 enum I30AuthResult i30_ce_authenticate(const I30Link *link, void (*start_video)(void *),
                                       void (*video_presented)(void *))
 {
-    uint32_t attributes = GetFileAttributesW(I30_AA_AARE_MODE);
-    int aare = attributes != 0xffffffffU && !(attributes & 0x10U);
-    CE_HANDLE ca_file = open_credential(aare ? TLS_PATH L"i30-aare-ca.der" : TLS_PATH L"i30-ca.der",
-                                         aare ? TLS_PATH L"i30-aare-ca.pem" : TLS_PATH L"i30-ca.pem");
+    CE_HANDLE ca_file = open_credential(TLS_PATH L"i30-aare-ca.der", TLS_PATH L"i30-aare-ca.pem");
     if (ca_file == (CE_HANDLE)-1) {
         if (missing_file(GetLastError())) {
             OutputDebugStringW(L"i30 CE TLS waiting for enrolled trust material.\r\n");
@@ -1113,13 +1108,13 @@ enum I30AuthResult i30_ce_authenticate(const I30Link *link, void (*start_video)(
         OutputDebugStringW(L"i30 CE TLS session allocation failed.\r\n");
         return I30_AUTH_FAILED;
     }
-    const CE_WCHAR *status = configure(session, ca_file, aare);
+    const CE_WCHAR *status = configure(session, ca_file);
     enum I30AuthResult result = I30_AUTH_CONFIG;
     if (!status) {
         status = handshake(session, link);
         unsigned error = br_ssl_engine_last_error(&session->client.eng);
         result = I30_AUTH_FAILED;
-        if (status && aare && error == BR_ERR_X509_NOT_TRUSTED)
+        if (status && error == BR_ERR_X509_NOT_TRUSTED)
             notify_aare_untrusted_phone(session, link);
         if (error == BR_ERR_RECV_FATAL_ALERT + 42U || error == BR_ERR_RECV_FATAL_ALERT + 46U ||
             error == BR_ERR_RECV_FATAL_ALERT + 48U)

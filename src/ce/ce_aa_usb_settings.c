@@ -313,8 +313,8 @@ void i30_ce_entry(void)
     } else if (owner || has_command(launch, sizeof(launch) / sizeof(*launch) - 1)) {
         OutputDebugStringW(L"i30 Android Auto requested from stock navigation menu.\r\n");
         if (owner && i30_usb_file_exists(I30_AA_DRIVER_PATH) &&
-            (i30_usb_file_exists(L"\\DiskA\\Application\\NAVI\\i30-ca.der") ||
-             i30_usb_file_exists(L"\\DiskA\\Application\\NAVI\\i30-ca.pem")))
+            (i30_usb_file_exists(L"\\DiskA\\Application\\NAVI\\i30-aare-ca.der") ||
+             i30_usb_file_exists(L"\\DiskA\\Application\\NAVI\\i30-aare-ca.pem")))
             show_projection(owner);
         else
             test_usb(0);

@@ -941,6 +941,15 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
     sys.path.insert(0, str(FORMAT.parents[2] / 'src'))
     from i30_receiver.mock import test_identity
 
+    # The guest is AARE-only now. Legacy fixtures below are remapped to the
+    # AARE credential names; explicit AARE fixtures keep their own overrides.
+    raw_tls_client = TlsUsbClient
+    aare_names = {'i30-ca.der': 'i30-aare-ca.der', 'i30-ca.pem': 'i30-aare-ca.pem',
+                  'i30-client.der': 'i30-aare-client.der', 'i30-client.pem': 'i30-aare-client.pem',
+                  'i30-client-key.der': 'i30-aare-client-key.der',
+                  'i30-client-key.pem': 'i30-aare-client-key.pem',
+                  'i30-peer-sha256.txt': 'i30-aare-peer-sha256.txt'}
+
     missing = UsbClient(path, 'version')
     missing.events.update({7: 'Version', 8: 'AuthRequired'})
     result = missing.attach()
@@ -952,9 +961,21 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
         context.set_ciphers(reference_cipher)
         cert_der = ssl.PEM_cert_to_DER_cert(cert.read_text(encoding='ascii'))
         key_der = subprocess.check_output([openssl, 'pkey', '-in', key, '-outform', 'DER'], timeout=10)
+
+        def AareTlsUsbClient(path, files, *args, **kwargs):
+            mapped = dict(files)
+            explicit_aare = 'i30-aare.opt' in mapped
+            mapped['i30-aare.opt'] = b'1\n'
+            for legacy, aare in aare_names.items():
+                if legacy in mapped and aare not in mapped:
+                    mapped[aare] = mapped[legacy]
+            if not explicit_aare and 'i30-aare-peer-sha256.txt' not in mapped:
+                mapped['i30-aare-peer-sha256.txt'] = sha256(cert_der).hexdigest().encode('ascii') + b'\r\n'
+            return raw_tls_client(path, mapped, *args, **kwargs)
+
         files = {'i30-ca.der': cert_der, 'i30-peer.txt': b'i30-mock.local',
                  'i30-client.der': cert_der, 'i30-client-key.der': key_der}
-        verified = TlsUsbClient(path, files, context)
+        verified = AareTlsUsbClient(path, files, context)
         good = verified.attach()
         assert verified.authenticated and good['debug'][-1] == (
             'i30 CE authenticated service discovery completed.'), (good, verified.peer_error)
@@ -971,19 +992,20 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
                       'ChangeCipherSpec received.', 'negotiated version (decimal): 771'):
             assert f'i30 CE TLS {stage}' in good['debug'], good
         assert 'i30 CE Android Auto AUTH_COMPLETE sent.' in good['debug'], good
-        wrong = TlsUsbClient(path, dict(files, **{'i30-peer.txt': b'other.invalid'}), context)
+        wrong = AareTlsUsbClient(path, dict(files, **{'i30-peer-sha256.txt': b'0' * 64}), context)
         denied = wrong.attach()
-        assert not wrong.authenticated and denied['debug'][-2:] == [
-            'i30 CE TLS BearSSL error: 56', 'i30 CE TLS phone certificate hostname does not match.'], denied
+        assert not wrong.authenticated and denied['debug'][-1] == (
+            'i30 CE TLS phone certificate fingerprint does not match.') and (
+            'i30 CE TLS BearSSL error: 62' in denied['debug']), denied
         report = {'projection_without_credentials': missing_status,
                   'mutual_tls': good['debug'][-1], 'negotiated_cipher': reference_cipher,
                   'loaded_and_sent_leaf_fingerprint': 'matches certificate independently received by TLS peer',
                   'media_channels': len(verified.services.channels),
-                  'graceful_close': verified.closed_gracefully, 'wrong_hostname': denied['debug'][-2:]}
-        fragmented = TlsUsbClient(path, files, context, handshake_reply=fragmented_tls_reply)
+                  'graceful_close': verified.closed_gracefully, 'wrong_pin': denied['debug'][-1]}
+        fragmented = AareTlsUsbClient(path, files, context, handshake_reply=fragmented_tls_reply)
         result = fragmented.attach()
         assert fragmented.authenticated and fragmented.services and fragmented.closed_gracefully, result
-        malformed = TlsUsbClient(path, files, context,
+        malformed = AareTlsUsbClient(path, files, context,
                                  handshake_reply=lambda data: fragmented_tls_reply(data, total_adjustment=1))
         result = malformed.attach()
         assert not malformed.authenticated and result['debug'][-1] == (
@@ -992,7 +1014,7 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
         pem = cert.read_bytes()
         pem_files = {'i30-ca.pem': pem, 'i30-peer.txt': files['i30-peer.txt'], 'i30-client.pem': pem.rstrip(),
                      'i30-client-key.pem': key.read_bytes()}
-        pem_client = TlsUsbClient(path, pem_files, context)
+        pem_client = AareTlsUsbClient(path, pem_files, context)
         assert pem_client.attach()['debug'][-1] == good['debug'][-1] and pem_client.authenticated
         report['pem'] = 'PEM CA, client certificate and key accepted'
 
@@ -1002,9 +1024,9 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
             'basicConstraints=critical,CA:FALSE', 'keyUsage=critical,digitalSignature', 'extendedKeyUsage=clientAuth'))
         chain_files = dict(pem_files, **{'i30-client.pem': leaf.read_bytes() + intermediate.read_bytes(),
                                         'i30-client-key.pem': leaf_key.read_bytes()})
-        chain_client = TlsUsbClient(path, chain_files, context)
+        chain_client = AareTlsUsbClient(path, chain_files, context)
         assert chain_client.attach()['debug'][-1] == good['debug'][-1] and chain_client.authenticated
-        leaf_only = TlsUsbClient(path, dict(chain_files, **{'i30-client.pem': leaf.read_bytes()}), context)
+        leaf_only = AareTlsUsbClient(path, dict(chain_files, **{'i30-client.pem': leaf.read_bytes()}), context)
         result = leaf_only.attach()
         assert not leaf_only.authenticated and 'i30 CE TLS peer fatal alert: 48' in result['debug'], result
         assert result['debug'][-1] == 'i30 CE TLS phone rejected the head unit certificate chain (unknown CA).', result
@@ -1014,7 +1036,7 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
         damaged_leaf = ssl.DER_cert_to_PEM_cert(leaf_der[:-1] + bytes((leaf_der[-1] ^ 1,))).encode('ascii')
         for broken_chain in (leaf.read_bytes() + cert.read_bytes() + intermediate.read_bytes(),
                              damaged_leaf + intermediate.read_bytes()):
-            guest = TlsUsbClient(path, dict(chain_files, **{'i30-client.pem': broken_chain}), context)
+            guest = AareTlsUsbClient(path, dict(chain_files, **{'i30-client.pem': broken_chain}), context)
             result = guest.attach()
             assert result['debug'][-1] == 'i30 CE TLS head unit certificate chain invalid.', result
             assert not guest.authenticated and 'i30 CE TLS ClientHello sent.' not in result['debug'], result
@@ -1027,18 +1049,18 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
         )
         report['clock'] = []
         for clock, expected in clock_errors:
-            guest = TlsUsbClient(path, files, context, clock=clock)
+            guest = AareTlsUsbClient(path, files, context, clock=clock)
             result = guest.attach()
             assert not guest.authenticated and result['debug'][-1] == f'i30 CE TLS {expected}.', result
             report['clock'].append(result['debug'][-1])
         bad_pem = dict(pem_files, **{'i30-client.pem': pem + b'-----BEGIN CERTIFICATE-----\nQUJD\n'})
-        result = TlsUsbClient(path, bad_pem, context).attach()
+        result = AareTlsUsbClient(path, bad_pem, context).attach()
         assert result['debug'][-1] == 'i30 CE TLS head unit certificate missing, unreadable or invalid.', result
         for overrides, reason in (({}, 'missing'), ({'i30-client.der': None, 'i30-client.pem': pem}, 'unreadable'),
                                   ({'i30-client.der': b'broken', 'i30-client.pem': pem}, 'format invalid')):
             bad_files = dict(pem_files)
             del bad_files['i30-client.pem']
-            result = TlsUsbClient(path, dict(bad_files, **overrides), context).attach()
+            result = AareTlsUsbClient(path, dict(bad_files, **overrides), context).attach()
             assert reason in result['debug'][-2], result
             assert 'i30 CE TLS ClientHello sent.' not in result['debug'], result
         report['invalid_identity_files'] = 'Missing or malformed enrollment rejected without sending an alternate identity'
@@ -1054,14 +1076,14 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
                 ((start, end), midnight, 'ClientHello sent.'),
                 ((start, end), midnight + 1, 'certificate expired')):
             fixture = replace_test_validity(cert_der, *fields)
-            guest = TlsUsbClient(path, dict(files, **{'i30-client.der': fixture}), context, clock=clock, silent=True)
+            guest = AareTlsUsbClient(path, dict(files, **{'i30-client.der': fixture}), context, clock=clock, silent=True)
             result = guest.attach()
             assert any(reason in entry for entry in result['debug']), result
             assert ('i30 CE TLS ClientHello sent.' in result['debug']) == (reason == 'ClientHello sent.'), result
             assert not guest.authenticated, result
         report['der_validity'] = 'Offset and impossible date rejected; both UTC endpoints accepted across 2049/2050 midnight'
 
-        quiet = TlsUsbClient(path, files, context, silent=True)
+        quiet = AareTlsUsbClient(path, files, context, silent=True)
         result = quiet.attach()
         assert result['debug'][-1] == 'i30 CE TLS USB read interrupted while waiting for the phone.', result
         assert 'i30 CE USB transfer timed out.' in result['debug'], result
@@ -1070,7 +1092,7 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
         incompatible = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         incompatible.load_cert_chain(cert, key)
         incompatible.minimum_version = ssl.TLSVersion.TLSv1_3
-        result = TlsUsbClient(path, files, incompatible).attach()
+        result = AareTlsUsbClient(path, files, incompatible).attach()
         assert result['debug'][-3:] == ['i30 CE TLS BearSSL error: 326', 'i30 CE TLS peer fatal alert: 70',
                                         'i30 CE TLS phone sent a fatal alert.'], result
         report['tls_alert'] = result['debug'][-3:]
@@ -1078,48 +1100,50 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
         no_shared_cipher.minimum_version = no_shared_cipher.maximum_version = ssl.TLSVersion.TLSv1_2
         no_shared_cipher.load_cert_chain(cert, key)
         no_shared_cipher.set_ciphers('DHE-RSA-AES128-GCM-SHA256')
-        cipher_guest = TlsUsbClient(path, files, no_shared_cipher)
+        cipher_guest = AareTlsUsbClient(path, files, no_shared_cipher)
         result = cipher_guest.attach()
         assert not cipher_guest.authenticated and cipher_guest.peer_error == 'NO_SHARED_CIPHER', result
         assert 'i30 CE TLS peer fatal alert: 40' in result['debug'], result
         report['no_shared_cipher'] = {'peer_error': cipher_guest.peer_error, 'guest_alert': 40}
         pin_files = {name: data for name, data in files.items() if name != 'i30-peer.txt'}
         pin_files['i30-peer-sha256.txt'] = sha256(cert_der).hexdigest().encode('ascii') + b'\r\n'
-        pinned = TlsUsbClient(path, pin_files, context)
+        pinned = AareTlsUsbClient(path, pin_files, context)
         result = pinned.attach()
         assert pinned.authenticated and pinned.closed_gracefully, result
-        wrong_pin = TlsUsbClient(path, dict(pin_files, **{'i30-peer-sha256.txt': b'0' * 64}), context)
+        wrong_pin = AareTlsUsbClient(path, dict(pin_files, **{'i30-peer-sha256.txt': b'0' * 64}), context)
         result = wrong_pin.attach()
-        assert not wrong_pin.authenticated and result['debug'][-2:] == [
-            'i30 CE TLS BearSSL error: 62', 'i30 CE TLS phone certificate fingerprint does not match.'], result
+        assert not wrong_pin.authenticated and result['debug'][-1] == (
+            'i30 CE TLS phone certificate fingerprint does not match.') and (
+            'i30 CE TLS BearSSL error: 62' in result['debug']), result
         with test_identity(openssl) as (other_cert, other_key, _):
             bad_ca = ssl.PEM_cert_to_DER_cert(other_cert.read_text(encoding='ascii'))
-            untrusted = TlsUsbClient(path, dict(pin_files, **{'i30-ca.der': bad_ca}), context)
+            untrusted = AareTlsUsbClient(path, dict(pin_files, **{'i30-ca.der': bad_ca}), context)
             result = untrusted.attach()
-            assert not untrusted.authenticated and result['debug'][-2:] == [
-                'i30 CE TLS BearSSL error: 62', 'i30 CE TLS phone certificate chain has no trusted anchor.'], result
-            result = TlsUsbClient(path, dict(pem_files, **{'i30-client-key.pem': other_key.read_bytes()}), context).attach()
+            assert not untrusted.authenticated and result['debug'][-1] == (
+                'i30 CE TLS phone certificate chain has no trusted anchor.') and (
+                'i30 CE TLS BearSSL error: 62' in result['debug']), result
+            result = AareTlsUsbClient(path, dict(pem_files, **{'i30-client-key.pem': other_key.read_bytes()}), context).attach()
             assert result['debug'][-1] == 'i30 CE TLS head unit certificate and RSA key do not match.', result
             report['key_mismatch'] = result['debug'][-1]
         report['fingerprint'] = 'matching chain and pin accepted; mismatched pin or CA rejected'
         aare_files = dict(files, **{'i30-aare.opt': b'1\n', 'i30-aare-ca.der': cert_der,
                                   'i30-aare-client.der': cert_der, 'i30-aare-client-key.der': key_der,
                                   'i30-aare-peer-sha256.txt': pin_files['i30-peer-sha256.txt']})
-        aare = TlsUsbClient(path, aare_files, context)
+        aare = AareTlsUsbClient(path, aare_files, context)
         result = aare.attach()
         assert aare.authenticated and aare.closed_gracefully, result
         for name in ('trust anchor', 'expected phone leaf', 'received phone leaf'):
             assert f'i30 CE TLS {name} SHA-256: {fingerprint}' in result['debug'], result
-        refused = TlsUsbClient(path, dict(aare_files, **{'i30-aare-peer-sha256.txt': b'0' * 64}), context)
+        refused = AareTlsUsbClient(path, dict(aare_files, **{'i30-aare-peer-sha256.txt': b'0' * 64}), context)
         result = refused.attach()
         assert refused.peer_error == 'TLSV1_ALERT_ACCESS_DENIED' and not refused.authenticated, result
         with test_identity(openssl) as (other_cert, _, _):
             aare_other_ca = ssl.PEM_cert_to_DER_cert(other_cert.read_text(encoding='ascii'))
-            refused = TlsUsbClient(path, dict(aare_files, **{'i30-aare-ca.der': aare_other_ca}), context)
+            refused = AareTlsUsbClient(path, dict(aare_files, **{'i30-aare-ca.der': aare_other_ca}), context)
             result = refused.attach()
             assert refused.peer_error == 'TLSV1_ALERT_UNKNOWN_CA' and not refused.authenticated, result
         del aare_files['i30-aare-peer-sha256.txt']
-        aare = TlsUsbClient(path, aare_files, context)
+        aare = AareTlsUsbClient(path, aare_files, context)
         result = aare.attach()
         assert not aare.authenticated and 'i30 CE TLS ClientHello sent.' not in result['debug'], result
         report['aare_profile'] = ('AARE enrollment succeeds; unknown CA and mismatched pin produce fatal alerts; '
@@ -1136,7 +1160,7 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
             for mode in ('video', 'display_preemption', 'video_deadline', 'interleaved_control'):
                 preempt, deadline = mode == 'display_preemption', mode == 'video_deadline'
                 interleaved = mode == 'interleaved_control'
-                projected = TlsUsbClient(path, files, context, video=sample, preempt=preempt,
+                projected = AareTlsUsbClient(path, files, context, video=sample, preempt=preempt,
                                          video_deadline=deadline, interleave_control=interleaved)
                 result = projected.attach()
                 assert projected.projected == (2 if preempt else 1) and not projected.allocations, result
@@ -1150,7 +1174,7 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
                 report[mode] = result['debug'][2:]
             if reject_rgb565:
                 assert artifact_video_format(path) == 'rgb565', 'fallback fixture requires an RGB565 build'
-                fallback = TlsUsbClient(path, files, context, video=sample)
+                fallback = AareTlsUsbClient(path, files, context, video=sample)
                 fallback.reject_rgb565 = True
                 result = fallback.attach()
                 assert fallback.rejected_rgb565 and fallback.projected == 1 and not fallback.allocations, result
