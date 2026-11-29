@@ -9,6 +9,7 @@
 - [최신 인계](HANDOFF.md)
 - [v8 실폰 USB 재연결 시험](testing/AARE_PHYSICAL_USB_RECOVERY.md)
 - [순정 지도 리소스·영상 출력 조사](testing/AARE_STOCK_RESOURCE_BASELINE.md)
+- [TLS 자격 증명 분리 Phase 1 상태와 Phase 2 인계](testing/TLS_CREDENTIAL_REFACTOR_STATUS.md)
 - [AARE H.264 디코더 최적화 결과](android-auto/aare/H264_OPTIMIZATION_RESULTS.md)
 - [AARE 1.6.0 APK 설치 시도 기록](android-auto/aare/AARE_APK_INSTALL_ATTEMPT.md)
 - [AARE 자동 연결 및 USB 안정성 작업 상태](android-auto/aare/AARE_AUTO_CONNECT_STATUS.md) — `feature/aare-auto-connect` 진행 기준

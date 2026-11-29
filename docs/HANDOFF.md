@@ -7,6 +7,9 @@
 3. P0 시험 이미지는 `build/p0-usb-repro/recovery-build/gd13my-aa-autostart-p0.img`다. 별도 DiskA 상태 파일을 사용한다. 2026-11-28 재실행 로그는 `build/p0-usb-repro/live-fresh-agent/gd13my-window-20261128-235207-387221.*`이며 AOA 2 후 첫 AAP 버전 요청이 USB I/O 오류로 실패했다. 폰에는 Google Android Auto의 `통신 오류 16`이 표시됐다. v2/OAP 후보도 같은 지점에서 실패했고, v2/OAP 세션의 앱 소유권은 `UNKNOWN`이다. 2026-11-29에는 과거 수동 성공 이미지도 현재 폰/호스트에서 같은 `[Errno 5]`로 실패했다. 설치 APK filter, Android resolve 이벤트, 저장 preference, CE→host 오류 경로와 과거 성공 이미지 인증 자료 진단을 정리했다. manufacturer 후보는 보류 중이다. OAP/manufacturer viewer는 종료했지만 03:07에 시작한 성공 이미지 viewer는 증거 수집 후에도 남겨 두었다. 사용자가 직접 닫은 창을 재실행하지 않고 재연결도 요청하지 않는다. 실패 후 ADB는 device를 보지 못해 새 로그 덤프는 없다. 구현 방향은 상위 판단을 기다린다. [진단 근거](android-auto/aare/USB_OWNERSHIP_DIAGNOSIS_20261129.md#8-과거-성공-이미지를-현재-폰호스트에서-재실행), [자동 연결 작업 상태](android-auto/aare/AARE_AUTO_CONNECT_STATUS.md), [실행 명령과 인증 절차](android-auto/aare/FINAL_HANDOFF.md), [최신 추적](testing/AARE_PHYSICAL_USB_RECOVERY.md#2026-11-29-과거-수동-성공-이미지-재실행)
 4. 성능·DSP·GPU 작업: [가속 인계](hardware/hardware-acceleration/FINAL_HANDOFF.md).
 5. 새 환경의 로컬 입력과 과거 재현 명령: [기존 세션 인계](archive/SESSION_HANDOFF.md). 상태 설명은 역사적 기록이다.
+
+TLS 자격 증명 분리 Phase 1은 `experiment/tls-credential-separation`에서 완료했다. 기본 AARE 인증·USB·영상 경로는 그대로이고, 로컬 mTLS 프로필은 빌드 옵션과 헤더 계약만 분리했다. 자격 증명 생성과 시험 프로필 mTLS 연결은 하지 않았다. 코드 `5c21644`, 인계 기록 `f7fdfc6`. Phase 2 시작 전에 [TLS 리팩터 상태](testing/TLS_CREDENTIAL_REFACTOR_STATUS.md)를 먼저 읽는다.
+
 6. 후속 기술 조사 및 시험 산출물 (2026-11-27):
    - 작업 A: [순정 DSP 인터페이스 증거](hardware/hardware-acceleration/DSP_INTERFACE_EVIDENCE.md)
    - 작업 B: [AARE 영상 처리 파이프라인 인벤토리](android-auto/aare/VIDEO_PIPELINE_INVENTORY.md)
