@@ -53,9 +53,11 @@
 | 11 | 기존 AARE TLS·인증·서비스·영상 회귀 | DONE | 기존 기대값 유지, 기대값 수정 없음 |
 | 12 | 시험 옵션 인식 및 헤더 누락 실패 확인 | DONE | `--help` 인식, 헤더 누락 시 exit 2; 시험 빌드 성공은 주장하지 않음 |
 | 13 | `git diff --check`, 기본 ARM import table 확인 | DONE | diff check exit 0, import/export 목록 기준과 일치 |
-| 14 | 중간 커밋과 최종 보고 | PENDING | 모든 기본 회귀 통과 시에만 커밋 |
+| 14 | 중간 커밋과 최종 보고 | DONE | 기본 회귀 통과 후 `5c21644b9d5efe04bc17abbf5eba2156a6e9b122` 커밋, 본 문서 인계 기록 |
 
 `--local-mtls-test`를 지정하면 출력 경로 이름 끝에 `-local-mtls-test`를 붙여 기본 산출물을 덮어쓰지 않는다. 이 옵션이 없으면 매크로, `abi.json`, 산출물 경로 모두 기존 동작을 유지한다.
+
+Phase 1 코드 커밋: `5c21644b9d5efe04bc17abbf5eba2156a6e9b122` (`refactor: isolate local mTLS test build profile`). 이 문서의 최종 인계 기록은 별도 문서 커밋에 담는다. Phase 1은 여기서 종료하고 Phase 2는 시작하지 않는다.
 
 ## 4. 수정 파일
 
