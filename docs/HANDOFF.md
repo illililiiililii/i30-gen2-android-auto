@@ -21,3 +21,5 @@
    - [UYVY DirectDraw 구현 명세](android-auto/aare/UYVY_DIRECTDRAW_IMPLEMENTATION_SPEC.md): CE6 API 계약, 호출 순서, 실패 처리, 활성화 전 검증 게이트. 기본 경로는 변경하지 않음.
 
 원본 로그와 빌드 이미지는 로컬에 있을 수 있다. 원격에서 존재를 가정하지 않는다. 기존 실행 세션을 확인하고 필요한 경우에만 재부팅한다. 완료 후 최신 시험 이미지를 사용자에게 제공할 때 실폰 연결 가능한 상태와 실행 모드를 명시한다.
+
+2026-11-29 11:38 실폰 복구 VERIFIED: 63 B AOA 구성의 AOA/ADB WinUSB interface가 libusb에서 모두 interface 0으로 매핑되던 문제를 `src/i30_receiver/usb_winusb.py`와 `usb_pc.py`의 Windows 한정 직접 AOA 핸들로 수정했다. `build/winusb-fix-20261129/live2/gd13my-window-20261129-113840-713932.*`에서 AAP Version Response, TLS 1.2 상호인증, `AUTH_COMPLETE`, 서비스 탐색, H.264 첫 프레임을 확인했다. state DB hash는 baseline과 동일하고 세션은 종료했다. 다음은 복구 커밋 후 AARE 전용 정리(별도 커밋)다. [진단과 수정](testing/USB_WINUSB_INTERFACE_BINDING_FIX_20261129.md), [작업 카드](testing/AARE_REGRESSION_TASK.md).

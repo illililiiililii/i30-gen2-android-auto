@@ -26,6 +26,13 @@ def _backend_code(error):
     return getattr(getattr(error, '__cause__', None), 'backend_error_code', None)
 
 
+def _native_code(error):
+    code = getattr(error, 'native_error', None)
+    if code is None:
+        code = getattr(getattr(error, '__cause__', None), 'win_error', None)
+    return code
+
+
 def _hex(value):
     return None if value is None else f'{value:#04x}'
 
@@ -190,7 +197,8 @@ class PhonePort:
                           interface=getattr(link, 'interface_number', None),
                           config=getattr(link, 'configuration', None),
                           bulk_in=_hex(getattr(link, 'input_endpoint', None)),
-                          bulk_out=_hex(getattr(link, 'output_endpoint', None)))
+                          bulk_out=_hex(getattr(link, 'output_endpoint', None)),
+                          transport=getattr(link, 'transport', None))
             else:
                 link = None
             self.device, self.raw, self.link = candidate, raw, link
@@ -202,7 +210,7 @@ class PhonePort:
             return True
         except TransportError as error:
             self.diag('poll_error', stage=stage, error=str(error),
-                      backend_error_code=_backend_code(error), native_error='unavailable')
+                      backend_error_code=_backend_code(error), native_error=_native_code(error))
             hint = (' · ADB 등 같은 장치를 사용 중인 프로그램을 확인하세요'
                     if _backend_code(error) == -3 else '')
             self.notify(f'Windows USB 접근 실패 · {stage} · {error}{hint}')
@@ -251,7 +259,7 @@ class PhonePort:
         except UsbTransferError as error:
             self.diag('control_failed', address=getattr(self.raw, 'address', None),
                       kind=f'{kind:02x}', request=f'{request:02x}',
-                      backend_error_code=_backend_code(error), native_error='unavailable')
+                      backend_error_code=_backend_code(error), native_error=_native_code(error))
             if (kind, request, value, index, length) == (0x40, 53, 0, 0, 0) and self.device is None:
                 self.trace('WinCE AOA START · USB 재열거 시작')
                 return b''  # A phone can change modes before returning the control status.
@@ -283,10 +291,11 @@ class PhonePort:
                 self.diag('bulk_interface_open_ok', address=getattr(self.device, 'address', None),
                           interface=getattr(self.link, 'interface_number', None),
                           bulk_in=_hex(getattr(self.link, 'input_endpoint', None)),
-                          bulk_out=_hex(getattr(self.link, 'output_endpoint', None)))
+                          bulk_out=_hex(getattr(self.link, 'output_endpoint', None)),
+                          transport=getattr(self.link, 'transport', None))
             except TransportError as error:
                 self.diag('bulk_interface_open_failed', address=getattr(self.device, 'address', None),
-                          backend_error_code=_backend_code(error), native_error='unavailable')
+                          backend_error_code=_backend_code(error), native_error=_native_code(error))
                 self.notify(f'USB bulk 인터페이스 열기 실패 · {error}')
                 raise UsbTransferError(str(error)) from error
         return self.link
@@ -311,7 +320,7 @@ class PhonePort:
             if version_request:
                 self.diag('first_bulk_out_failed', address=getattr(link.device, 'address', None),
                           endpoint=_hex(address), error=str(error),
-                          backend_error_code=_backend_code(error), native_error='unavailable')
+                          backend_error_code=_backend_code(error), native_error=_native_code(error))
             if version_request and isinstance(error, Timeout):
                 self.notify(f'{label} 실패 · {error} · 휴대폰 USB 케이블을 뺐다가 다시 연결하세요')
                 raise UsbTransferError(str(error)) from error

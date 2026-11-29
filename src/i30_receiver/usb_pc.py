@@ -1,5 +1,6 @@
 """PyUSB/libusb adapter for the PC. USB driver selection stays with the OS."""
 
+import sys
 from pathlib import Path
 
 from .transport import Device, Disconnected, InterfaceNotReady, READ_SIZE, Timeout, TransportError
@@ -17,8 +18,16 @@ def _usb_error_detail(exc):
             f" native={native if native is not None else 'unavailable'}]")
 
 
+def _has_adb_interface(configuration):
+    """Detect the extra WinUSB interface that makes libusb index both as 0."""
+    return any(interface.bInterfaceNumber != 0 and
+               interface.bInterfaceClass == 0xff and
+               interface.bInterfaceSubClass == 0x42
+               for interface in configuration)
+
+
 class PyUsb:
-    def __init__(self, library: Path | None = None):
+    def __init__(self, library: Path | None = None, bulk_handle_factory=None):
         import usb.backend.libusb1
         import usb.core
         import usb.util
@@ -31,6 +40,7 @@ class PyUsb:
             raise TransportError("libusb is unavailable; install it or pass --libusb")
         self.inventory = {}
         self.control_handles = {}
+        self.bulk_handle_factory = bulk_handle_factory
 
     def invoke(self, function, *args, **kwargs):
         try:
@@ -118,6 +128,23 @@ class PyUsb:
                         if (e.bmAttributes & 3) == 2 and not (e.bEndpointAddress & 0x80)]
             if len(bulk_in) != 1 or len(bulk_out) != 1 or interface.bInterfaceClass != 0xff:
                 raise TransportError("Accessory data interface has unexpected endpoints")
+            if sys.platform == 'win32' and _has_adb_interface(config):
+                # libusb can open the ADB path for interface 0 when both custom
+                # WinUSB interfaces have no readable interface number. Open the
+                # AOA path itself rather than retrying on the wrong pipe table.
+                from .usb_winusb import open_aoa_bulk_handle
+                factory = self.bulk_handle_factory or open_aoa_bulk_handle
+                bulk_handle = factory(
+                    vendor=device.vendor, product=device.product,
+                    address=getattr(raw, 'address', None),
+                    input_endpoint=bulk_in[0], output_endpoint=bulk_out[0])
+                return UsbLink(self, bulk_handle, bulk_in[0], bulk_out[0],
+                               interface_number=interface.bInterfaceNumber,
+                               interface_class=interface.bInterfaceClass,
+                               interface_subclass=interface.bInterfaceSubClass,
+                               interface_protocol=interface.bInterfaceProtocol,
+                               configuration=config.bConfigurationValue,
+                               transport='winusb-direct')
             try:
                 self.invoke(self.util.claim_interface, raw, interface.bInterfaceNumber)
             except NotImplementedError as exc:
@@ -133,13 +160,14 @@ class PyUsb:
                        interface_class=interface.bInterfaceClass,
                        interface_subclass=interface.bInterfaceSubClass,
                        interface_protocol=interface.bInterfaceProtocol,
-                       configuration=config.bConfigurationValue)
+                       configuration=config.bConfigurationValue,
+                       transport='libusb')
 
 
 class UsbLink:
     def __init__(self, adapter, device, input_endpoint, output_endpoint, *,
                  interface_number=None, interface_class=None, interface_subclass=None,
-                 interface_protocol=None, configuration=None):
+                 interface_protocol=None, configuration=None, transport=None):
         self.adapter = adapter
         self.device = device
         self.input_endpoint = input_endpoint
@@ -149,6 +177,7 @@ class UsbLink:
         self.interface_subclass = interface_subclass
         self.interface_protocol = interface_protocol
         self.configuration = configuration
+        self.transport = transport
 
     def read(self, timeout_ms, *, size=READ_SIZE):
         data = self.adapter.invoke(self.device.read, self.input_endpoint, size, timeout=timeout_ms)
@@ -160,4 +189,7 @@ class UsbLink:
             raise TransportError("Short USB bulk write")
 
     def close(self):
-        self.adapter.dispose(self.device)
+        if getattr(self.device, '_i30_direct_bulk', False) is True:
+            self.device.close()
+        else:
+            self.adapter.dispose(self.device)

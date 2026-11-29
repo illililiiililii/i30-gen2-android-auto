@@ -19,7 +19,7 @@ from i30_receiver.mock import (ACCESSORY, MockCapture, MockPlayback, MockUsb, PO
 from i30_receiver.platform import Platform
 from i30_receiver.session import SessionManager
 from i30_receiver.transport import AoaTransport, Device, InterfaceNotReady, Timeout
-from i30_receiver.usb_pc import _usb_error_detail
+from i30_receiver.usb_pc import PyUsb, _has_adb_interface, _usb_error_detail
 
 try:
     import av
@@ -27,6 +27,36 @@ except ImportError:
     av = None
 
 VERSION_RESPONSE = bytes.fromhex('000300080002000100070000')
+
+
+class _FakeEndpoint:
+    def __init__(self, address):
+        self.bEndpointAddress = address
+        self.bmAttributes = 2
+        self.wMaxPacketSize = 512
+
+
+class _FakeInterface(list):
+    def __init__(self, number, interface_class, subclass, protocol):
+        super().__init__([_FakeEndpoint(0x81), _FakeEndpoint(0x01)])
+        self.bInterfaceNumber = number
+        self.bAlternateSetting = 0
+        self.bInterfaceClass = interface_class
+        self.bInterfaceSubClass = subclass
+        self.bInterfaceProtocol = protocol
+
+
+class _FakeConfiguration(list):
+    bConfigurationValue = 1
+
+    def __getitem__(self, key):
+        if isinstance(key, tuple):
+            number, alternate = key
+            for interface in self:
+                if (interface.bInterfaceNumber, interface.bAlternateSetting) == (number, alternate):
+                    return interface
+            raise KeyError(key)
+        return super().__getitem__(key)
 
 
 class UsbPcDiagnosticsTests(unittest.TestCase):
@@ -37,6 +67,63 @@ class UsbPcDiagnosticsTests(unittest.TestCase):
         self.assertIn('libusb=-32', detail)
         self.assertIn('errno=32', detail)
         self.assertIn('native=unavailable', detail)
+
+    def test_extra_adb_winusb_interface_is_detected(self):
+        interfaces = [
+            _FakeInterface(0, 0xff, 0xff, 0),
+            _FakeInterface(1, 0xff, 0x42, 1),
+        ]
+        self.assertTrue(_has_adb_interface(interfaces))
+        self.assertFalse(_has_adb_interface(interfaces[:1]))
+
+    def test_accessory_uses_direct_winusb_handle_when_adb_interface_present(self):
+        backend = PyUsb.__new__(PyUsb)
+        backend.util = Mock()
+        backend.inventory = {}
+        backend.control_handles = {}
+        backend.invoke = Mock(return_value=None)
+        handle = Mock(address=8, _i30_direct_bulk=True)
+        backend.bulk_handle_factory = Mock(return_value=handle)
+        config = _FakeConfiguration([
+            _FakeInterface(0, 0xff, 0xff, 0),
+            _FakeInterface(1, 0xff, 0x42, 1),
+        ])
+        backend.active_configuration = Mock(return_value=config)
+        device = Device('1-2', 0x18d1, 0x2d01, 8)
+        raw = Mock(address=8)
+
+        link = backend.open_accessory(device, raw=raw)
+
+        self.assertIs(link.device, handle)
+        self.assertEqual(link.transport, 'winusb-direct')
+        self.assertEqual((link.input_endpoint, link.output_endpoint), (0x81, 0x01))
+        backend.bulk_handle_factory.assert_called_once_with(
+            vendor=0x18d1, product=0x2d01, address=8,
+            input_endpoint=0x81, output_endpoint=0x01)
+        backend.util.claim_interface.assert_not_called()
+        link.close()
+        handle.close.assert_called_once_with()
+        backend.util.dispose_resources.assert_not_called()
+
+    def test_accessory_without_adb_interface_keeps_libusb_claim(self):
+        backend = PyUsb.__new__(PyUsb)
+        backend.util = Mock()
+        backend.inventory = {}
+        backend.control_handles = {}
+        backend.invoke = Mock(side_effect=lambda function, *args, **kwargs: function(*args, **kwargs))
+        backend.bulk_handle_factory = Mock(side_effect=AssertionError('unexpected direct handle'))
+        config = _FakeConfiguration([_FakeInterface(0, 0xff, 0xff, 0)])
+        backend.active_configuration = Mock(return_value=config)
+        device = Device('1-2', 0x18d1, 0x2d00, 7)
+        raw = Mock(address=7)
+
+        link = backend.open_accessory(device, raw=raw)
+
+        self.assertIs(link.device, raw)
+        self.assertEqual(link.transport, 'libusb')
+        backend.util.claim_interface.assert_called_once_with(raw, 0)
+        link.close()
+        backend.util.dispose_resources.assert_called_once_with(raw)
 
 
 class Gd13myProjectionTests(unittest.TestCase):
