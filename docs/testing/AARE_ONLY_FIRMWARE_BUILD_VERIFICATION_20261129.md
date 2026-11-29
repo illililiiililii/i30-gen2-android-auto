@@ -157,4 +157,4 @@ AARE 전용 정리 후 하네스가 구 경로/구 자격증명 이름을 가정
 
 ## 6. 커밋
 
-(커밋 후 SHA 기록)
+검증 문서와 하네스 수정 커밋: `f1d636507cd2b575e6df9566888626a644e56f72` (`docs: verify AARE-only firmware rebuild and harness fixes`), `feature/aare-auto-connect`에 푸시 완료. 이미지·인증서·개인키·상태 DB·큰 로그는 커밋하지 않았다.
