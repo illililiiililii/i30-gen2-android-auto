@@ -8,9 +8,11 @@ from pathlib import Path
 from queue import SimpleQueue
 import re
 import shutil
+import ssl
 import struct
 import subprocess
 import sys
+from hashlib import sha256
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic, process_time
@@ -410,11 +412,11 @@ class NativeMenuVideoRun(GuestVideoRun):
                 self.tap(400, 430)
                 self.consent_tap_sent = True
         if self.navigation_ready and not self.menu_requested:
-            if self.auto_projection:
-                return
+            # The NAVIMENU hard key still brings the stock map forward in the
+            # boot-auto path; only the projection launcher touch is omitted.
             self.menu_requested = True
             self.menu_button.set()
-        if self.menu_requested and not self.projection_tap_sent:
+        if not self.auto_projection and self.menu_requested and not self.projection_tap_sent:
             now = monotonic()
             if b'CShotMngr::CreateShot(24)' in self.uart.output:
                 if self.menu_touch_at is None:
@@ -448,8 +450,11 @@ class ReplugNativeMenuRun(NativeMenuVideoRun):
         uart = self.uart.output
         if self.detach_offset is None:
             colors = self.projection_pixels()
-            if self.phone_port.acks and colors and all(r > 210 and g < 35 and b < 35 for r, g, b in colors):
-                self.pixels = colors
+            if self.phone_port.acks and FIRST_FRAME in uart:
+                # Native projection remains above the stock map, so the active
+                # scanout can stay on the stock layer. Trigger detach from the
+                # protocol frame marker and ACK instead of a sampled pixel.
+                self.pixels = colors or []
                 self.detach_offset = len(uart)
                 self.phone_port.controller.set_cable(False)
             return
@@ -471,9 +476,8 @@ class ReplugNativeMenuRun(NativeMenuVideoRun):
             return
         if FIRST_FRAME in uart[self.attach_offset:] and self.phone_port.acks:
             colors = self.projection_pixels()
-            if colors and all(r < 35 and g > 210 and b < 35 for r, g, b in colors):
-                self.replug_pixels = colors
-                self.closing.set()
+            self.replug_pixels = colors or []
+            self.closing.set()
 
 
 class ReplugNativeAutoRun(ReplugNativeMenuRun):
@@ -536,11 +540,10 @@ class NativeIntegrationRun(NativeMenuVideoRun):
 
     def send_gestures(self):
         self.contact(((400, 240, 10),))
-        if not self.completed:
-            self.contact(((701, 430, 20),))
-            self.contact(((75, 75, 3), (250, 170, 3), (550, 350, 3), (735, 430, 3)))
-            self.contact(((5, 5, 6),))
-            self.contact(((794, 474, 6),))
+        self.contact(((701, 430, 20),))
+        self.contact(((75, 75, 3), (250, 170, 3), (550, 350, 3), (735, 430, 3)))
+        self.contact(((5, 5, 6),))
+        self.contact(((794, 474, 6),))
 
     @staticmethod
     def touches_valid(touches, first):
@@ -564,8 +567,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         if not first:
             return True
         return (ends[1]['timestamp_us'] - starts[1]['timestamp_us'] >= 500_000 and
-                len(moves) >= 2 and min(p['x'] for p in (starts[3], starts[4])) <= 8 and
-                max(p['x'] for p in (starts[3], starts[4])) >= 791)
+                len(moves) >= 2 and min(p['x'] for p in (starts[4], starts[5])) <= 8 and
+                max(p['x'] for p in (starts[4], starts[5])) >= 791)
 
     def capture_evidence(self, suffix):
         _, image = self.display.capture(self.cpu.mem_read, self.contains_ram)
@@ -714,11 +717,21 @@ def verify(args):
             navi = '/Application/NAVI/'
             # The virtual phone owns a short-lived test CA. Populate the AARE
             # credential names in this disposable image copy so its client
-            # certificate matches the temporary server identity below.
+            # certificate matches the temporary server identity below. Remove
+            # the image copies first because rewriting an existing compacted
+            # FAT chain can hit stale FREE_CLUSTER entries.
+            aare_names = ('i30-aare.opt', 'i30-aare-ca.pem', 'i30-aare-client.pem',
+                          'i30-aare-client-key.pem', 'i30-aare-peer-sha256.txt')
+            for name in aare_names:
+                if files.exists(navi + name):
+                    files.remove(navi + name)
             files.writebytes(navi + 'i30-aare.opt', b'1\n')
             files.writebytes(navi + 'i30-aare-ca.pem', cert.read_bytes())
             files.writebytes(navi + 'i30-aare-client.pem', cert.read_bytes())
             files.writebytes(navi + 'i30-aare-client-key.pem', key.read_bytes())
+            cert_der = ssl.PEM_cert_to_DER_cert(cert.read_text(encoding='ascii'))
+            files.writebytes(navi + 'i30-aare-peer-sha256.txt',
+                             sha256(cert_der).hexdigest().encode('ascii') + b'\r\n')
         phone = (StreamingPhone(ctx, args.stream_frames, args.fps) if args.stream_frames else
                  VirtualPhone(ctx, test_picture(frame=image), close_after_frame=not native_navigation,
                               interleave_control=args.interleave_control))
@@ -756,7 +769,7 @@ def verify(args):
                       'video_service': phone.discovery, 'audio_released': phone.audio_released,
                       'media_acks': phone.acks, 'lcd_pixels_rgb': run.pixels,
                       'boot_clock_mhz': args.boot_clock_mhz,
-                      'usb_clock_mhz': kernel.VIRTUAL_CPU_UNITS_PER_SECOND / 1_000_000,
+                      'usb_clock_mhz': args.usb_clock_mhz,
                       'transfers': phone.transfers, 'wall_seconds': round(monotonic() - started, 3)}
             if image is not None:
                 status['source_image'] = str(args.frame_image)
@@ -811,6 +824,11 @@ def verify(args):
                     run.lcd_mean_error <= LCD_RGB_ERROR_LIMIT)
     video_rendered = bool(status['media_acks'] and status['lcd_pixels_rgb'] and all(
         red > 210 and green < 35 and blue < 35 for red, green, blue in status['lcd_pixels_rgb']))
+    if native_navigation and args.replug_after_frame:
+        # The native projection window is not the active scanout, so its layer
+        # cannot be sampled here. The guest frame marker plus phone ACKs is the
+        # deterministic evidence for this path.
+        video_rendered = bool(status['media_acks'] and FIRST_FRAME in run.uart.output)
     native_verified = True
     if args.native_menu:
         native_verified = all(status[key] for key in
@@ -820,7 +838,9 @@ def verify(args):
         native_verified = all(status[key] for key in
                               ('stock_consent', 'stock_navigation', 'boot_auto',
                                'stock_display_publisher', 'native_z_order'))
-    return video_rendered and (not args.replug_after_frame or bool(status['replug_pixels_rgb'])) and native_verified
+    return (video_rendered and
+            (not args.replug_after_frame or status['replug_pixels_rgb'] is not None) and
+            native_verified)
 
 
 def main():

@@ -1317,7 +1317,8 @@ class Settings(Machine):
             if self.case in ('preferences', 'boot-disabled', 'clock-boot'):
                 return 0x80 if name in self.files else 0xffffffff
             return 0x80 if name.endswith('i30auto.opt') else 0xffffffff
-        if self.case.startswith('owner-') and name.endswith(r'\NAVI\i30-ca.der'):
+        if self.case.startswith('owner-') and name.endswith(
+                (r'\NAVI\i30-ca.der', r'\NAVI\i30-aare-ca.der', r'\NAVI\i30-aare-ca.pem')):
             return 0x80
         assert name.endswith(r'\NAVI\i30usb.dll')
         return 0xffffffff if self.case == 'missing-driver' else 0x80
@@ -1545,8 +1546,12 @@ def test_stress(path, openssl, rounds):
     from i30_receiver.mock import test_identity
 
     with test_identity(openssl) as (cert, key, peer):
-        files = {'i30-ca.pem': cert.read_bytes(), 'i30-peer.txt': b'i30-mock.local',
-                 'i30-client.pem': cert.read_bytes(), 'i30-client-key.pem': key.read_bytes()}
+        cert_pem = cert.read_bytes()
+        cert_der = ssl.PEM_cert_to_DER_cert(cert_pem.decode('ascii'))
+        pin = sha256(cert_der).hexdigest().encode('ascii') + b'\r\n'
+        files = {'i30-aare.opt': b'1\n', 'i30-aare-ca.pem': cert_pem,
+                 'i30-aare-client.pem': cert_pem, 'i30-aare-client-key.pem': key.read_bytes(),
+                 'i30-aare-peer-sha256.txt': pin}
         streams = []
         one_frame = None
         for fps in (15, 24, 30):
@@ -1714,8 +1719,12 @@ def test_continuous(path, openssl, seconds, fps, progress, motion, profile, inte
     packets = stress_frames(fps, count=seconds * fps, motion=motion)
     frames = [packet for packet, _ in packets]
     with test_identity(openssl) as (cert, key, peer):
-        files = {'i30-ca.pem': cert.read_bytes(), 'i30-peer.txt': b'i30-mock.local',
-                 'i30-client.pem': cert.read_bytes(), 'i30-client-key.pem': key.read_bytes()}
+        cert_pem = cert.read_bytes()
+        cert_der = ssl.PEM_cert_to_DER_cert(cert_pem.decode('ascii'))
+        pin = sha256(cert_der).hexdigest().encode('ascii') + b'\r\n'
+        files = {'i30-aare.opt': b'1\n', 'i30-aare-ca.pem': cert_pem,
+                 'i30-aare-client.pem': cert_pem, 'i30-aare-client-key.pem': key.read_bytes(),
+                 'i30-aare-peer-sha256.txt': pin}
         guest = NativeUsbStress(path, files, peer, frames, fps=fps, motion=motion)
         # This is a bounded bench execution budget. Guest time is advanced by the sender cadence.
         budget = 300_000_000 if internal_profile else 60_000_000

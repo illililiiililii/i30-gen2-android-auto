@@ -15,3 +15,5 @@ AARE 프로젝트의 다음 작업은 순정 지도 자원과 순정 영상 출�
 완료 판단은 재현 가능한 시험과 결과를 기준으로 한다. 미검증 항목은 통과 처리하지 않는다.
 
 P0 실폰 연결 복구는 2026-11-29 11:38 세션에서 VERIFIED다. AAP Version Response, TLS 1.2 상호인증, `AUTH_COMPLETE`, 서비스 탐색, H.264 첫 프레임까지 확인했다. 복구 커밋과 AARE 전용 소스 정리 커밋을 분리해 푸시했다. 다음은 휴대전화 오류 화면 확인(필요 시 한 번), 입력 경로 결정적 로그 필요 여부 판단이다. CE 소스 정리 이후 이미지 재빌드와 실폰 재검증은 별도 승인 사항이다. 초기 cycle의 `native=121` 원인은 아직 UNKNOWN이며 B/C/D 변형을 실행하지 않는다. [바인딩 진단과 수정](testing/USB_WINUSB_INTERFACE_BINDING_FIX_20261129.md), [AARE 전용 정리](android-auto/aare/AARE_ONLY_RECEIVER_CLEANUP_20261129.md), [작업 카드](testing/AARE_REGRESSION_TASK.md).
+
+AARE 전용 `2200e25` 재빌드와 신규 바이너리 기본 검증은 완료했고, 같은 이미지로 실폰 연결·첫 프레임까지 VERIFIED했다. Google AA `통신 오류 16`은 사용자 확인상 표시되지 않았다. 남은 실폰 항목은 사용자 범위 때문에 미확인: 앱 목록 터치, USB 분리→순정 복귀, 재연결, 시동 OFF→ON, 후방 기어 선점. 가상폰 자동 재연결은 PASS, 스트리밍/카메라는 하네스·셸 오류로 자동 판정 미확정이며 문서에 반영했다. [빌드·검증 기록](testing/AARE_ONLY_FIRMWARE_BUILD_VERIFICATION_20261129.md).
