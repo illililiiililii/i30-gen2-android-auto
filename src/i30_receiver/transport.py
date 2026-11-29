@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 GOOGLE = 0x18d1
+# AOAv2 0x2d02/0x2d03 are audio-only; these four PIDs expose accessory data.
 ACCESSORY_PRODUCTS = {0x2d00, 0x2d01, 0x2d04, 0x2d05}
 READ_SIZE = 0x8000
 

@@ -11,11 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
 from emulate_ce_usb import UsbClient
 from i30_receiver.cli import libusb_path
-from i30_receiver.transport import Disconnected, InterfaceNotReady, Timeout, TransportError
+from i30_receiver.transport import ACCESSORY_PRODUCTS, Disconnected, InterfaceNotReady, Timeout, TransportError
 from i30_receiver.usb_pc import PyUsb
 
 SAMSUNG = (0x04e8, 0x6860)
-ACCESSORIES = {(0x18d1, 0x2d00), (0x18d1, 0x2d01)}
+ACCESSORIES = {(0x18d1, product) for product in ACCESSORY_PRODUCTS}
 DEFAULT_DLL = Path(__file__).resolve().parents[1] / 'build/ce-aa-usb-v6/i30usb.dll'
 
 

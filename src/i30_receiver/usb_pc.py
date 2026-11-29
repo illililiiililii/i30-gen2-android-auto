@@ -18,12 +18,41 @@ def _usb_error_detail(exc):
             f" native={native if native is not None else 'unavailable'}]")
 
 
+def _is_adb_interface(interface):
+    """AOA+ADB exposes ADB on a separate, higher-numbered vendor interface."""
+    return (interface.bInterfaceNumber != 0 and
+            interface.bInterfaceClass == 0xff and
+            interface.bInterfaceSubClass == 0x42)
+
+
 def _has_adb_interface(configuration):
     """Detect the extra WinUSB interface that makes libusb index both as 0."""
-    return any(interface.bInterfaceNumber != 0 and
-               interface.bInterfaceClass == 0xff and
-               interface.bInterfaceSubClass == 0x42
-               for interface in configuration)
+    return any(_is_adb_interface(interface) for interface in configuration)
+
+
+def _accessory_interface(configuration):
+    """Pick the lowest alt-0 vendor interface with one bulk IN and one bulk OUT."""
+    candidates = []
+    for interface in configuration:
+        if (interface.bAlternateSetting != 0 or interface.bInterfaceClass != 0xff or
+                interface.bInterfaceSubClass == 0x42):
+            continue
+        bulk_in = [endpoint for endpoint in interface
+                   if (endpoint.bmAttributes & 3) == 2 and (endpoint.bEndpointAddress & 0x80)]
+        bulk_out = [endpoint for endpoint in interface
+                    if (endpoint.bmAttributes & 3) == 2 and not (endpoint.bEndpointAddress & 0x80)]
+        if len(bulk_in) != 1 or len(bulk_out) != 1:
+            continue
+        if not (bulk_in[0].bEndpointAddress & 0x7f) or not getattr(bulk_in[0], "wMaxPacketSize", 0):
+            continue
+        if not (bulk_out[0].bEndpointAddress & 0x7f) or not getattr(bulk_out[0], "wMaxPacketSize", 0):
+            continue
+        candidates.append((interface.bInterfaceNumber, interface,
+                           bulk_in[0].bEndpointAddress, bulk_out[0].bEndpointAddress))
+    if not candidates:
+        raise TransportError("Accessory data interface has missing or malformed bulk endpoints")
+    candidates.sort(key=lambda candidate: candidate[0])
+    return candidates[0][1], candidates[0][2], candidates[0][3]
 
 
 class PyUsb:
@@ -120,25 +149,17 @@ class PyUsb:
             raw = self.get_device(device)
         try:
             config = self.active_configuration(raw)
-            # AOSP and aasdk use interface 0, alternate 0 for accessory data.
-            interface = config[(0, 0)]
-            bulk_in = [e.bEndpointAddress for e in interface
-                       if (e.bmAttributes & 3) == 2 and (e.bEndpointAddress & 0x80)]
-            bulk_out = [e.bEndpointAddress for e in interface
-                        if (e.bmAttributes & 3) == 2 and not (e.bEndpointAddress & 0x80)]
-            if len(bulk_in) != 1 or len(bulk_out) != 1 or interface.bInterfaceClass != 0xff:
-                raise TransportError("Accessory data interface has unexpected endpoints")
+            interface, input_endpoint, output_endpoint = _accessory_interface(config)
             if sys.platform == 'win32' and _has_adb_interface(config):
-                # libusb can open the ADB path for interface 0 when both custom
-                # WinUSB interfaces have no readable interface number. Open the
-                # AOA path itself rather than retrying on the wrong pipe table.
+                # libusb can index both custom WinUSB interfaces as 0. Open the
+                # selected AOA path itself rather than retrying on ADB's pipes.
                 from .usb_winusb import open_aoa_bulk_handle
                 factory = self.bulk_handle_factory or open_aoa_bulk_handle
                 bulk_handle = factory(
                     vendor=device.vendor, product=device.product,
                     address=getattr(raw, 'address', None),
-                    input_endpoint=bulk_in[0], output_endpoint=bulk_out[0])
-                return UsbLink(self, bulk_handle, bulk_in[0], bulk_out[0],
+                    input_endpoint=input_endpoint, output_endpoint=output_endpoint)
+                return UsbLink(self, bulk_handle, input_endpoint, output_endpoint,
                                interface_number=interface.bInterfaceNumber,
                                interface_class=interface.bInterfaceClass,
                                interface_subclass=interface.bInterfaceSubClass,
@@ -149,13 +170,10 @@ class PyUsb:
                 self.invoke(self.util.claim_interface, raw, interface.bInterfaceNumber)
             except NotImplementedError as exc:
                 raise InterfaceNotReady("USB accessory interface driver is not ready or unsupported") from exc
-        except KeyError as exc:
-            self.dispose(raw)
-            raise TransportError("Accessory interface 0 is missing") from exc
         except (TransportError, ValueError):
             self.dispose(raw)
             raise
-        return UsbLink(self, raw, bulk_in[0], bulk_out[0],
+        return UsbLink(self, raw, input_endpoint, output_endpoint,
                        interface_number=interface.bInterfaceNumber,
                        interface_class=interface.bInterfaceClass,
                        interface_subclass=interface.bInterfaceSubClass,

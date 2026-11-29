@@ -24,6 +24,10 @@
 #define I30_GOOGLE 0x18d1U
 #define I30_AOA_DATA 0x2d00U
 #define I30_AOA_ADB_DATA 0x2d01U
+#define I30_AOA_AUDIO_ONLY 0x2d02U
+#define I30_AOA_AUDIO_ONLY_ADB 0x2d03U
+#define I30_AOA_DATA_AUDIO 0x2d04U
+#define I30_AOA_DATA_AUDIO_ADB 0x2d05U
 typedef struct CeUsbDriverSettings CeUsbDriverSettings;
 
 CE_HANDLE CreateEventW(void *, int, int, const CE_WCHAR *);

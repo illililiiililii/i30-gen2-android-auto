@@ -74,7 +74,9 @@ _Static_assert(offsetof(UsbFunctions, close_transfer) == 0x90, "CE USB transfer 
 _Static_assert(sizeof(UsbRequest) == 8, "USB setup packet size");
 #endif
 
-enum { USB_IN = 0x80, USB_NO_WAIT = 0x100, USB_SHORT_TRANSFER_OK = 0x200, USB_BULK = 2, USB_MASS_STORAGE = 8 };
+enum { USB_IN = 0x80, USB_NO_WAIT = 0x100, USB_SHORT_TRANSFER_OK = 0x200, USB_BULK = 2,
+       USB_MASS_STORAGE = 8, USB_VENDOR_CLASS = 0xff, USB_ADB_SUBCLASS = 0x42 };
+enum { USB_INTERFACE_COUNT_MAX = 32, USB_ENDPOINT_COUNT_MAX = 16 };
 enum { AA_VERSION_FRAME = 12, EVENT_ALREADY_EXISTS = 183, WAIT_TIMEOUT = 258 };
 enum { USB_VERSION_MS = 3000, USB_TLS_MS = 8000, USB_VIDEO_MS = 20000 };
 
@@ -341,30 +343,91 @@ static int write_tls(void *opaque, const uint8_t *data, unsigned size)
 }
 #endif
 
-static int negotiate(UsbLink *link, CE_HANDLE device, const UsbInterface *interface, int *accepted)
+static int accessory_product(uint32_t product)
 {
-    const uint8_t *input = 0, *output = 0;
-    unsigned i;
-    uint16_t minor = 0;
-    int success = 0;
-    I30Link wire = {link, read_link, write_link, 0};
+    /* AOAv2 0x2d02/0x2d03 are audio-only and have no accessory data interface.
+     * Accept only the four PIDs that officially expose accessory bulk endpoints. */
+    return product == I30_AOA_DATA || product == I30_AOA_ADB_DATA ||
+           product == I30_AOA_DATA_AUDIO || product == I30_AOA_DATA_AUDIO_ADB;
+}
+
+static int bulk_pair(const UsbInterface *interface, const uint8_t **input, const uint8_t **output)
+{
+    const uint8_t *in = 0, *out = 0;
+    unsigned i, count;
     if (!interface || interface->size != sizeof(*interface) || interface->descriptor[0] != 9U ||
-        interface->descriptor[1] != 4U || interface->descriptor[2] != 0U ||
-        interface->descriptor[3] != 0U || interface->descriptor[4] != 2U ||
-        interface->descriptor[5] != 0xffU || !interface->endpoints)
+        interface->descriptor[1] != 4U || interface->descriptor[3] != 0U ||
+        interface->descriptor[5] != USB_VENDOR_CLASS ||
+        interface->descriptor[6] == USB_ADB_SUBCLASS)
         return 0;
-    for (i = 0; i < 2; ++i) {
+    count = interface->descriptor[4];
+    if (!count || count > USB_ENDPOINT_COUNT_MAX || !interface->endpoints)
+        return 0;
+    for (i = 0; i < count; ++i) {
         const UsbEndpoint *endpoint = &interface->endpoints[i];
         const uint8_t *desc = endpoint->descriptor;
         if (endpoint->size != sizeof(*endpoint) || desc[0] != 7U || desc[1] != 5U ||
-            (desc[3] & 3U) != USB_BULK || !(desc[2] & 15U) || !le16(desc + 4))
+            !(desc[2] & 0x7fU) || !le16(desc + 4))
             return 0;
-        if (desc[2] & USB_IN)
-            input = desc;
-        else
-            output = desc;
+        if ((desc[3] & 3U) != USB_BULK)
+            continue;
+        if (desc[2] & USB_IN) {
+            if (in)
+                return 0;
+            in = desc;
+        } else {
+            if (out)
+                return 0;
+            out = desc;
+        }
     }
-    if (!input || !output)
+    if (!in || !out)
+        return 0;
+    *input = in;
+    *output = out;
+    return 1;
+}
+
+static int interface_owned(const UsbDevice *info, const UsbInterface *interface)
+{
+    const UsbConfig *config = info->active;
+    unsigned i;
+    if (!config || config->size != sizeof(*config) || !config->interfaces ||
+        !config->interface_count || config->interface_count > USB_INTERFACE_COUNT_MAX)
+        return 0;
+    for (i = 0; i < config->interface_count; ++i)
+        if (&config->interfaces[i] == interface)
+            return 1;
+    return 0;
+}
+
+static const UsbInterface *accessory_interface(const UsbDevice *info)
+{
+    const UsbConfig *config = info->active;
+    const UsbInterface *best = 0;
+    const uint8_t *input, *output;
+    unsigned i;
+    if (!config || config->size != sizeof(*config) || !config->interfaces ||
+        !config->interface_count || config->interface_count > USB_INTERFACE_COUNT_MAX)
+        return 0;
+    for (i = 0; i < config->interface_count; ++i) {
+        const UsbInterface *candidate = &config->interfaces[i];
+        if (candidate->size != sizeof(*candidate) || !bulk_pair(candidate, &input, &output))
+            continue;
+        /* AOA+ADB puts the accessory data interface before the ADB interface. */
+        if (!best || candidate->descriptor[2] < best->descriptor[2])
+            best = candidate;
+    }
+    return best;
+}
+
+static int negotiate(UsbLink *link, CE_HANDLE device, const UsbInterface *interface, int *accepted)
+{
+    const uint8_t *input = 0, *output = 0;
+    uint16_t minor = 0;
+    int success = 0;
+    I30Link wire = {link, read_link, write_link, 0};
+    if (!bulk_pair(interface, &input, &output))
         return 0;
     link->input = link->api->open_pipe(device, input);
     if (link->input) {
@@ -411,7 +474,7 @@ static int no_storage(const UsbDevice *info)
     unsigned i;
     if (info->descriptor[4] == USB_MASS_STORAGE || !config ||
         config->size != sizeof(*config) || !config->interfaces ||
-        !config->interface_count || config->interface_count > 32U)
+        !config->interface_count || config->interface_count > USB_INTERFACE_COUNT_MAX)
         return 0;
     for (i = 0; i < config->interface_count; ++i)
         if (config->interfaces[i].size != sizeof(UsbInterface) ||
@@ -456,12 +519,14 @@ int USBDeviceAttach(CE_HANDLE device, const UsbFunctions *api, const UsbInterfac
     if (running(link.stop) && vendor == I30_SAMSUNG && product == I30_SAMSUNG_MTP &&
         !interface && no_storage(info)) {
         *accepted = start_accessory(&link, device);
-    } else if (running(link.stop) && vendor == I30_GOOGLE &&
-               (product == I30_AOA_DATA || product == I30_AOA_ADB_DATA) &&
-               interface && interface->descriptor[2] == 0U) {
-        signal_status(I30_AA_SWITCH);
-        int success = negotiate(&link, device, interface, accepted);
-        signal_status(success ? I30_AA_READY : I30_AA_FAILURE);
+    } else if (running(link.stop) && vendor == I30_GOOGLE && accessory_product(product) &&
+               interface && interface_owned(info, interface)) {
+        const UsbInterface *data = accessory_interface(info);
+        if (data) {
+            signal_status(I30_AA_SWITCH);
+            int success = negotiate(&link, device, data, accepted);
+            signal_status(success ? I30_AA_READY : I30_AA_FAILURE);
+        }
     }
     CloseHandle(link.stop);
     return *accepted;
