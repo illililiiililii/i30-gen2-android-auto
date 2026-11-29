@@ -72,3 +72,5 @@ dist/
 *.keystore
 i30-peer.txt
 i30-peer-sha256.txt
+/src/ce/tls_creds.h
+/build/local-tls-fixtures/

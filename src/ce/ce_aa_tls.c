@@ -11,6 +11,26 @@
 
 #include <string.h>
 
+#ifndef USE_EXTERNAL_TLS_CREDS
+#define USE_EXTERNAL_TLS_CREDS 0
+#endif
+#ifndef I30_LOCAL_MTLS_TEST
+#define I30_LOCAL_MTLS_TEST 0
+#endif
+
+#if USE_EXTERNAL_TLS_CREDS && !I30_LOCAL_MTLS_TEST
+#error External test credentials require local mTLS test mode
+#endif
+#if I30_LOCAL_MTLS_TEST && !USE_EXTERNAL_TLS_CREDS
+#error Local mTLS test mode requires external test credentials
+#endif
+#if I30_LOCAL_MTLS_TEST
+#include "tls_creds.h"
+#if !defined(I30_LOCAL_TEST_CREDS) || I30_LOCAL_TEST_CREDS != 1
+#error Local test credential header required
+#endif
+#endif
+
 CE_HANDLE LocalAlloc(uint32_t, uint32_t);
 CE_HANDLE LocalFree(CE_HANDLE);
 int CeGenRandom(uint32_t size, uint8_t *bytes);
@@ -66,6 +86,9 @@ typedef struct Session {
     br_skey_decoder_context identity_key;
     br_x509_certificate identity[CLIENT_CHAIN_MAX];
     PinnedChain pinned;
+#if I30_LOCAL_MTLS_TEST
+    br_x509_knownkey_context test_server_validation;
+#endif
     HandshakeTrace tx, rx;
     uint8_t io[BR_SSL_BUFSIZE_BIDI];
     uint8_t wire[TLS_FRAME_MAX + 6U];
@@ -683,6 +706,31 @@ static const CE_WCHAR *configure(Session *s, CE_HANDLE ca_file)
     return 0;
 }
 
+#if I30_LOCAL_MTLS_TEST
+static const CE_WCHAR *configure_local_test(Session *s)
+{
+    uint8_t seed[32];
+    OutputDebugStringW(L"i30 CE TLS profile: LOCAL_MTLS_TEST.\r\n");
+    br_ssl_client_init_full(&s->client, &s->validation, 0, 0);
+    br_x509_knownkey_init_rsa(&s->test_server_validation, &I30_TEST_SERVER_KEY, BR_KEYTYPE_SIGN);
+    br_ssl_engine_set_x509(&s->client.eng, &s->test_server_validation.vtable);
+    br_ssl_client_set_single_rsa(&s->client, I30_TEST_CLIENT_CHAIN, (size_t)I30_TEST_CLIENT_CHAIN_LEN,
+                                 &I30_TEST_CLIENT_KEY, br_rsa_pkcs1_sign_get_default());
+    br_ssl_engine_set_versions(&s->client.eng, BR_TLS12, BR_TLS12);
+    br_ssl_engine_set_buffer(&s->client.eng, s->io, sizeof(s->io), 1);
+    if (!CeGenRandom(sizeof(seed), seed))
+        return L"i30 CE TLS test randomness unavailable.\r\n";
+    br_ssl_engine_inject_entropy(&s->client.eng, seed, sizeof(seed));
+    for (unsigned i = 0; i < sizeof(seed); ++i)
+        ((volatile uint8_t *)seed)[i] = 0;
+    if (!br_ssl_client_reset(&s->client, 0, 0)) {
+        debug_number(L"i30 CE TLS local test BearSSL error: ", br_ssl_engine_last_error(&s->client.eng));
+        return L"i30 CE TLS local test initialization failed.\r\n";
+    }
+    return 0;
+}
+#endif
+
 static int read_exact(const I30Link *link, uint8_t *bytes, unsigned length)
 {
     while (length) {
@@ -1137,6 +1185,7 @@ static void notify_aare_untrusted_phone(Session *s, const I30Link *link)
 enum I30AuthResult i30_ce_authenticate(const I30Link *link, void (*start_video)(void *),
                                       void (*video_presented)(void *))
 {
+#if !I30_LOCAL_MTLS_TEST
     CE_HANDLE ca_file = open_credential(TLS_PATH L"i30-aare-ca.der", TLS_PATH L"i30-aare-ca.pem");
     if (ca_file == (CE_HANDLE)-1) {
         if (missing_file(GetLastError())) {
@@ -1147,13 +1196,20 @@ enum I30AuthResult i30_ce_authenticate(const I30Link *link, void (*start_video)(
         }
         return I30_AUTH_CONFIG;
     }
+#endif
     Session *session = LocalAlloc(0x40, sizeof(*session)); /* Fixed, zero initialized. */
     if (!session) {
+#if !I30_LOCAL_MTLS_TEST
         CloseHandle(ca_file);
+#endif
         OutputDebugStringW(L"i30 CE TLS session allocation failed.\r\n");
         return I30_AUTH_FAILED;
     }
+#if I30_LOCAL_MTLS_TEST
+    const CE_WCHAR *status = configure_local_test(session);
+#else
     const CE_WCHAR *status = configure(session, ca_file);
+#endif
     enum I30AuthResult result = I30_AUTH_CONFIG;
     if (!status) {
         status = handshake(session, link);

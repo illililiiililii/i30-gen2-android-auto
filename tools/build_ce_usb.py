@@ -204,7 +204,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           video_format='bgra', codegen='armv4t-os', h264_profile=False, h264_fast_copy=False,
           aoa_model='Android Auto', aoa_version='1.0', aoa_manufacturer='i30 Research',
           ui_config_experiment=False, ui_config_discovery=False,
-          ui_config_margins=None, ui_config_content=None, ui_config_stable=None):
+          ui_config_margins=None, ui_config_content=None, ui_config_stable=None,
+          local_mtls_test=False):
     source = ROOT / 'src/ce'
     exports = rom_exports()
     target_flags, decoder_flags = CODEGEN_FLAGS[codegen]
@@ -261,6 +262,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                     units.append(source / unit)
             if tls:
                 units.extend(('-DI30_NATIVE_TLS', f'-I{bearssl_source / "inc"}', source / 'ce_aa_tls.c'))
+                if local_mtls_test:
+                    units.extend(('-DUSE_EXTERNAL_TLS_CREDS=1', '-DI30_LOCAL_MTLS_TEST=1'))
                 if video:
                     units.extend(('-DI30_NATIVE_VIDEO', f'-I{h264_source / "src"}', source / 'ce_aa_video.c',
                                   source / 'ce_aa_projection.c', decoder))
@@ -299,6 +302,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
             exe.write_bytes(image)
             report[target] = inspect(exe, exports)
             report[target]['codegen'] = codegen
+            if local_mtls_test:
+                report[target]['local_mtls_test'] = True
             if target == DRIVER:
                 report[target]['aoa_manufacturer'] = aoa_manufacturer
                 report[target]['aoa_model'] = aoa_model
@@ -379,8 +384,15 @@ def main():
     parser.add_argument('--ui-config-margins', help='Margins TOP,BOTTOM,LEFT,RIGHT for the experiment')
     parser.add_argument('--ui-config-content', help='Content insets TOP,BOTTOM,LEFT,RIGHT for the experiment')
     parser.add_argument('--ui-config-stable', help='Stable insets TOP,BOTTOM,LEFT,RIGHT for the experiment')
+    parser.add_argument('--local-mtls-test', action='store_true',
+                        help='Opt-in isolated local mTLS profile; requires src/ce/tls_creds.h and appends a suffix to the output path')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
+    if args.local_mtls_test:
+        if not args.bearssl_source:
+            parser.error('--local-mtls-test requires --bearssl-source')
+        if not (ROOT / 'src/ce/tls_creds.h').is_file():
+            parser.error('--local-mtls-test requires src/ce/tls_creds.h; copy src/ce/tls_creds.example.h and supply local Phase 2 credentials')
     if args.h264_source and (not args.bearssl_source or not (args.h264_source / 'src/h264bsd_decoder.h').is_file() or
                              not (args.h264_source / 'LICENSE.md').is_file()):
         parser.error('--h264-source needs an h264bsd source tree and --bearssl-source')
@@ -392,7 +404,10 @@ def main():
         parser.error('--aoa-manufacturer must be ASCII')
     if len(manufacturer_bytes) > 35:
         parser.error('--aoa-manufacturer must fit the 36-byte AOA string buffer')
-    report = build(args.compiler.resolve(strict=True), args.output,
+    output = args.output
+    if args.local_mtls_test:
+        output = output.with_name(f'{output.name}-local-mtls-test')
+    report = build(args.compiler.resolve(strict=True), output,
                    args.bearssl_source.resolve(strict=True) if args.bearssl_source else None,
                    args.h264_source.resolve(strict=True) if args.h264_source else None, args.virtual_lcd_bench,
                    args.video_format, args.codegen, args.h264_profile, args.h264_fast_copy,
@@ -402,7 +417,8 @@ def main():
                    ui_config_discovery=args.ui_config_discovery,
                    ui_config_margins=args.ui_config_margins,
                    ui_config_content=args.ui_config_content,
-                   ui_config_stable=args.ui_config_stable)
+                   ui_config_stable=args.ui_config_stable,
+                   local_mtls_test=args.local_mtls_test)
     print(json.dumps(report, indent=2))
 
 
