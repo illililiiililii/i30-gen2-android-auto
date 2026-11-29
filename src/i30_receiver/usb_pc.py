@@ -5,6 +5,18 @@ from pathlib import Path
 from .transport import Device, Disconnected, InterfaceNotReady, READ_SIZE, Timeout, TransportError
 
 
+def _usb_error_detail(exc):
+    """Keep libusb/OS codes that PyUSB otherwise flattens into a message."""
+    backend = getattr(exc, "backend_error_code", None)
+    errno_value = getattr(exc, "errno", None)
+    native = getattr(exc, "win_error", None)
+    if native is None:
+        native = getattr(exc, "os_error", None)
+    return (f" [libusb={backend if backend is not None else 'unknown'}"
+            f" errno={errno_value if errno_value is not None else 'unknown'}"
+            f" native={native if native is not None else 'unavailable'}]")
+
+
 class PyUsb:
     def __init__(self, library: Path | None = None):
         import usb.backend.libusb1
@@ -28,7 +40,7 @@ class PyUsb:
         except self.core.USBError as exc:
             if exc.backend_error_code == -4:
                 raise Disconnected("USB device removed") from exc
-            raise TransportError(f"USB I/O failed: {exc}") from exc
+            raise TransportError(f"USB I/O failed: {exc}{_usb_error_detail(exc)}") from exc
 
     def devices(self):
         found = self.invoke(lambda: list(self.core.find(find_all=True, backend=self.backend)))
@@ -116,15 +128,27 @@ class PyUsb:
         except (TransportError, ValueError):
             self.dispose(raw)
             raise
-        return UsbLink(self, raw, bulk_in[0], bulk_out[0])
+        return UsbLink(self, raw, bulk_in[0], bulk_out[0],
+                       interface_number=interface.bInterfaceNumber,
+                       interface_class=interface.bInterfaceClass,
+                       interface_subclass=interface.bInterfaceSubClass,
+                       interface_protocol=interface.bInterfaceProtocol,
+                       configuration=config.bConfigurationValue)
 
 
 class UsbLink:
-    def __init__(self, adapter, device, input_endpoint, output_endpoint):
+    def __init__(self, adapter, device, input_endpoint, output_endpoint, *,
+                 interface_number=None, interface_class=None, interface_subclass=None,
+                 interface_protocol=None, configuration=None):
         self.adapter = adapter
         self.device = device
         self.input_endpoint = input_endpoint
         self.output_endpoint = output_endpoint
+        self.interface_number = interface_number
+        self.interface_class = interface_class
+        self.interface_subclass = interface_subclass
+        self.interface_protocol = interface_protocol
+        self.configuration = configuration
 
     def read(self, timeout_ms, *, size=READ_SIZE):
         data = self.adapter.invoke(self.device.read, self.input_endpoint, size, timeout=timeout_ms)

@@ -19,6 +19,7 @@ from i30_receiver.mock import (ACCESSORY, MockCapture, MockPlayback, MockUsb, PO
 from i30_receiver.platform import Platform
 from i30_receiver.session import SessionManager
 from i30_receiver.transport import AoaTransport, Device, InterfaceNotReady, Timeout
+from i30_receiver.usb_pc import _usb_error_detail
 
 try:
     import av
@@ -26,6 +27,16 @@ except ImportError:
     av = None
 
 VERSION_RESPONSE = bytes.fromhex('000300080002000100070000')
+
+
+class UsbPcDiagnosticsTests(unittest.TestCase):
+    def test_usb_error_keeps_libusb_and_errno_codes(self):
+        from usb.core import USBError
+
+        detail = _usb_error_detail(USBError('Pipe error', -32, 32))
+        self.assertIn('libusb=-32', detail)
+        self.assertIn('errno=32', detail)
+        self.assertIn('native=unavailable', detail)
 
 
 class Gd13myProjectionTests(unittest.TestCase):
