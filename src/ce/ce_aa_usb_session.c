@@ -29,6 +29,8 @@ static const CE_WCHAR *const client_keys[] = {
     L"Drivers\\USB\\ClientDrivers\\" I30_AA_DRIVER_ID,
     LOAD_CLIENTS L"6353_11520\\Default\\255\\" I30_AA_DRIVER_ID,
     LOAD_CLIENTS L"6353_11521\\Default\\255\\" I30_AA_DRIVER_ID,
+    LOAD_CLIENTS L"6353_11524\\Default\\255\\" I30_AA_DRIVER_ID,
+    LOAD_CLIENTS L"6353_11525\\Default\\255\\" I30_AA_DRIVER_ID,
     LOAD_CLIENTS L"1256_26720\\Default\\Default\\" I30_AA_DRIVER_ID,
 };
 

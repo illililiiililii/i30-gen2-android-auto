@@ -8,7 +8,7 @@ import struct
 from . import schema
 from .audio import GUIDANCE, MIC, MUSIC
 from .integration import BUTTONS
-from .wire import CONTROL, ENCRYPTED, FrameReader, Message, ProtocolError, Reassembler, encode
+from .wire import BULK, CONTROL, ENCRYPTED, FrameReader, Message, ProtocolError, Reassembler, encode
 
 CTL = schema.CTL
 MEDIA = schema.MEDIA
@@ -22,6 +22,59 @@ GUIDANCE_CHANNEL = 5
 MIC_CHANNEL = 9
 TOUCH_SIZE = (800, 480)
 VERSION = (1, 6)  # AASDK_MAJOR/MINOR in the pinned release
+VERSION_MAX_MINOR = 7  # Public AARE/OHU evidence: 1.7 responses with status 0
+VERSION_OPTIONS_MAX = 64
+
+
+def _varint(data, offset):
+    value = shift = 0
+    while offset < len(data) and shift < 35:
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 0x7f) << shift
+        if not byte & 0x80:
+            if value > 0xffffffff:
+                raise ProtocolError("Malformed version response options")
+            return value, offset
+        shift += 7
+    raise ProtocolError("Malformed version response options")
+
+
+def _scan_version_options(data, wire_type, max_field, nested=None):
+    """Bounded proto2 scan for the public VersionResponseOptions schema.
+
+    VersionResponseOptions.connection_configuration (field 1) contains
+    ping_configuration (1) and wireless_tcp_configuration (2). Those contain
+    only uint32 fields. Unknown fields and trailing bytes are rejected so the
+    next wire frame starts at an exact boundary.
+    """
+    offset = 0
+    while offset < len(data):
+        tag, offset = _varint(data, offset)
+        field = tag >> 3
+        if not field or field > max_field or (tag & 7) != wire_type:
+            raise ProtocolError("Unsupported version response option")
+        if wire_type == 0:
+            _, offset = _varint(data, offset)
+            continue
+        length, offset = _varint(data, offset)
+        if length > len(data) - offset or nested is None or field not in nested:
+            raise ProtocolError("Malformed version response option")
+        nested[field](data[offset:offset + length])
+        offset += length
+
+
+def _valid_version_options(data):
+    def ping(fields):
+        _scan_version_options(fields, 0, 4)
+
+    def wireless(fields):
+        _scan_version_options(fields, 0, 3)
+
+    def connection(fields):
+        _scan_version_options(fields, 2, 2, {1: ping, 2: wireless})
+
+    _scan_version_options(data, 2, 1, {1: connection})
 
 
 def ctrl(name):
@@ -56,11 +109,14 @@ def version_request():
 
 def version_response(message):
     if (message.channel != 0 or message.flags or message.code != ctrl("VERSION_RESPONSE")
-            or len(message.payload) != 6):
-        raise ProtocolError("Expected a six-byte version response on channel zero")
-    major, minor, status = struct.unpack(">HHh", message.payload)
-    if status != 0 or major != VERSION[0]:
+            or not 6 <= len(message.payload) <= 6 + VERSION_OPTIONS_MAX):
+        raise ProtocolError("Expected a bounded version response on channel zero")
+    major, minor, status = struct.unpack(">HHh", message.payload[:6])
+    if (status != 0 or major != VERSION[0] or
+            not VERSION[1] <= minor <= VERSION_MAX_MINOR):
         raise ProtocolError(f"Version refused or unsupported ({major}.{minor}, status={status})")
+    if len(message.payload) > 6:
+        _valid_version_options(message.payload[6:])
     return major, minor
 
 
@@ -140,6 +196,8 @@ class ProtocolSession:
 
     def feed(self, data):
         for frame in self.reader.feed(data):
+            if self.stage is Stage.VERSION and (frame.flags & BULK) != BULK:
+                raise ProtocolError("Version response must be a single frame")
             secure = bool(frame.flags & ENCRYPTED)
             if secure and (self.tls is None or not self.tls.ready):
                 raise ProtocolError("Encrypted packet arrived before TLS authentication")

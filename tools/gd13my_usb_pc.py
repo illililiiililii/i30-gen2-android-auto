@@ -12,11 +12,11 @@ from gd13my_musb import HostMusb, UsbTransferError, UsbTransferPending
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
 from i30_receiver.cli import libusb_path
-from i30_receiver.transport import Disconnected, Timeout, TransportError
+from i30_receiver.transport import ACCESSORY_PRODUCTS, Disconnected, Timeout, TransportError
 from i30_receiver.usb_pc import PyUsb
 
 
-PHONE_IDS = {(0x04e8, 0x6860), (0x18d1, 0x2d00), (0x18d1, 0x2d01)}
+PHONE_IDS = {(0x04e8, 0x6860)} | {(0x18d1, product) for product in ACCESSORY_PRODUCTS}
 VERSION_REQUEST = bytes.fromhex('00030006000100010006')
 VERSION_PREFIX = b'\x00\x03\x00\x08\x00\x02'
 USB_DIAGNOSTICS = os.environ.get('I30_USB_DIAGNOSTICS') == '1'

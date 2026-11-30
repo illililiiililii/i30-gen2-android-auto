@@ -18,7 +18,7 @@ from i30_receiver.mock import (ACCESSORY, MockCapture, MockPlayback, MockUsb, PO
                                mock_client, synthetic_h264, test_identity)
 from i30_receiver.platform import Platform
 from i30_receiver.session import SessionManager
-from i30_receiver.transport import AoaTransport, Device, InterfaceNotReady, Timeout
+from i30_receiver.transport import AoaTransport, Device, InterfaceNotReady, Timeout, TransportError
 from i30_receiver.usb_pc import PyUsb, _has_adb_interface, _usb_error_detail
 
 try:
@@ -30,17 +30,17 @@ VERSION_RESPONSE = bytes.fromhex('000300080002000100070000')
 
 
 class _FakeEndpoint:
-    def __init__(self, address):
+    def __init__(self, address, attributes=2, max_packet=512):
         self.bEndpointAddress = address
-        self.bmAttributes = 2
-        self.wMaxPacketSize = 512
+        self.bmAttributes = attributes
+        self.wMaxPacketSize = max_packet
 
 
 class _FakeInterface(list):
-    def __init__(self, number, interface_class, subclass, protocol):
-        super().__init__([_FakeEndpoint(0x81), _FakeEndpoint(0x01)])
+    def __init__(self, number, interface_class, subclass, protocol, endpoints=None, alternate=0):
+        super().__init__(endpoints if endpoints is not None else [_FakeEndpoint(0x81), _FakeEndpoint(0x01)])
         self.bInterfaceNumber = number
-        self.bAlternateSetting = 0
+        self.bAlternateSetting = alternate
         self.bInterfaceClass = interface_class
         self.bInterfaceSubClass = subclass
         self.bInterfaceProtocol = protocol
@@ -124,6 +124,62 @@ class UsbPcDiagnosticsTests(unittest.TestCase):
         backend.util.claim_interface.assert_called_once_with(raw, 0)
         link.close()
         backend.util.dispose_resources.assert_called_once_with(raw)
+
+    @staticmethod
+    def _open_backend(config):
+        backend = PyUsb.__new__(PyUsb)
+        backend.util = Mock()
+        backend.inventory = {}
+        backend.control_handles = {}
+        backend.invoke = Mock(side_effect=lambda function, *args, **kwargs: function(*args, **kwargs))
+        backend.bulk_handle_factory = Mock(side_effect=AssertionError("unexpected direct handle"))
+        backend.active_configuration = Mock(return_value=config)
+        return backend
+
+    def test_accessory_descriptor_search_skips_adb_interface(self):
+        config = _FakeConfiguration([
+            _FakeInterface(0, 0xff, 0x42, 1,
+                           [_FakeEndpoint(0x83), _FakeEndpoint(0x03)]),
+            _FakeInterface(1, 0xff, 0xff, 0,
+                           [_FakeEndpoint(0x85), _FakeEndpoint(0x05)]),
+        ])
+        backend = self._open_backend(config)
+        raw = Mock(address=7)
+
+        link = backend.open_accessory(Device('1-2', 0x18d1, 0x2d01, 7), raw=raw)
+
+        self.assertEqual((link.input_endpoint, link.output_endpoint), (0x85, 0x05))
+        backend.util.claim_interface.assert_called_once_with(raw, 1)
+        link.close()
+
+    def test_accessory_accepts_aoa2_data_with_audio_product(self):
+        backend = self._open_backend(_FakeConfiguration([_FakeInterface(0, 0xff, 0xff, 0)]))
+        raw = Mock(address=9)
+
+        link = backend.open_accessory(Device('1-3', 0x18d1, 0x2d05, 9), raw=raw)
+
+        self.assertEqual((link.input_endpoint, link.output_endpoint), (0x81, 0x01))
+        backend.util.claim_interface.assert_called_once_with(raw, 0)
+        link.close()
+
+    def test_accessory_rejects_audio_only_product(self):
+        device = Device('1-2', 0x18d1, 0x2d02, 8)
+        self.assertFalse(device.accessory)
+        backend = self._open_backend(_FakeConfiguration([_FakeInterface(0, 1, 2, 0)]))
+        with self.assertRaisesRegex(TransportError, "no AOA accessory data interface"):
+            backend.open_accessory(device, raw=Mock(address=8))
+
+    def test_accessory_rejects_missing_and_malformed_bulk_endpoint(self):
+        configurations = [
+            _FakeConfiguration([_FakeInterface(0, 0xff, 0xff, 0,
+                                               [_FakeEndpoint(0x81), _FakeEndpoint(0x01, attributes=3)])]),
+            _FakeConfiguration([_FakeInterface(0, 0xff, 0xff, 0,
+                                               [_FakeEndpoint(0x81, max_packet=0), _FakeEndpoint(0x01)])]),
+        ]
+        for config in configurations:
+            with self.subTest(config=config), self.assertRaisesRegex(TransportError, "bulk endpoints"):
+                self._open_backend(config).open_accessory(
+                    Device('1-2', 0x18d1, 0x2d00, 7), raw=Mock(address=7))
 
 
 class Gd13myProjectionTests(unittest.TestCase):
