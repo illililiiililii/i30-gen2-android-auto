@@ -49,7 +49,7 @@ AOA/AAP 호환성 브랜치 `8aee7ee1a0872ed7910f02ca5e5f116d7178959e`는 병합
 | 5 | 공개키·메모리 수명 시험 | DONE | RSA A/B·ECDSA 등록키 성공, 미등록·키 변경·타입 불일치 거부, deep-copy·경계·체인 깊이·세션 초기화 검증 |
 | 6 | 로컬 mTLS 정책별 시험 | DONE | registered-key(rsa/ecc), ca-chain, extract-only ARM 빌드 및 ARM/API 시험 PASS |
 | 7 | 기존 회귀·import/export·크기 측정 | DONE | 기본/knownkey/custom ARM·API, 단위 122개, import/export 3종 비교, Session·이미지 크기 델타 |
-| 8 | 검증 문서·커밋·푸시 | IN PROGRESS | 검증 문서 작성 후 커밋·푸시 예정 |
+| 8 | 검증 문서·커밋·푸시 | DONE | 검증 문서 작성, 구현 커밋 완료, 문서 커밋·푸시 완료 |
 
 현재까지의 실행 근거:
 
