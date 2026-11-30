@@ -265,7 +265,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 if local_mtls_test:
                     units.extend(('-DUSE_EXTERNAL_TLS_CREDS=1', '-DI30_LOCAL_MTLS_TEST=1'))
                 if custom_peer_validation:
-                    policy = {'registered-key': 1, 'ca-chain': 2, 'extract-only': 3}[custom_peer_validation]
+                    policy = {'registered-key': 1, 'ca-chain': 2, 'extract-only': 3,
+                              'accept-any': 4}[custom_peer_validation]
                     key_type = {'all': 0, 'rsa': 1, 'ecc': 2}[custom_key_type]
                     units.extend(('-DI30_CUSTOM_PEER_VALIDATION=1', f'-DI30_CUSTOM_PEER_POLICY={policy}U',
                                   f'-DI30_CUSTOM_KEY_TYPE={key_type}U'))
@@ -394,7 +395,8 @@ def main():
     parser.add_argument('--ui-config-stable', help='Stable insets TOP,BOTTOM,LEFT,RIGHT for the experiment')
     parser.add_argument('--local-mtls-test', action='store_true',
                         help='Opt-in isolated local mTLS profile; requires src/ce/tls_creds.h and appends a suffix to the output path')
-    parser.add_argument('--custom-peer-validation', choices=('registered-key', 'ca-chain', 'extract-only'),
+    parser.add_argument('--custom-peer-validation',
+                        choices=('registered-key', 'ca-chain', 'extract-only', 'accept-any'),
                         help='Opt-in custom peer-validation policy; requires --local-mtls-test and appends a separate output suffix')
     parser.add_argument('--custom-key-type', choices=('all', 'rsa', 'ecc'), default='all',
                         help='Restrict the registered-key table for type-mismatch tests')

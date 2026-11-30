@@ -4,7 +4,6 @@
 #define LAST 2U
 #define MAX_FRAME 0x4200U
 #define MAX_MESSAGE (2U * 1024U * 1024U)
-#define VERSION_OPTIONS_MAX 64U
 #define VERSION_MAJOR 1U
 #define VERSION_MINOR_MIN 6U
 #define VERSION_MINOR_MAX 7U
@@ -35,6 +34,23 @@ enum I30WireResult i30_wire_header(const uint8_t *data, unsigned size, I30FrameH
     return I30_WIRE_OK;
 }
 
+/* The version frame starts with one bounded bulk read. Do not resize that
+ * transfer: the stable AARE attach path requests the whole 12-byte frame and
+ * lets the link adapter retain surplus bytes for subsequent reads. */
+static int read_buffered(const I30Link *link, uint8_t *data, unsigned size)
+{
+    unsigned used = 0;
+    while (used < size) {
+        int count = link->read(link->context, data + used, size - used);
+        if (count <= 0 || (unsigned)count > size - used)
+            return 0;
+        used += (unsigned)count;
+    }
+    return 1;
+}
+
+/* Trailing protobuf options are read exactly so no partial bytes remain in the
+ * staged buffer before TLS starts. */
 static int read_exact(const I30Link *link, uint8_t *data, unsigned size)
 {
     unsigned used = 0;
@@ -138,30 +154,31 @@ enum I30WireResult i30_aa_negotiate_version(const I30Link *link, uint16_t *peer_
 {
     /* Same request bytes as src/i30_receiver/protocol.py: major 1, minor 6. */
     static const uint8_t request[] = {0, FIRST | LAST, 0, 6, 0, 1, 0, 1, 0, 6};
-    uint8_t header[4], body[8U + VERSION_OPTIONS_MAX];
-    unsigned payload, options;
+    uint8_t frame[I30_VERSION_FRAME_MIN], options[I30_VERSION_OPTIONS_MAX];
+    unsigned payload, options_len;
     uint16_t minor;
 
     if (link->write(link->context, request, sizeof(request)) != (int)sizeof(request))
         return I30_WIRE_IO;
-    if (!read_exact(link, header, sizeof(header)))
+    if (!read_buffered(link, frame, sizeof(frame)))
         return I30_WIRE_IO;
-    if (header[0] != 0U || header[1] != (FIRST | LAST))
+    if (frame[0] != 0U || frame[1] != (FIRST | LAST))
         return I30_WIRE_INVALID;
-    payload = read16(header + 2);
-    if (payload < 8U || payload > sizeof(body))
+    payload = read16(frame + 2);
+    if (payload < 8U || payload > 8U + I30_VERSION_OPTIONS_MAX)
         return I30_WIRE_INVALID;
-    if (!read_exact(link, body, payload))
-        return I30_WIRE_IO;
-
-    if (read16(body) != 2U || read16(body + 2) != VERSION_MAJOR)
+    if (read16(frame + 4) != 2U || read16(frame + 6) != VERSION_MAJOR)
         return I30_WIRE_INVALID;
-    minor = (uint16_t)read16(body + 4);
-    if (read16(body + 6) != 0U || minor < VERSION_MINOR_MIN || minor > VERSION_MINOR_MAX)
+    minor = (uint16_t)read16(frame + 8);
+    if (read16(frame + 10) != 0U || minor < VERSION_MINOR_MIN || minor > VERSION_MINOR_MAX)
         return I30_WIRE_INVALID;
-    options = payload - 8U;
-    if (options && !valid_options(body + 8, options))
-        return I30_WIRE_INVALID;
+    options_len = payload - 8U;
+    if (options_len) {
+        if (!read_exact(link, options, options_len))
+            return I30_WIRE_IO;
+        if (!valid_options(options, options_len))
+            return I30_WIRE_INVALID;
+    }
     *peer_minor = minor;
     return I30_WIRE_OK;
 }

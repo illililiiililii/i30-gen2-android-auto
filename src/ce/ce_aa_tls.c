@@ -30,15 +30,34 @@
 #define I30_CUSTOM_POLICY_REGISTERED_KEY 1U
 #define I30_CUSTOM_POLICY_CA_CHAIN 2U
 #define I30_CUSTOM_POLICY_EXTRACT_ONLY 3U
+#define I30_CUSTOM_POLICY_ACCEPT_ANY 4U
+
+/* Named policies for the custom validation profiles. ACCEPT_ANY is diagnostic
+   only: it parses and copies the leaf key but never trusts the chain. */
+typedef enum I30PeerPolicy {
+    I30_PEER_REGISTERED_KEY = I30_CUSTOM_POLICY_REGISTERED_KEY,
+    I30_PEER_CA_CHAIN = I30_CUSTOM_POLICY_CA_CHAIN,
+    I30_PEER_EXTRACT_ONLY = I30_CUSTOM_POLICY_EXTRACT_ONLY,
+    I30_PEER_ACCEPT_ANY = I30_CUSTOM_POLICY_ACCEPT_ANY
+} I30PeerPolicy;
 
 #if I30_CUSTOM_PEER_VALIDATION
 #if !(USE_EXTERNAL_TLS_CREDS && I30_LOCAL_MTLS_TEST)
 #error "Custom peer validation requires local mTLS profile"
 #endif
-#if I30_CUSTOM_PEER_POLICY < 1U || I30_CUSTOM_PEER_POLICY > 3U
+#if I30_CUSTOM_PEER_POLICY < 1U || I30_CUSTOM_PEER_POLICY > 4U
 #error Unsupported custom peer validation policy
 #endif
+#if I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_EXTRACT_ONLY || \
+    I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_ACCEPT_ANY
+#define I30_DIAG_CERTS 1
+#else
+#define I30_DIAG_CERTS 0
+#endif
 #include "tls_creds.h"
+#endif
+#ifndef I30_DIAG_CERTS
+#define I30_DIAG_CERTS 0
 #endif
 
 #if USE_EXTERNAL_TLS_CREDS && !I30_LOCAL_MTLS_TEST
@@ -115,7 +134,7 @@ typedef struct CustomValidator {
     br_x509_pkey leaf;
     uint8_t leaf_digest[32];
     unsigned usages;
-    int extracted, copied, registered;
+    int extracted, copied, registered, leaf_valid;
     unsigned error;
 } CustomValidator;
 #endif
@@ -467,6 +486,74 @@ static void debug_file_error(int result)
                        L"i30 CE TLS credential file format invalid.\r\n");
 }
 
+#if I30_DIAG_CERTS
+#define I30_TLS_DIAG(message) OutputDebugStringW(message)
+
+static unsigned diag_rsa_modulus_bits(const uint8_t *modulus, size_t length)
+{
+    unsigned shift, leading = 0;
+    if (!length)
+        return 0;
+    for (shift = 0; shift < 8U && !(modulus[0] & (0x80U >> shift)); ++shift)
+        continue;
+    leading = 8U - shift;
+    return (unsigned)((length - 1U) * 8U) + leading;
+}
+
+/* Domain-separated hash of the copied public key parameters. It is not the
+   certificate DER hash and is never derived from private material. */
+static void diag_public_key_hash(const CustomValidator *cv, uint8_t digest[32])
+{
+    static const uint8_t domain[] = "I30_TLS_DIAG_PKEY_SHA256_V1";
+    br_sha256_context hash;
+    uint8_t kind;
+    uint32_t length;
+    br_sha256_init(&hash);
+    br_sha256_update(&hash, domain, sizeof(domain) - 1U);
+    kind = (uint8_t)cv->leaf.key_type;
+    br_sha256_update(&hash, &kind, 1U);
+    if (cv->leaf.key_type == BR_KEYTYPE_RSA) {
+        const br_rsa_public_key *rsa = &cv->leaf.key.rsa;
+        length = (uint32_t)rsa->nlen;
+        br_sha256_update(&hash, &length, sizeof(length));
+        br_sha256_update(&hash, rsa->n, rsa->nlen);
+        length = (uint32_t)rsa->elen;
+        br_sha256_update(&hash, &length, sizeof(length));
+        br_sha256_update(&hash, rsa->e, rsa->elen);
+    } else if (cv->leaf.key_type == BR_KEYTYPE_EC) {
+        const br_ec_public_key *ec = &cv->leaf.key.ec;
+        kind = (uint8_t)ec->curve;
+        br_sha256_update(&hash, &kind, 1U);
+        length = (uint32_t)ec->qlen;
+        br_sha256_update(&hash, &length, sizeof(length));
+        br_sha256_update(&hash, ec->q, ec->qlen);
+    }
+    br_sha256_out(&hash, digest);
+}
+
+static void diag_copied_key(const CustomValidator *cv)
+{
+    uint8_t digest[32];
+    if (!cv->copied) {
+        I30_TLS_DIAG(L"I30_TLS_DIAG key.type=NONE\r\n");
+        return;
+    }
+    if (cv->leaf.key_type == BR_KEYTYPE_RSA) {
+        const br_rsa_public_key *rsa = &cv->leaf.key.rsa;
+        I30_TLS_DIAG(L"I30_TLS_DIAG key.type=RSA\r\n");
+        debug_number(L"I30_TLS_DIAG rsa.modulus_bits=", diag_rsa_modulus_bits(rsa->n, rsa->nlen));
+        debug_number(L"I30_TLS_DIAG rsa.exponent_len=", (uint32_t)rsa->elen);
+    } else {
+        const br_ec_public_key *ec = &cv->leaf.key.ec;
+        I30_TLS_DIAG(L"I30_TLS_DIAG key.type=EC\r\n");
+        debug_number(L"I30_TLS_DIAG ec.curve_id=", (uint32_t)ec->curve);
+        debug_number(L"I30_TLS_DIAG ec.point_len=", (uint32_t)ec->qlen);
+    }
+    diag_public_key_hash(cv, digest);
+    debug_fingerprint(L"I30_TLS_DIAG public_key.sha256=", digest);
+}
+#endif /* I30_DIAG_CERTS */
+
 #if I30_CUSTOM_PEER_VALIDATION
 static const br_x509_class custom_validator;
 
@@ -544,6 +631,7 @@ static void custom_start(const br_x509_class **context, const char *server_name)
     cv->extracted = 0;
     cv->copied = 0;
     cv->registered = 0;
+    cv->leaf_valid = 0;
     cv->usages = 0;
     cv->error = 0;
     memset(cv->leaf_digest, 0, sizeof(cv->leaf_digest));
@@ -555,6 +643,10 @@ static void custom_start_cert(const br_x509_class **context, uint32_t length)
 {
     CustomValidator *cv = (CustomValidator *)context;
     cv->cert_len = 0;
+#if I30_DIAG_CERTS
+    debug_number(L"I30_TLS_DIAG cert.index=", cv->cert_count);
+    debug_number(L"I30_TLS_DIAG cert.der_len=", length);
+#endif
     if (length > CUSTOM_CERT_MAX || cv->cert_count >= CUSTOM_CHAIN_MAX) {
         cv->overflow = 1;
         cv->error = BR_ERR_X509_TRUNCATED;
@@ -583,6 +675,7 @@ static void custom_end_cert(const br_x509_class **context)
     CustomValidator *cv = (CustomValidator *)context;
     int error;
     br_sha256_context hash;
+    const br_x509_pkey *pkey;
     if (cv->chain)
         (*cv->chain)->end_cert(cv->chain);
     if (cv->cert_count++ || cv->overflow)
@@ -595,11 +688,23 @@ static void custom_end_cert(const br_x509_class **context)
     br_x509_decoder_push(&cv->decoder, cv->cert, cv->cert_len);
     error = br_x509_decoder_last_error(&cv->decoder);
     debug_number(L"i30 CE TLS custom leaf decoder result: ", (uint32_t)error);
-    if (error || !custom_copy_key(cv, br_x509_decoder_get_pkey(&cv->decoder))) {
+    pkey = br_x509_decoder_get_pkey(&cv->decoder);
+    if (error || !custom_copy_key(cv, pkey)) {
         cv->error = error ? (unsigned)error : BR_ERR_X509_INVALID_VALUE;
+#if I30_DIAG_CERTS
+        debug_number(L"I30_TLS_DIAG leaf.parse=", 0U);
+        debug_number(L"I30_TLS_DIAG leaf.decoder_error=", (uint32_t)error);
+#endif
         return;
     }
     cv->extracted = 1;
+    cv->leaf_valid = 1;
+#if I30_DIAG_CERTS
+    debug_number(L"I30_TLS_DIAG leaf.parse=", 1U);
+    debug_number(L"I30_TLS_DIAG leaf.decoder_error=", (uint32_t)error);
+    debug_fingerprint(L"I30_TLS_DIAG cert_der.sha256=", cv->leaf_digest);
+    diag_copied_key(cv);
+#endif
 #if I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_REGISTERED_KEY
     custom_find_registered(cv);
 #endif
@@ -609,10 +714,21 @@ static unsigned custom_end_chain(const br_x509_class **context)
 {
     CustomValidator *cv = (CustomValidator *)context;
     unsigned result = 0;
-    if (!cv->cert_count)
+#if I30_DIAG_CERTS
+    debug_number(L"I30_TLS_DIAG chain_count=", cv->cert_count);
+#endif
+    if (!cv->cert_count) {
+#if I30_DIAG_CERTS
+        I30_TLS_DIAG(L"I30_TLS_DIAG authentication=NOT_TRUSTED\r\n");
+#endif
         return BR_ERR_X509_EMPTY_CHAIN;
-    if (cv->error)
+    }
+    if (cv->error) {
+#if I30_DIAG_CERTS
+        I30_TLS_DIAG(L"I30_TLS_DIAG authentication=NOT_TRUSTED\r\n");
+#endif
         return cv->error;
+    }
     if (cv->chain) {
         result = (*cv->chain)->end_chain(cv->chain);
         if (result) {
@@ -620,7 +736,15 @@ static unsigned custom_end_chain(const br_x509_class **context)
             return result;
         }
     }
-#if I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_EXTRACT_ONLY
+#if I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_ACCEPT_ANY
+    if (!cv->leaf_valid) {
+        I30_TLS_DIAG(L"I30_TLS_DIAG authentication=NOT_TRUSTED\r\n");
+        return BR_ERR_X509_NOT_TRUSTED;
+    }
+    cv->usages = BR_KEYTYPE_SIGN; /* ECDHE-RSA / ECDHE-ECDSA signature verification only. */
+    I30_TLS_DIAG(L"I30_TLS_DIAG validation=ACCEPTED_UNVERIFIED_NO_CHAIN_TRUST\r\n");
+    return 0;
+#elif I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_EXTRACT_ONLY
     debug_fingerprint(L"i30 CE TLS custom EXTRACT_ONLY leaf SHA-256: ", cv->leaf_digest);
     OutputDebugStringW(L"i30 CE TLS custom EXTRACT_ONLY did not authenticate the peer.\r\n");
     return BR_ERR_X509_NOT_TRUSTED;
@@ -1002,8 +1126,13 @@ static const CE_WCHAR *configure_custom(Session *s)
         return L"i30 CE TLS guest UTC unavailable or invalid.\r\n";
     anchor = &I30_TEST_CA_ANCHOR;
     anchors = 1;
+#elif I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_ACCEPT_ANY
+    (void)I30_PEER_ACCEPT_ANY;
+    OutputDebugStringW(L"i30 CE TLS profile: CUSTOM_PEER_VALIDATION ACCEPT_ANY.\r\n");
+    I30_TLS_DIAG(L"I30_TLS_DIAG policy=ACCEPT_ANY\r\n");
 #else
     OutputDebugStringW(L"i30 CE TLS profile: CUSTOM_PEER_VALIDATION EXTRACT_ONLY.\r\n");
+    I30_TLS_DIAG(L"I30_TLS_DIAG policy=EXTRACT_ONLY\r\n");
 #endif
     br_ssl_client_init_full(&s->client, &s->validation, anchor, anchors);
 #if I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_CA_CHAIN
@@ -1398,15 +1527,27 @@ static const CE_WCHAR *handshake_error(Session *s)
 {
     unsigned error = br_ssl_engine_last_error(&s->client.eng);
     debug_number(L"i30 CE TLS BearSSL error: ", error);
+#if I30_DIAG_CERTS
+    debug_number(L"I30_TLS_DIAG tls.bearssl_error=", error);
+#endif
     if (error >= BR_ERR_RECV_FATAL_ALERT && error < BR_ERR_SEND_FATAL_ALERT) {
         const unsigned alert = error - BR_ERR_RECV_FATAL_ALERT;
         debug_number(L"i30 CE TLS peer fatal alert: ", alert);
+#if I30_DIAG_CERTS
+        I30_TLS_DIAG(L"I30_TLS_DIAG tls.alert_direction=receive\r\n");
+        debug_number(L"I30_TLS_DIAG tls.alert_type=", alert);
+#endif
         if (alert == 48) /* TLS unknown_ca */
             return L"i30 CE TLS phone rejected the head unit certificate chain (unknown CA).\r\n";
         return L"i30 CE TLS phone sent a fatal alert.\r\n";
     }
-    if (error >= BR_ERR_SEND_FATAL_ALERT)
+    if (error >= BR_ERR_SEND_FATAL_ALERT) {
         debug_number(L"i30 CE TLS local fatal alert: ", error - BR_ERR_SEND_FATAL_ALERT);
+#if I30_DIAG_CERTS
+        I30_TLS_DIAG(L"I30_TLS_DIAG tls.alert_direction=send\r\n");
+        debug_number(L"I30_TLS_DIAG tls.alert_type=", error - BR_ERR_SEND_FATAL_ALERT);
+#endif
+    }
     if (error == BR_ERR_X509_EXPIRED || error == BR_ERR_X509_TIME_UNKNOWN)
         return L"i30 CE TLS phone certificate rejected at guest UTC.\r\n";
     if (error == BR_ERR_X509_BAD_SERVER_NAME)
@@ -1530,6 +1671,10 @@ enum I30AuthResult i30_ce_authenticate(const I30Link *link, void (*start_video)(
     }
     if (status)
         OutputDebugStringW(status);
+#if I30_DIAG_CERTS
+    I30_TLS_DIAG(status ? L"I30_TLS_DIAG authentication=NOT_TRUSTED\r\n" :
+                          L"I30_TLS_DIAG authentication=ACCEPTED_UNVERIFIED\r\n");
+#endif
     for (unsigned i = 0; i < sizeof(*session); ++i)
         ((volatile uint8_t *)session)[i] = 0;
     LocalFree(session);

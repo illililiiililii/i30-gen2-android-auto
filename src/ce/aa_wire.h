@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+/* Plaintext AAP version response: 4-byte frame header plus an 8-byte body. */
+#define I30_VERSION_FRAME_MIN 12U
+#define I30_VERSION_OPTIONS_MAX 64U
+
 enum I30WireResult {
     I30_WIRE_INVALID = -1,
     I30_WIRE_IO = -2,
@@ -28,7 +32,7 @@ typedef struct I30Link {
     int (*write)(void *context, const uint8_t *buffer, unsigned size);
     /* Only installed while awaiting a new encrypted frame header. */
     void (*poll_read)(void *context, I30ReadPoll poll, void *poll_context);
-    /* Optional exact-read sizing for the plaintext version response. */
+    /* Optional exact-read sizing for trailing plaintext version options. */
     void (*set_read_size)(void *context, unsigned size);
 } I30Link;
 

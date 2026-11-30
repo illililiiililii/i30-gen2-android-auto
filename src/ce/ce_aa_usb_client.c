@@ -77,7 +77,7 @@ _Static_assert(sizeof(UsbRequest) == 8, "USB setup packet size");
 enum { USB_IN = 0x80, USB_NO_WAIT = 0x100, USB_SHORT_TRANSFER_OK = 0x200, USB_BULK = 2,
        USB_MASS_STORAGE = 8, USB_VENDOR_CLASS = 0xff, USB_ADB_SUBCLASS = 0x42 };
 enum { USB_INTERFACE_COUNT_MAX = 32, USB_ENDPOINT_COUNT_MAX = 16 };
-enum { AA_VERSION_HEADER = 4, AA_VERSION_MIN_FRAME = 12, EVENT_ALREADY_EXISTS = 183, WAIT_TIMEOUT = 258 };
+enum { EVENT_ALREADY_EXISTS = 183, WAIT_TIMEOUT = 258 };
 enum { USB_VERSION_MS = 3000, USB_TLS_MS = 8000, USB_VIDEO_MS = 20000 };
 
 typedef struct UsbLink {
@@ -295,9 +295,8 @@ static int read_link(void *opaque, uint8_t *data, unsigned capacity)
     return (int)count;
 }
 
-/* Version negotiation reads one framed response at a time. Keep the bulk
- * transfer request exact so a longer response cannot leave a partial frame in
- * the staged buffer and corrupt the first TLS read. */
+/* The minimum version frame is one bounded bulk read. Only trailing options,
+ * when present, use an exact transfer so no partial frame remains staged. */
 static void set_read_size(void *opaque, unsigned size)
 {
     UsbLink *link = opaque;
@@ -521,7 +520,7 @@ int USBDeviceAttach(CE_HANDLE device, const UsbFunctions *api, const UsbInterfac
     link.api = api;
     link.start = GetTickCount();
     link.timeout = USB_VERSION_MS;
-    link.read_size = AA_VERSION_HEADER;
+    link.read_size = I30_VERSION_FRAME_MIN;
     link.offset = link.used = 0;
     link.set_read_size = 0;
 #ifdef I30_NATIVE_TLS

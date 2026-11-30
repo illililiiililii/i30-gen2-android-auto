@@ -230,7 +230,10 @@ class UsbClient(Machine):
             frame[6:8] = b'\x00\x02'
         elif case == 'version-old-minor':
             frame[8:10] = b'\x00\x05'
-        return bytes(frame)
+        # The stable AARE attach path requests the full 12-byte minimum frame.
+        # Short negative fixtures are padded only after the declared payload
+        # length is set, so validation still rejects them by header bounds.
+        return bytes(frame).ljust(12, b'\x00')
 
     def load_descriptors(self, device, interfaces, selected, endpoint_sets):
         assert 0 < len(interfaces) <= 32 and 0 <= selected < len(interfaces)
@@ -334,12 +337,17 @@ class UsbClient(Machine):
             if self.case == 'version-disconnect':
                 return 0
             if not self.version_header_sent:
-                assert size == 4
-                self.cpu.mem_write(data, self.version_frame[:4])
+                assert size == 12
+                self.cpu.mem_write(data, self.version_frame[:12])
                 self.version_header_sent = True
+                # A normal version response fits in the single 12-byte read.
+                # Longer option frames keep the body flag clear for the exact
+                # trailing read.
+                if len(self.version_frame) <= 12:
+                    self.version_body_sent = True
             elif not self.version_body_sent:
-                assert size == len(self.version_frame) - 4
-                self.cpu.mem_write(data, self.version_frame[4:])
+                assert size == len(self.version_frame) - 12
+                self.cpu.mem_write(data, self.version_frame[12:])
                 self.version_body_sent = True
             else:
                 raise AssertionError('Unexpected bulk read after the version response')
@@ -1344,7 +1352,8 @@ def test_custom_peer_validation(path, openssl, fixtures):
     abi = json.loads(path.with_name('abi.json').read_text(encoding='utf-8'))[path.name]
     policy = abi.get('custom_peer_validation')
     key_type = abi.get('custom_key_type')
-    assert policy in ('registered-key', 'ca-chain', 'extract-only') and abi.get('local_mtls_test') is True, abi
+    assert policy in ('registered-key', 'ca-chain', 'extract-only', 'accept-any') and \
+        abi.get('local_mtls_test') is True, abi
     assert sha256(path.read_bytes()).hexdigest() == abi['sha256']
     rsa_cipher = 'ECDHE-RSA-AES128-GCM-SHA256'
     ecc_cipher = 'ECDHE-ECDSA-AES128-GCM-SHA256'
@@ -1361,7 +1370,14 @@ def test_custom_peer_validation(path, openssl, fixtures):
     def success(certificate, key, cipher=rsa_cipher, clock=None):
         guest, result = attach(certificate, key, cipher=cipher, clock=clock)
         assert guest.authenticated and guest.closed_gracefully and not guest.services.channels, result
-        assert result['debug'][-1] == 'i30 CE authenticated service discovery completed.', result
+        service_line = 'i30 CE authenticated service discovery completed.'
+        if policy == 'accept-any':
+            # Diagnostic-only profile: require both markers, but do not relax
+            # the strict final-line expectation for pre-existing profiles.
+            assert service_line in result['debug'], result
+            assert 'I30_TLS_DIAG authentication=ACCEPTED_UNVERIFIED' in result['debug'], result
+        else:
+            assert result['debug'][-1] == service_line, result
         assert profile_line in result['debug'], result
         assert guest.peer.cipher() == (cipher, 'TLSv1.2', 128), guest.peer.cipher()
         peer_cert = guest.peer.getpeercert(binary_form=True)
@@ -1431,6 +1447,40 @@ def test_custom_peer_validation(path, openssl, fixtures):
                                            'guest_debug': wrong_type_result['debug'][-1]}
             _, redirect = success('ecc-server.pem', 'ecc-server-key.pem', ecc_cipher)
             report['session_reset_after_rejection'] = {'authenticated': True, 'debug': redirect['debug'][-1]}
+    elif policy == 'accept-any':
+        _, rsa = success('unregistered-server.pem', 'unregistered-server-key.pem')
+        assert 'i30 CE TLS custom registered key index:' not in str(rsa['debug']), rsa
+        assert 'I30_TLS_DIAG policy=ACCEPT_ANY' in rsa['debug'], rsa
+        assert 'I30_TLS_DIAG key.type=RSA' in rsa['debug'], rsa
+        assert any(entry.startswith('I30_TLS_DIAG rsa.modulus_bits=') for entry in rsa['debug']), rsa
+        assert any(entry.startswith('I30_TLS_DIAG rsa.exponent_len=') for entry in rsa['debug']), rsa
+        assert any(entry.startswith('I30_TLS_DIAG public_key.sha256=') for entry in rsa['debug']), rsa
+        assert any(entry.startswith('I30_TLS_DIAG cert_der.sha256=') for entry in rsa['debug']), rsa
+        assert 'I30_TLS_DIAG authentication=ACCEPTED_UNVERIFIED' in rsa['debug'], rsa
+        report['unregistered_rsa'] = {'authenticated': True, 'negotiated_cipher': rsa_cipher,
+                                      'diagnostics': [entry for entry in rsa['debug']
+                                                      if entry.startswith('I30_TLS_DIAG')]}
+
+        _, ecc = success('ecc-server.pem', 'ecc-server-key.pem', ecc_cipher)
+        assert 'I30_TLS_DIAG key.type=EC' in ecc['debug'], ecc
+        assert any(entry.startswith('I30_TLS_DIAG ec.curve_id=') for entry in ecc['debug']), ecc
+        assert any(entry.startswith('I30_TLS_DIAG ec.point_len=') for entry in ecc['debug']), ecc
+        assert 'I30_TLS_DIAG authentication=ACCEPTED_UNVERIFIED' in ecc['debug'], ecc
+        report['unregistered_ecc'] = {'authenticated': True, 'negotiated_cipher': ecc_cipher,
+                                      'diagnostics': [entry for entry in ecc['debug']
+                                                      if entry.startswith('I30_TLS_DIAG')]}
+
+        deep, deep_result = rejection('deep-server-chain.pem', 'server-key.pem')
+        assert 'I30_TLS_DIAG authentication=NOT_TRUSTED' in deep_result['debug'], deep_result
+        report['chain_depth_rejection'] = {'authenticated': deep.authenticated,
+                                           'peer_error': deep.peer_error,
+                                           'diagnostic': 'I30_TLS_DIAG authentication=NOT_TRUSTED'}
+
+        oversized, oversized_result = rejection('oversized-server.pem', 'server-key.pem')
+        assert 'I30_TLS_DIAG authentication=NOT_TRUSTED' in oversized_result['debug'], oversized_result
+        report['certificate_bound_rejection'] = {'authenticated': oversized.authenticated,
+                                                 'peer_error': oversized.peer_error,
+                                                 'diagnostic': 'I30_TLS_DIAG authentication=NOT_TRUSTED'}
     elif policy == 'ca-chain':
         _, trusted = success('server.pem', 'server-key.pem')
         assert 'i30 CE TLS custom CA chain leaf key mismatch.' not in trusted['debug'], trusted

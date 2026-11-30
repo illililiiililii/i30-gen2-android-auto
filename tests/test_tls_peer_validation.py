@@ -37,7 +37,7 @@ class ToolContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for flag in ('--custom-peer-validation', '--custom-key-type'):
             self.assertIn(flag, result.stdout)
-        for choice in ('registered-key', 'ca-chain', 'extract-only'):
+        for choice in ('registered-key', 'ca-chain', 'extract-only', 'accept-any'):
             self.assertIn(choice, result.stdout)
         for choice in ('all', 'rsa', 'ecc'):
             self.assertIn(choice, result.stdout)
@@ -49,6 +49,11 @@ class ToolContractTests(unittest.TestCase):
         self.assertIn('#error "Custom peer validation requires local mTLS profile"', source)
         self.assertIn('return BR_ERR_X509_NOT_TRUSTED;', source)
         self.assertIn('static const br_x509_class custom_validator = {', source)
+        self.assertIn('I30_PEER_ACCEPT_ANY', source)
+        self.assertIn('I30_TLS_DIAG authentication=ACCEPTED_UNVERIFIED', source)
+        self.assertIn('I30_TLS_DIAG authentication=NOT_TRUSTED', source)
+        self.assertIn('I30_TLS_DIAG leaf.decoder_error=', source)
+        self.assertIn('if (!cv->leaf_valid)', source)
 
     def test_public_credentials_contract_covers_all_registered_keys(self):
         example = (ROOT / 'src/ce/tls_creds.example.h').read_text(encoding='utf-8')
@@ -207,6 +212,45 @@ class CustomPeerValidationHarnessTests(unittest.TestCase):
         self.assertFalse(report['extract_only']['mutual_tls'])
         self.assertTrue(report['real_tls_application_data'].startswith('not attempted'))
         self.assertEqual(report['policy'], 'extract-only')
+
+    def test_accept_any_parses_key_without_authenticating_chain(self):
+        rsa = 'ECDHE-RSA-AES128-GCM-SHA256'
+        ecc = 'ECDHE-ECDSA-AES128-GCM-SHA256'
+        diag = ['I30_TLS_DIAG policy=ACCEPT_ANY', 'I30_TLS_DIAG key.type=RSA',
+                'I30_TLS_DIAG rsa.modulus_bits=2048', 'I30_TLS_DIAG rsa.exponent_len=3',
+                'I30_TLS_DIAG public_key.sha256=' + '11' * 32,
+                'I30_TLS_DIAG cert_der.sha256=' + '22' * 32,
+                'I30_TLS_DIAG authentication=ACCEPTED_UNVERIFIED']
+        outcomes = [
+            self.success_outcome('accept-any', rsa, diag),
+            self.success_outcome('accept-any', ecc,
+                                 ['I30_TLS_DIAG policy=ACCEPT_ANY', 'I30_TLS_DIAG key.type=EC',
+                                  'I30_TLS_DIAG ec.curve_id=1', 'I30_TLS_DIAG ec.point_len=65',
+                                  'I30_TLS_DIAG authentication=ACCEPTED_UNVERIFIED']),
+            self.rejection_outcome('accept-any',
+                                   ['I30_TLS_DIAG cert.der_len=9000',
+                                    'I30_TLS_DIAG chain_count=1',
+                                    'I30_TLS_DIAG leaf.parse=0',
+                                    'I30_TLS_DIAG leaf.decoder_error=46',
+                                    'I30_TLS_DIAG authentication=NOT_TRUSTED']),
+            self.rejection_outcome('accept-any',
+                                   ['I30_TLS_DIAG cert.index=4',
+                                    'I30_TLS_DIAG chain_count=5',
+                                    'I30_TLS_DIAG authentication=NOT_TRUSTED']),
+        ]
+        report = self.run_policy('accept-any', 'all', outcomes)
+        self.assertTrue(report['unregistered_rsa']['authenticated'])
+        self.assertTrue(report['unregistered_ecc']['authenticated'])
+        self.assertFalse(report['certificate_bound_rejection']['authenticated'])
+        self.assertFalse(report['chain_depth_rejection']['authenticated'])
+        self.assertEqual(report['policy'], 'accept-any')
+        self.assertIn('service discovery', report['real_tls_application_data'])
+        all_diagnostics = [entry for value in report.values() if isinstance(value, dict)
+                           for entry in value.get('diagnostics', [])]
+        self.assertTrue(all_diagnostics)
+        forbidden = ('private', 'secret', 'BEGIN RSA PRIVATE KEY', 'BEGIN PRIVATE KEY')
+        for entry in all_diagnostics:
+            self.assertFalse(any(token.lower() in entry.lower() for token in forbidden), entry)
 
 
 if __name__ == '__main__':

@@ -7,6 +7,9 @@
 - [현재 상태](PROJECT_STATUS.md)
 - [다음 작업](NEXT_TASKS.md)
 - [최신 인계](HANDOFF.md)
+- [통합·실폰 시험 준비 상태](testing/INTEGRATED_REAL_PHONE_TEST_STATUS.md) — Phase 4 단일 진입점
+- [통합·실폰 시험 검증 기록](testing/INTEGRATED_REAL_PHONE_TEST_VERIFICATION.md) — P0~P4 근거와 PASS/FAIL/NOT RUN 분류
+- [통합·실폰 시험 체크리스트](testing/INTEGRATED_REAL_PHONE_TEST_CHECKLIST.md) — 재진입·승인 경계
 - [v8 실폰 USB 재연결 시험](testing/AARE_PHYSICAL_USB_RECOVERY.md)
 - [순정 지도 리소스·영상 출력 조사](testing/AARE_STOCK_RESOURCE_BASELINE.md)
 - [TLS 자격 증명 분리 Phase 1 상태와 Phase 2 인계](testing/TLS_CREDENTIAL_REFACTOR_STATUS.md)
@@ -28,7 +31,7 @@
 - [safety](safety/README.md) — 5개
 - [firmware](firmware/README.md) — 2개
 - [hardware](hardware/README.md) — 11개
-- [testing](testing/README.md) — 4개
+- [testing](testing/README.md) — 11개
 
 과거 보고서는 작성 당시의 증거다. 최신 상태와 충돌하면 날짜·커밋·시험 조건을 비교하고 원본을 덮어쓰지 않는다. `build/`, `firmware/`, 일부 `research/evidence/` 경로는 로컬 산출물일 수 있다.
 
