@@ -43,11 +43,23 @@
 
 | 단계 | 상태 | 비고 |
 |---|---|---|
-| P0 환경 및 병합 | IN PROGRESS | fetch·SHA 확인 완료, 통합 worktree 생성 완료, AOA 병합 예정 |
-| P1 통합 빌드 및 회귀 | NOT RUN | 6개 프로필 빌드와 전체 회귀 예정 |
-| P2 가상폰 타임아웃 원인 분석 및 수정 | NOT RUN | 기본 AARE 프로필만 사용, A/B/C 비교 예정 |
+| P0 환경 및 병합 | DONE | 병합 커밋 `7a36cf9935c9a1421b4112998db59309888fe8ec`, 두 SHA 모두 조상, `git diff --check` PASS |
+| P1 통합 빌드 및 회귀 | DONE | 6개 프로필 ARM 빌드·ARM/API PASS, 단위 128개 PASS(skipped 11), import/export·문자열 비교 PASS |
+| P2 가상폰 타임아웃 원인 분석 및 수정 | IN PROGRESS | 기본 AARE 프로필만 사용, A/B/C 비교 예정 |
 | P3 TLS 인증서 진단 로그 검증 | NOT RUN | EXTRACT_ONLY 기존 동작 유지, 로그 항목 검증 예정 |
 | P4 실폰 시험 준비 및 최종 보고 | NOT RUN | 사용자 승인 전 연결하지 않음 |
+
+### P1 실행 근거
+
+- 현재 통합 소스에서 `protoc` 고정 스키마로 `build/i30-receiver.pyz`를 재생성했고, 원본에서 `research/evidence/phase1-rom.json`만 복사했다. 생성 헤더·개인키·바이너리 산출물은 Git에서 제외된다.
+- 집중 단위 50개, 전체 단위 128개 실행, 실패 0, skipped 11. 120개와 122개를 단순 합산하지 않고 실제 발견된 128개만 기록했다.
+- ARM 빌드 6종 PASS: default, knownkey, registered-key/rsa, registered-key/ecc, ca-chain, extract-only. 각 출력 경로는 분리했다.
+- ARM/API 6종 PASS. 기본 프로필은 확장된 24개 USB fixture, AARE 상호 TLS, wrong pin/bad chain/key mismatch/fingerprint 거부, 31개 영상 항목, 30라운드 stress, 순정 입력·복귀를 확인했다.
+- knownkey mTLS PASS, custom 4종 PASS. EXTRACT_ONLY는 인증·서비스 탐색 성공을 기대하지 않고 인증 거부 진단만 확인했다.
+- import 이름·export 이름 3개 산출물 모두 기준과 일치, 커스텀 빌드에 새 import 없음. 기본 `i30usb.dll`에 커스텀 검증 문자열 없음.
+- 원시 로그는 `build/integrated/verification/`, 요약은 같은 디렉터리의 `summary-p1.json`에 있다.
+
+병합 충돌은 `tools/emulate_ce_usb.py`의 `main()` USB fixture 블록 한 곳에서 발생했다. TLS 측은 local-mTLS/custom 검증 프로필에서 기본 USB fixture를 건너뛰는 조건을, AOA/AAP 측은 PID·descriptor·version 확장 fixture를 각각 추가했다. 해결 결과는 두 조건을 모두 포함한다: isolated TLS 프로필이 아니면 확장된 24개 USB 케이스를 실행하고, isolated 프로필이면 `client={}`로 남긴다. ours/theirs 일괄 선택은 사용하지 않았다.
 
 ## 5. 필수 보존 기능
 
