@@ -205,7 +205,7 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           aoa_model='Android Auto', aoa_version='1.0', aoa_manufacturer='i30 Research',
           ui_config_experiment=False, ui_config_discovery=False,
           ui_config_margins=None, ui_config_content=None, ui_config_stable=None,
-          local_mtls_test=False):
+          local_mtls_test=False, custom_peer_validation=None, custom_key_type='all'):
     source = ROOT / 'src/ce'
     exports = rom_exports()
     target_flags, decoder_flags = CODEGEN_FLAGS[codegen]
@@ -264,6 +264,11 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 units.extend(('-DI30_NATIVE_TLS', f'-I{bearssl_source / "inc"}', source / 'ce_aa_tls.c'))
                 if local_mtls_test:
                     units.extend(('-DUSE_EXTERNAL_TLS_CREDS=1', '-DI30_LOCAL_MTLS_TEST=1'))
+                if custom_peer_validation:
+                    policy = {'registered-key': 1, 'ca-chain': 2, 'extract-only': 3}[custom_peer_validation]
+                    key_type = {'all': 0, 'rsa': 1, 'ecc': 2}[custom_key_type]
+                    units.extend(('-DI30_CUSTOM_PEER_VALIDATION=1', f'-DI30_CUSTOM_PEER_POLICY={policy}U',
+                                  f'-DI30_CUSTOM_KEY_TYPE={key_type}U'))
                 if video:
                     units.extend(('-DI30_NATIVE_VIDEO', f'-I{h264_source / "src"}', source / 'ce_aa_video.c',
                                   source / 'ce_aa_projection.c', decoder))
@@ -304,6 +309,9 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
             report[target]['codegen'] = codegen
             if local_mtls_test:
                 report[target]['local_mtls_test'] = True
+            if custom_peer_validation:
+                report[target]['custom_peer_validation'] = custom_peer_validation
+                report[target]['custom_key_type'] = custom_key_type
             if target == DRIVER:
                 report[target]['aoa_manufacturer'] = aoa_manufacturer
                 report[target]['aoa_model'] = aoa_model
@@ -386,13 +394,19 @@ def main():
     parser.add_argument('--ui-config-stable', help='Stable insets TOP,BOTTOM,LEFT,RIGHT for the experiment')
     parser.add_argument('--local-mtls-test', action='store_true',
                         help='Opt-in isolated local mTLS profile; requires src/ce/tls_creds.h and appends a suffix to the output path')
+    parser.add_argument('--custom-peer-validation', choices=('registered-key', 'ca-chain', 'extract-only'),
+                        help='Opt-in custom peer-validation policy; requires --local-mtls-test and appends a separate output suffix')
+    parser.add_argument('--custom-key-type', choices=('all', 'rsa', 'ecc'), default='all',
+                        help='Restrict the registered-key table for type-mismatch tests')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
+    if args.custom_peer_validation and not args.local_mtls_test:
+        parser.error('--custom-peer-validation requires --local-mtls-test')
     if args.local_mtls_test:
         if not args.bearssl_source:
             parser.error('--local-mtls-test requires --bearssl-source')
         if not (ROOT / 'src/ce/tls_creds.h').is_file():
-            parser.error('--local-mtls-test requires src/ce/tls_creds.h; copy src/ce/tls_creds.example.h and supply local Phase 2 credentials')
+            parser.error('--local-mtls-test requires src/ce/tls_creds.h; copy src/ce/tls_creds.example.h and supply local Phase 3 credentials')
     if args.h264_source and (not args.bearssl_source or not (args.h264_source / 'src/h264bsd_decoder.h').is_file() or
                              not (args.h264_source / 'LICENSE.md').is_file()):
         parser.error('--h264-source needs an h264bsd source tree and --bearssl-source')
@@ -407,6 +421,11 @@ def main():
     output = args.output
     if args.local_mtls_test:
         output = output.with_name(f'{output.name}-local-mtls-test')
+    if args.custom_peer_validation:
+        suffix = f'{output.name}-custom-{args.custom_peer_validation}'
+        if args.custom_peer_validation == 'registered-key':
+            suffix = f'{suffix}-{args.custom_key_type}'
+        output = output.with_name(suffix)
     report = build(args.compiler.resolve(strict=True), output,
                    args.bearssl_source.resolve(strict=True) if args.bearssl_source else None,
                    args.h264_source.resolve(strict=True) if args.h264_source else None, args.virtual_lcd_bench,
@@ -418,7 +437,9 @@ def main():
                    ui_config_margins=args.ui_config_margins,
                    ui_config_content=args.ui_config_content,
                    ui_config_stable=args.ui_config_stable,
-                   local_mtls_test=args.local_mtls_test)
+                   local_mtls_test=args.local_mtls_test,
+                   custom_peer_validation=args.custom_peer_validation,
+                   custom_key_type=args.custom_key_type)
     print(json.dumps(report, indent=2))
 
 

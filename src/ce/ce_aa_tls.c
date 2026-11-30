@@ -17,6 +17,29 @@
 #ifndef I30_LOCAL_MTLS_TEST
 #define I30_LOCAL_MTLS_TEST 0
 #endif
+#ifndef I30_CUSTOM_PEER_VALIDATION
+#define I30_CUSTOM_PEER_VALIDATION 0
+#endif
+#ifndef I30_CUSTOM_PEER_POLICY
+#define I30_CUSTOM_PEER_POLICY 1
+#endif
+#ifndef I30_CUSTOM_KEY_TYPE
+#define I30_CUSTOM_KEY_TYPE 0
+#endif
+
+#define I30_CUSTOM_POLICY_REGISTERED_KEY 1U
+#define I30_CUSTOM_POLICY_CA_CHAIN 2U
+#define I30_CUSTOM_POLICY_EXTRACT_ONLY 3U
+
+#if I30_CUSTOM_PEER_VALIDATION
+#if !(USE_EXTERNAL_TLS_CREDS && I30_LOCAL_MTLS_TEST)
+#error "Custom peer validation requires local mTLS profile"
+#endif
+#if I30_CUSTOM_PEER_POLICY < 1U || I30_CUSTOM_PEER_POLICY > 3U
+#error Unsupported custom peer validation policy
+#endif
+#include "tls_creds.h"
+#endif
 
 #if USE_EXTERNAL_TLS_CREDS && !I30_LOCAL_MTLS_TEST
 #error External test credentials require local mTLS test mode
@@ -75,6 +98,28 @@ typedef struct HandshakeTrace {
     int encrypted;
 } HandshakeTrace;
 
+#if I30_CUSTOM_PEER_VALIDATION
+#define CUSTOM_CERT_MAX 8192U
+#define CUSTOM_CHAIN_MAX 4U
+#define CUSTOM_KEY_BLOB_MAX 1024U
+
+typedef struct CustomValidator {
+    const br_x509_class *vtable;
+    const br_x509_class **chain;
+    uint8_t cert[CUSTOM_CERT_MAX];
+    size_t cert_len;
+    unsigned cert_count;
+    int overflow;
+    br_x509_decoder_context decoder;
+    uint8_t key_blob[CUSTOM_KEY_BLOB_MAX];
+    br_x509_pkey leaf;
+    uint8_t leaf_digest[32];
+    unsigned usages;
+    int extracted, copied, registered;
+    unsigned error;
+} CustomValidator;
+#endif
+
 typedef struct Session {
     br_ssl_client_context client;
     br_x509_minimal_context validation;
@@ -89,6 +134,9 @@ typedef struct Session {
 #if I30_LOCAL_MTLS_TEST
     br_x509_knownkey_context test_server_validation;
 #endif
+#if I30_CUSTOM_PEER_VALIDATION
+    CustomValidator custom;
+#endif
     HandshakeTrace tx, rx;
     uint8_t io[BR_SSL_BUFSIZE_BIDI];
     uint8_t wire[TLS_FRAME_MAX + 6U];
@@ -102,8 +150,8 @@ typedef struct Session {
     unsigned dn_size, fragment_remaining, message_remaining;
 } Session;
 
-#if I30_LOCAL_MTLS_TEST
-/* The selected profile calls configure_local_test(); keep the default helper
+#if I30_LOCAL_MTLS_TEST || I30_CUSTOM_PEER_VALIDATION
+/* The selected profile does not call configure(); keep the default helper
    compiled without changing its body or losing -Wunused-function coverage. */
 static const CE_WCHAR *configure(Session *s, CE_HANDLE ca_file) __attribute__((unused));
 #endif
@@ -419,6 +467,203 @@ static void debug_file_error(int result)
                        L"i30 CE TLS credential file format invalid.\r\n");
 }
 
+#if I30_CUSTOM_PEER_VALIDATION
+static const br_x509_class custom_validator;
+
+static int custom_pkey_equal(const br_x509_pkey *first, const br_x509_pkey *second) __attribute__((unused));
+
+static int custom_pkey_equal(const br_x509_pkey *first, const br_x509_pkey *second)
+{
+    if (!first || !second || first->key_type != second->key_type)
+        return 0;
+    if (first->key_type == BR_KEYTYPE_RSA) {
+        const br_rsa_public_key *a = &first->key.rsa, *b = &second->key.rsa;
+        return a->nlen == b->nlen && a->elen == b->elen &&
+               !memcmp(a->n, b->n, a->nlen) && !memcmp(a->e, b->e, a->elen);
+    }
+    if (first->key_type == BR_KEYTYPE_EC) {
+        const br_ec_public_key *a = &first->key.ec, *b = &second->key.ec;
+        return a->curve == b->curve && a->qlen == b->qlen && !memcmp(a->q, b->q, a->qlen);
+    }
+    return 0;
+}
+
+static int custom_copy_key(CustomValidator *cv, const br_x509_pkey *source)
+{
+    if (!source || (source->key_type != BR_KEYTYPE_RSA && source->key_type != BR_KEYTYPE_EC))
+        return 0;
+    memset(&cv->leaf, 0, sizeof(cv->leaf));
+    cv->leaf.key_type = source->key_type;
+    if (source->key_type == BR_KEYTYPE_RSA) {
+        const br_rsa_public_key *rsa = &source->key.rsa;
+        if (!rsa->nlen || !rsa->elen || rsa->nlen + rsa->elen > sizeof(cv->key_blob))
+            return 0;
+        memcpy(cv->key_blob, rsa->n, rsa->nlen);
+        memcpy(cv->key_blob + rsa->nlen, rsa->e, rsa->elen);
+        cv->leaf.key.rsa = (br_rsa_public_key){cv->key_blob, rsa->nlen,
+                                               cv->key_blob + rsa->nlen, rsa->elen};
+    } else {
+        const br_ec_public_key *ec = &source->key.ec;
+        if (!ec->qlen || (size_t)ec->qlen > sizeof(cv->key_blob))
+            return 0;
+        memcpy(cv->key_blob, ec->q, ec->qlen);
+        cv->leaf.key.ec = (br_ec_public_key){ec->curve, cv->key_blob, ec->qlen};
+    }
+    cv->copied = 1;
+    return 1;
+}
+
+#if I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_REGISTERED_KEY
+static void custom_find_registered(CustomValidator *cv)
+{
+    unsigned begin = 0, end = I30_TEST_REGISTERED_KEY_COUNT;
+#if I30_CUSTOM_KEY_TYPE == 1U
+    end = I30_TEST_KEY_ECC;
+#elif I30_CUSTOM_KEY_TYPE == 2U
+    begin = I30_TEST_KEY_ECC;
+#endif
+    for (unsigned i = begin; i < end; ++i) {
+        if (custom_pkey_equal(&cv->leaf, &I30_TEST_REGISTERED_KEYS[i])) {
+            cv->registered = 1;
+            debug_number(L"i30 CE TLS custom registered key index: ", i);
+            return;
+        }
+    }
+    debug_number(L"i30 CE TLS custom peer key type: ", cv->leaf.key_type);
+    OutputDebugStringW(L"i30 CE TLS custom peer public key is not registered.\r\n");
+}
+#endif
+
+static void custom_start(const br_x509_class **context, const char *server_name)
+{
+    CustomValidator *cv = (CustomValidator *)context;
+    cv->vtable = &custom_validator;
+    cv->cert_len = 0;
+    cv->cert_count = 0;
+    cv->overflow = 0;
+    cv->extracted = 0;
+    cv->copied = 0;
+    cv->registered = 0;
+    cv->usages = 0;
+    cv->error = 0;
+    memset(cv->leaf_digest, 0, sizeof(cv->leaf_digest));
+    if (cv->chain)
+        (*cv->chain)->start_chain(cv->chain, server_name);
+}
+
+static void custom_start_cert(const br_x509_class **context, uint32_t length)
+{
+    CustomValidator *cv = (CustomValidator *)context;
+    cv->cert_len = 0;
+    if (length > CUSTOM_CERT_MAX || cv->cert_count >= CUSTOM_CHAIN_MAX) {
+        cv->overflow = 1;
+        cv->error = BR_ERR_X509_TRUNCATED;
+        debug_number(L"i30 CE TLS custom certificate rejected at chain index: ", cv->cert_count);
+    }
+    if (cv->chain)
+        (*cv->chain)->start_cert(cv->chain, length);
+}
+
+static void custom_append(const br_x509_class **context, const uint8_t *bytes, size_t length)
+{
+    CustomValidator *cv = (CustomValidator *)context;
+    if (!cv->overflow && length <= CUSTOM_CERT_MAX - cv->cert_len) {
+        memcpy(cv->cert + cv->cert_len, bytes, length);
+        cv->cert_len += length;
+    } else {
+        cv->overflow = 1;
+        cv->error = BR_ERR_X509_TRUNCATED;
+    }
+    if (cv->chain)
+        (*cv->chain)->append(cv->chain, bytes, length);
+}
+
+static void custom_end_cert(const br_x509_class **context)
+{
+    CustomValidator *cv = (CustomValidator *)context;
+    int error;
+    br_sha256_context hash;
+    if (cv->chain)
+        (*cv->chain)->end_cert(cv->chain);
+    if (cv->cert_count++ || cv->overflow)
+        return;
+    br_sha256_init(&hash);
+    br_sha256_update(&hash, cv->cert, cv->cert_len);
+    br_sha256_out(&hash, cv->leaf_digest);
+    debug_fingerprint(L"i30 CE TLS custom extracted leaf SHA-256: ", cv->leaf_digest);
+    br_x509_decoder_init(&cv->decoder, 0, 0);
+    br_x509_decoder_push(&cv->decoder, cv->cert, cv->cert_len);
+    error = br_x509_decoder_last_error(&cv->decoder);
+    debug_number(L"i30 CE TLS custom leaf decoder result: ", (uint32_t)error);
+    if (error || !custom_copy_key(cv, br_x509_decoder_get_pkey(&cv->decoder))) {
+        cv->error = error ? (unsigned)error : BR_ERR_X509_INVALID_VALUE;
+        return;
+    }
+    cv->extracted = 1;
+#if I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_REGISTERED_KEY
+    custom_find_registered(cv);
+#endif
+}
+
+static unsigned custom_end_chain(const br_x509_class **context)
+{
+    CustomValidator *cv = (CustomValidator *)context;
+    unsigned result = 0;
+    if (!cv->cert_count)
+        return BR_ERR_X509_EMPTY_CHAIN;
+    if (cv->error)
+        return cv->error;
+    if (cv->chain) {
+        result = (*cv->chain)->end_chain(cv->chain);
+        if (result) {
+            debug_number(L"i30 CE TLS custom chain validation error: ", result);
+            return result;
+        }
+    }
+#if I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_EXTRACT_ONLY
+    debug_fingerprint(L"i30 CE TLS custom EXTRACT_ONLY leaf SHA-256: ", cv->leaf_digest);
+    OutputDebugStringW(L"i30 CE TLS custom EXTRACT_ONLY did not authenticate the peer.\r\n");
+    return BR_ERR_X509_NOT_TRUSTED;
+#elif I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_REGISTERED_KEY
+    if (!cv->extracted || !cv->registered)
+        return BR_ERR_X509_NOT_TRUSTED;
+    OutputDebugStringW(L"i30 CE TLS custom validator deep copy preserved.\r\n");
+    cv->usages = BR_KEYTYPE_SIGN;
+    return 0;
+#else
+    {
+    unsigned usages = 0;
+    const br_x509_pkey *validated;
+    if (!cv->extracted)
+        return BR_ERR_X509_NOT_TRUSTED;
+    validated = (*cv->chain)->get_pkey(cv->chain, &usages);
+    if (!custom_pkey_equal(validated, &cv->leaf)) {
+        OutputDebugStringW(L"i30 CE TLS custom CA chain leaf key mismatch.\r\n");
+        return BR_ERR_X509_NOT_TRUSTED;
+    }
+    cv->usages = usages ? usages : BR_KEYTYPE_SIGN;
+    debug_number(L"i30 CE TLS custom preserved key usages: ", cv->usages);
+    return 0;
+    }
+#endif
+}
+
+static const br_x509_pkey *custom_key(const br_x509_class *const *context, unsigned *usages)
+{
+    const CustomValidator *cv = (const CustomValidator *)context;
+    if (!cv->copied)
+        return 0;
+    if (usages)
+        *usages = cv->usages;
+    return &cv->leaf;
+}
+
+static const br_x509_class custom_validator = {
+    sizeof(CustomValidator), custom_start, custom_start_cert, custom_append,
+    custom_end_cert, custom_end_chain, custom_key
+};
+#endif
+
 static unsigned big_endian(const uint8_t *bytes, unsigned size)
 {
     unsigned value = 0;
@@ -713,6 +958,9 @@ static const CE_WCHAR *configure(Session *s, CE_HANDLE ca_file)
 }
 
 #if I30_LOCAL_MTLS_TEST
+#if I30_CUSTOM_PEER_VALIDATION
+static const CE_WCHAR *configure_local_test(Session *s) __attribute__((unused));
+#endif
 static const CE_WCHAR *configure_local_test(Session *s)
 {
     uint8_t seed[32];
@@ -732,6 +980,50 @@ static const CE_WCHAR *configure_local_test(Session *s)
     if (!br_ssl_client_reset(&s->client, 0, 0)) {
         debug_number(L"i30 CE TLS local test BearSSL error: ", br_ssl_engine_last_error(&s->client.eng));
         return L"i30 CE TLS local test initialization failed.\r\n";
+    }
+    return 0;
+}
+#endif
+
+#if I30_CUSTOM_PEER_VALIDATION
+static const CE_WCHAR *configure_custom(Session *s)
+{
+    uint8_t seed[32];
+    Utc now;
+    const br_x509_trust_anchor *anchor = 0;
+    size_t anchors = 0;
+    (void)now;
+
+#if I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_REGISTERED_KEY
+    OutputDebugStringW(L"i30 CE TLS profile: CUSTOM_PEER_VALIDATION REGISTERED_KEY.\r\n");
+#elif I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_CA_CHAIN
+    OutputDebugStringW(L"i30 CE TLS profile: CUSTOM_PEER_VALIDATION CA_CHAIN.\r\n");
+    if (!read_utc(&now))
+        return L"i30 CE TLS guest UTC unavailable or invalid.\r\n";
+    anchor = &I30_TEST_CA_ANCHOR;
+    anchors = 1;
+#else
+    OutputDebugStringW(L"i30 CE TLS profile: CUSTOM_PEER_VALIDATION EXTRACT_ONLY.\r\n");
+#endif
+    br_ssl_client_init_full(&s->client, &s->validation, anchor, anchors);
+#if I30_CUSTOM_PEER_POLICY == I30_CUSTOM_POLICY_CA_CHAIN
+    br_x509_minimal_set_time(&s->validation, now.day, now.second);
+    s->custom.chain = &s->validation.vtable;
+#endif
+    s->custom.vtable = &custom_validator;
+    br_ssl_engine_set_x509(&s->client.eng, &s->custom.vtable);
+    br_ssl_client_set_single_rsa(&s->client, I30_TEST_CLIENT_CHAIN, (size_t)I30_TEST_CLIENT_CHAIN_LEN,
+                                 &I30_TEST_CLIENT_KEY, br_rsa_pkcs1_sign_get_default());
+    br_ssl_engine_set_versions(&s->client.eng, BR_TLS12, BR_TLS12);
+    br_ssl_engine_set_buffer(&s->client.eng, s->io, sizeof(s->io), 1);
+    if (!CeGenRandom(sizeof(seed), seed))
+        return L"i30 CE TLS custom test randomness unavailable.\r\n";
+    br_ssl_engine_inject_entropy(&s->client.eng, seed, sizeof(seed));
+    for (unsigned i = 0; i < sizeof(seed); ++i)
+        ((volatile uint8_t *)seed)[i] = 0;
+    if (!br_ssl_client_reset(&s->client, 0, 0)) {
+        debug_number(L"i30 CE TLS custom validation BearSSL error: ", br_ssl_engine_last_error(&s->client.eng));
+        return L"i30 CE TLS custom validation initialization failed.\r\n";
     }
     return 0;
 }
@@ -1211,7 +1503,9 @@ enum I30AuthResult i30_ce_authenticate(const I30Link *link, void (*start_video)(
         OutputDebugStringW(L"i30 CE TLS session allocation failed.\r\n");
         return I30_AUTH_FAILED;
     }
-#if I30_LOCAL_MTLS_TEST
+#if I30_CUSTOM_PEER_VALIDATION
+    const CE_WCHAR *status = configure_custom(session);
+#elif I30_LOCAL_MTLS_TEST
     const CE_WCHAR *status = configure_local_test(session);
 #else
     const CE_WCHAR *status = configure(session, ca_file);

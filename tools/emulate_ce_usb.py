@@ -1268,6 +1268,128 @@ def test_local_mtls(path, openssl, fixtures):
     return report
 
 
+def test_custom_peer_validation(path, openssl, fixtures):
+    """Exercise the isolated custom X.509 peer-validation ARM profiles."""
+    sys.path.insert(0, str(FORMAT.parents[2] / 'src'))
+    abi = json.loads(path.with_name('abi.json').read_text(encoding='utf-8'))[path.name]
+    policy = abi.get('custom_peer_validation')
+    key_type = abi.get('custom_key_type')
+    assert policy in ('registered-key', 'ca-chain', 'extract-only') and abi.get('local_mtls_test') is True, abi
+    assert sha256(path.read_bytes()).hexdigest() == abi['sha256']
+    rsa_cipher = 'ECDHE-RSA-AES128-GCM-SHA256'
+    ecc_cipher = 'ECDHE-ECDSA-AES128-GCM-SHA256'
+    files = {'i30-aare.opt': b'1\n'}
+    client_pin = sha256((fixtures / 'client.der').read_bytes()).hexdigest()
+    profile_line = f'i30 CE TLS profile: CUSTOM_PEER_VALIDATION {policy.upper().replace("-", "_")}.'
+
+    def attach(certificate, key, cipher=rsa_cipher, ca=None, clock=None):
+        context = local_mtls_context(openssl, fixtures / certificate, fixtures / key,
+                                     fixtures / (ca or 'ca.pem'), cipher)
+        guest = TlsUsbClient(path, files, context, clock=clock)
+        return guest, guest.attach()
+
+    def success(certificate, key, cipher=rsa_cipher, clock=None):
+        guest, result = attach(certificate, key, cipher=cipher, clock=clock)
+        assert guest.authenticated and guest.closed_gracefully and not guest.services.channels, result
+        assert result['debug'][-1] == 'i30 CE authenticated service discovery completed.', result
+        assert profile_line in result['debug'], result
+        assert guest.peer.cipher() == (cipher, 'TLSv1.2', 128), guest.peer.cipher()
+        peer_cert = guest.peer.getpeercert(binary_form=True)
+        assert peer_cert is not None and sha256(peer_cert).hexdigest() == client_pin, result
+        assert f'i30 CE TLS sent leaf SHA-256: {client_pin}' in result['debug'], result
+        return guest, result
+
+    def rejection(certificate, key, cipher=rsa_cipher, ca=None, clock=None):
+        guest, result = attach(certificate, key, cipher=cipher, ca=ca, clock=clock)
+        assert not guest.authenticated, result
+        return guest, result
+
+    report = {'profile': 'CUSTOM_PEER_VALIDATION', 'policy': policy, 'custom_key_type': key_type,
+              'enrolled_credential_files_required': False}
+
+    if policy == 'registered-key':
+        if key_type == 'rsa':
+            _, result_a = success('server.pem', 'server-key.pem')
+            assert 'i30 CE TLS custom registered key index: 0' in result_a['debug'], result_a
+            assert 'i30 CE TLS custom validator deep copy preserved.' in result_a['debug'], result_a
+            report['registered_rsa_a'] = {'authenticated': True, 'negotiated_cipher': rsa_cipher,
+                                          'debug': ['i30 CE TLS custom registered key index: 0',
+                                                    'i30 CE TLS custom validator deep copy preserved.']}
+            _, result_b = success('other-server.pem', 'other-server-key.pem')
+            assert 'i30 CE TLS custom registered key index: 1' in result_b['debug'], result_b
+            report['registered_rsa_b'] = {'authenticated': True,
+                                          'debug': 'i30 CE TLS custom registered key index: 1'}
+
+            unregistered, unregistered_result = rejection('unregistered-server.pem', 'unregistered-server-key.pem')
+            report['unregistered_key'] = {'authenticated': unregistered.authenticated,
+                                         'peer_error': unregistered.peer_error,
+                                         'guest_debug': unregistered_result['debug'][-1]}
+
+            wrong_type, wrong_type_result = rejection('ecc-server.pem', 'ecc-server-key.pem', ecc_cipher)
+            report['key_type_mismatch'] = {'authenticated': wrong_type.authenticated,
+                                           'peer_error': wrong_type.peer_error,
+                                           'guest_debug': wrong_type_result['debug'][-1]}
+
+            deep, deep_result = rejection('deep-server-chain.pem', 'server-key.pem')
+            deep_debug = next(entry for entry in deep_result['debug']
+                              if entry.startswith('i30 CE TLS custom certificate rejected at chain index: 4'))
+            report['chain_depth_rejection'] = {'authenticated': deep.authenticated,
+                                               'peer_error': deep.peer_error,
+                                               'guest_debug': deep_debug}
+
+            oversized, oversized_result = rejection('oversized-server.pem', 'server-key.pem')
+            bound_debug = next(entry for entry in oversized_result['debug']
+                               if entry.startswith('i30 CE TLS custom certificate rejected at chain index: 0'))
+            report['certificate_bound_rejection'] = {'authenticated': oversized.authenticated,
+                                                     'peer_error': oversized.peer_error,
+                                                     'guest_debug': bound_debug}
+
+            _, clock_result = success('server.pem', 'server-key.pem', clock=0)
+            report['unsynchronized_clock_registered_key'] = {'authenticated': True,
+                                                             'guest_clock': 0,
+                                                             'debug': clock_result['debug'][-1]}
+            _, redirect = success('server.pem', 'server-key.pem')
+            report['session_reset_after_rejection'] = {'authenticated': True, 'debug': redirect['debug'][-1]}
+        else:
+            _, result_ecc = success('ecc-server.pem', 'ecc-server-key.pem', ecc_cipher)
+            assert 'i30 CE TLS custom registered key index: 2' in result_ecc['debug'], result_ecc
+            report['registered_ecc'] = {'authenticated': True, 'negotiated_cipher': ecc_cipher,
+                                        'debug': 'i30 CE TLS custom registered key index: 2'}
+            wrong_type, wrong_type_result = rejection('server.pem', 'server-key.pem', rsa_cipher)
+            report['key_type_mismatch'] = {'authenticated': wrong_type.authenticated,
+                                           'peer_error': wrong_type.peer_error,
+                                           'guest_debug': wrong_type_result['debug'][-1]}
+            _, redirect = success('ecc-server.pem', 'ecc-server-key.pem', ecc_cipher)
+            report['session_reset_after_rejection'] = {'authenticated': True, 'debug': redirect['debug'][-1]}
+    elif policy == 'ca-chain':
+        _, trusted = success('server.pem', 'server-key.pem')
+        assert 'i30 CE TLS custom CA chain leaf key mismatch.' not in trusted['debug'], trusted
+        assert any(entry.startswith('i30 CE TLS custom preserved key usages: ') for entry in trusted['debug']), trusted
+        report['trusted_ca'] = {'authenticated': True, 'negotiated_cipher': rsa_cipher,
+                                'debug': trusted['debug'][-1]}
+        untrusted, untrusted_result = rejection('reject-server.pem', 'reject-server-key.pem')
+        report['untrusted_ca'] = {'authenticated': untrusted.authenticated,
+                                  'peer_error': untrusted.peer_error,
+                                  'guest_debug': untrusted_result['debug'][-1]}
+        _, clock_ok = success('server.pem', 'server-key.pem', clock=int(time()) + 3600)
+        report['small_clock_skew_within_validity'] = {'authenticated': True, 'debug': clock_ok['debug'][-1]}
+    else:
+        guest, result = attach('server.pem', 'server-key.pem')
+        assert not guest.authenticated, result
+        assert profile_line in result['debug'], result
+        assert 'i30 CE TLS custom EXTRACT_ONLY did not authenticate the peer.' in result['debug'], result
+        assert any(entry.startswith('i30 CE TLS custom EXTRACT_ONLY leaf SHA-256: ') for entry in result['debug']), result
+        report['extract_only'] = {'authenticated': False,
+                                  'peer_error': guest.peer_error,
+                                  'debug': [entry for entry in result['debug'] if 'EXTRACT_ONLY' in entry],
+                                  'mutual_tls': False}
+        report['real_tls_application_data'] = 'not attempted; EXTRACT_ONLY never reaches service discovery'
+        return report
+
+    report['real_tls_application_data'] = 'service discovery completed after authenticated TLS handshake'
+    return report
+
+
 class Settings(Machine):
     KEY_SUFFIX = r'\I30AA_GD13MY_061_USB_1'
 
@@ -1959,6 +2081,8 @@ def main():
     parser.add_argument('--tls-openssl', type=Path, help='Exercise the native TLS build with an ephemeral test identity')
     parser.add_argument('--local-mtls-test', type=Path,
                         help='Exercise an isolated local mTLS profile with generated throwaway credentials')
+    parser.add_argument('--custom-peer-validation', type=Path,
+                        help='Exercise an isolated custom peer-validation profile with generated throwaway credentials')
     parser.add_argument('--projection', action='store_true', help='Run the native USB-to-GDI video and preemption test')
     parser.add_argument('--stress-rounds', type=int, default=0, help='Repeat full ARM projection and resource cleanup')
     parser.add_argument('--continuous-seconds', type=int, default=0, help='Run a nominal-length ARM video stream')
@@ -1976,15 +2100,19 @@ def main():
         parser.error('ARM stress and continuous video require --tls-openssl')
     if args.local_mtls_test and not args.tls_openssl:
         parser.error('--local-mtls-test requires --tls-openssl')
-    if args.local_mtls_test and (args.stress_rounds or args.continuous_seconds):
-        parser.error('--local-mtls-test cannot be combined with stress or continuous video')
+    if args.custom_peer_validation and not args.tls_openssl:
+        parser.error('--custom-peer-validation requires --tls-openssl')
+    if args.local_mtls_test and args.custom_peer_validation:
+        parser.error('--local-mtls-test and --custom-peer-validation are mutually exclusive')
+    if (args.local_mtls_test or args.custom_peer_validation) and (args.stress_rounds or args.continuous_seconds):
+        parser.error('isolated TLS profiles cannot be combined with stress or continuous video')
     if args.stress_rounds < 0 or args.continuous_seconds < 0:
         parser.error('Test lengths cannot be negative')
     if (args.continuous_progress or args.motion_pattern or args.profile_video or
             args.profile_h264_functions) and not args.continuous_seconds:
         parser.error('Video options require --continuous-seconds')
     client = {}
-    if not args.local_mtls_test:
+    if not args.local_mtls_test and not args.custom_peer_validation:
         client = {case: UsbClient(args.artifacts / 'i30usb.dll', case).attach()
                   for case in ('switch', 'version', 'not-armed', 'storage', 'unsupported', 'wrong-interface',
                                'second-pipe-fails', 'timeout', 'version-disconnect')}
@@ -2030,6 +2158,9 @@ def main():
     if args.local_mtls_test:
         report['local_mtls_test'] = test_local_mtls(args.artifacts / 'i30usb.dll', args.tls_openssl,
                                                     args.local_mtls_test)
+    elif args.custom_peer_validation:
+        report['custom_peer_validation'] = test_custom_peer_validation(
+            args.artifacts / 'i30usb.dll', args.tls_openssl, args.custom_peer_validation)
     elif args.tls_openssl:
         report['native_tls'] = test_tls(args.artifacts / 'i30usb.dll', args.tls_openssl, args.projection,
                                         args.reject_rgb565)
