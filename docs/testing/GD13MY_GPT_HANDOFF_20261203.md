@@ -41,3 +41,17 @@ python tools/verify_gd13my_app.py build/stock-aa-install-preflight-20261203/stoc
 ```
 
 순정 GD13MY `install.crc` 첫 줄 `da46babf`는 후속 원시 바이트의 CRC32와 일치하며, 순정 `install.md5`도 `install.exe`와 일치했다. 이 비교만으로 설치기의 검사 순서나 실패 후 복구 동작을 확정할 수 없다. OEM 설정은 APP·ACC·MAP 포맷과 BSP·MICOM 설치를 활성화한다. APP 전용 설정을 실기가 수락하고 보호 영역을 그대로 두는지는 미검증이다. G:는 약 16GB SanDisk Cruzer Blade FAT32이며, 읽기 전용 확인 시 점유량 약 15.24GB가 F: 여유 약 14.70GB를 넘었다. 전체 보존에는 다른 저장 공간이 필요하다.
+
+## USB OUT 정체 시 순정 화면 반환 후속
+
+이전 실폰 로그에는 마지막 TLS 송신의 예상 길이만 남았다. 이제 진단 빌드는 USB OUT 제출 직전·반환 직후·전송 닫기 직전을 기록하며 호스트는 MUSB SESSION 변경을 기록한다. 기존 WinCE 클라이언트는 USB 제거 콜백을 등록하지 않고 `USBDeviceAttach` 안에서 세션을 동기 처리한다. 순정 USBD의 제거 시점과 오래된 실폰 정체를 양쪽에서 상호 확인하려면 새 실폰 로그가 필요하다. [WinCE USB 제거 콜백](https://learn.microsoft.com/en-us/previous-versions/windows/embedded/ms902162%28v%3Dmsdn.10%29)
+
+투사 창의 기존 타이머가 미완료 TLS OUT 전송만 감시한다. 1차 장애 주입에서는 기존 USB 유휴 제한 20초가 화면 감시기보다 먼저 만료됐다. 화면 반환은 USB 유휴 제한과 독립적으로 동작하도록 기존 TLS 예산과 같은 8초로 설정했다. 정적인 영상이나 새 프레임 간격은 판단에 사용하지 않는다. 화면을 먼저 숨기고 기존 취소 이벤트를 신호하며 자동 실행은 차단한다. USB 세션 정리가 끝난 후 순정 메뉴에서 수동 시작할 수 있다.
+
+ARM 진단 빌드, 호스트 단위 시험 47개, 가상폰 전용 시험 이미지 재추출 검증을 완료했다. 결과 경로는 `build/stock-aa-out-stall-20261203/`이다. 1차 UART 로그와 두 시험 이미지의 해시는 각각의 실행 폴더와 `image.json`에서 확인할 수 있다. 8초 후보의 격리 장애 주입 명령은 `build/stock-aa-out-stall-20261203/run-virtual.ps1 -Scenario stall -Revision '-r2'`다.
+
+8초 후보는 가상폰 첫 프레임과 ACK 후 bulk OUT 완료 IRQ를 억제하는 시험을 통과했다. WinCE UART에서 화면 반환 및 숨김이 USB 전송 닫기보다 먼저 기록됐고, 가상 USB 케이블을 연결한 채 순정 지도 픽셀이 다시 나타났다. `virtual-stall-r2/virtual-phone.json`과 UART를 보존했다. 이미지 SHA-256은 `f394ce41d68d58df93efea03a307dd7f10f8347baf27eb0193040fac9e21f657`이다. 실폰 재연결과 OEM 설치 안전성은 별도 검증 대상으로 남는다.
+
+같은 8초 후보의 일반 가상폰 재연결 시험도 통과했다. 분리 후 표시 반환, 재연결 후 새 TLS, 영상 ACK 1개 및 녹색 픽셀 3개를 `virtual-replug-r2/virtual-phone.json`에서 확인했다.
+
+별도 실폰 시험용 에뮬레이터 이미지 `build/stock-aa-out-stall-20261203/physical-image/gd13my-stock-aa-recovery.img`의 SHA-256은 `f6c0db66c093b0e97e376a77dafab551ad51adde119f4e9b8f7d6764c78b6d80`이다. 이전 성공 이미지 사본에 USB·투사 DLL 두 개를 넣고 재추출했다. 기존 로컬 진단 인증 옵션과 외부 등록 파일, 센서·오디오·마이크 설정을 대조했다. 런처 사전 검사까지 통과했다. `build/stock-aa-out-stall-20261203/launch-stock-aa-out-stall.ps1 -UsbPort 1-2 -Seconds 7200`은 독립 상태 DB를 사용한다. 기존 뷰어를 유지 중이며 이 후보의 실폰 연결은 미검증이다.
