@@ -4,7 +4,7 @@ import argparse
 from hashlib import md5, sha256
 import json
 from pathlib import Path
-from zlib import crc32
+from zlib import crc32, error as ZlibError
 
 from build_gd13my_app_archive import ARCHIVE_HASHES, ARCHIVE_NAMES
 from build_gd13my_diska import SOURCE, app_files
@@ -51,7 +51,7 @@ def main():
     try:
         expected = json.loads(args.expected.read_text(encoding='utf-8')) if args.expected else None
         print(json.dumps(verify(args.archive, expected=expected, allow_changes=args.allow_change), indent=2))
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, ZlibError) as error:
         parser.exit(1, f'{error}\n')
 
 
