@@ -1,0 +1,43 @@
+# 새 GPT에 복사할 GD13MY 프로젝트 인계
+
+작업 폴더는 `F:\i30-gen2-android-auto`, GitHub는 `illililiiililii/i30-gen2-android-auto`다. 기준은 `experiment/integrated-real-phone-test`의 보고서 커밋 `1477e23`이다. 해당 커밋에는 보고서만 있다. 빌드에 쓰인 작업 트리에는 여러 시점의 미커밋 변경이 있으므로 보존하고, 한 번에 커밋하거나 원격으로 덮어쓰지 않는다. 새 산출물은 F드라이브의 `build/`에 둔다.
+
+## 통합 구조와 인증
+
+- GD13MY 순정 WinCE의 메뉴와 설정에서 Android Auto를 연다. `i30nav.dll`은 순정 지도 위 투사 창, 터치, 화면 우선권과 자동 시작을 담당한다. `i30aa.exe`는 설정과 시작 경로를 제공한다. `i30usb.dll`은 AOA/AAP, BearSSL TLS, 서비스 탐색, 센서·오디오·마이크, H.264 소프트웨어 디코딩과 GDI 출력을 담당한다. PC의 WinUSB와 MUSB 모델은 실폰 USB를 WinCE 게스트에 전달한다.
+- 과거 오류 07의 직접 증거는 자체 시험용 헤드유닛 신원을 보냈을 때 폰 Conscrypt가 `Trust anchor for certification path not found`를 기록한 것이다. 인증서 파일 로딩과 UART 진단을 개선했고, 공식 DHU 성공과 자체 신원 실패를 별도 대조했다. 공개 DER 파싱 실패 역시 별개였다. 이후 Google 순정 실폰 투사는 기존 로컬 진단 인증 프로필에서 성공했다. 배포용 신뢰 경로, 자격 증명 사용 권한과 실기 수락은 미검증이다. 인증서·키·인증 정책은 수정 또는 업로드하지 않는다. [오류 07 증거](../authentication/resolution/RESEARCH_VALIDATION.md#오류-07과-과거-실폰-증거)
+- Discovery 정체는 센서·오디오·마이크 서비스를 보강한 뒤에도 재현됐다. 이후 채널 4 SETUP 뒤 초기 Video Focus를 알리고, 자동 실행 창이 보이기 전에 첫 프레임이 소비되던 경로를 수정해 첫 화면과 대시보드를 확인했다. [실폰 분석](STOCK_AA_2131_GEARHEAD_STALL_ANALYSIS.md)
+
+## 성공 기준과 남은 시험
+
+- 로컬 이미지 `F:\i30-gen2-android-auto\build\stock-aa-final-20261203\physical-image\gd13my-stock-aa-recovery.img`, SHA-256 `97efe6b7ac9b167fd827cc42e97b9137f77d0189c080adfff2e4d8177937eea0`. 같은 폴더 상위의 `launch-stock-aa-final.ps1`을 `-UsbPort 1-2 -Seconds 14400`으로 실행하면 독립 SQLite를 사용한다.
+- 최신 성공 근거는 실폰 자동 투사, TMAP·대시보드·앱 전환 및 20분 22초 연속 구동이다. 기존 AOA는 버전 타임아웃 두 번 뒤 차단됐고 순정 지도에 돌아갔다. 수동 리스너와 실제 케이블 재연결로 회복했다. 한 번은 스트리밍 도중 분리 뒤 마지막 화면이 남았고 Windows가 새 장치를 열어도 WinCE에서 새 EP0 시작이 없었다. MUSB가 미처리 RX/TX 완료 인터럽트를 지우는 결함을 격리 재현·수정했고 Python 46개 및 가상폰 재연결이 통과했다. 실폰에서 수정 효과, 연속 재연결 3회, 수동 종료·재실행과 1시간 시험은 추가 확인 대상이다. [최종 검증](GD13MY_FINAL_VALIDATION_20261203.md)
+- 자동 시작 실패 차단과 세이프 모드는 실제 WinCE 메뉴 경로에 연결돼 있다. 데스크톱 자식 프로세스용 supervisor의 heartbeat·강제 종료는 순정 내비 프로세스 내부 작업 스레드에 연결돼 있지 않다. 프로세스 전체 충돌 복구, 게스트 힙·핸들 누수 및 실제 최대 FPS는 미검증이다.
+- 기본 BGRA와 기존 RGB565 폴백을 유지한다. fast-copy의 지속적인 CPU 개선은 확인되지 않았다. OpenCode 07–11번과 원시 디컴파일은 있고 12–17번 문서는 로컬에서 찾지 못했다. DSP H.264 호출 계약과 DirectDraw 표면 인계는 실기 미검증이며 하드웨어 가속이 적용 준비의 선행 조건은 아니다.
+
+## 2026-12-03 수정 호스트 실폰 재시험
+
+- 17:31 폰이 빠진 상태에서 뷰어를 시작했다. 연결 후 Windows가 일반 USB 모드 장치를 열고 가상 포트에 붙였지만 게스트 EP0 열거가 시작되지 않았다.
+- 17:38 같은 이미지와 별도 SQLite로 폰을 연결한 채 뷰어를 시작하니 AOA 전환, 인증, 발견, 영상 표시까지 성공했다. 물리 분리 시 마지막 대시보드가 남았다. 마지막 영상 ACK의 TLS 쓰기에는 기대 길이 39바이트가 기록됐고 실제 쓰기 결과는 남지 않았다.
+- 미처리 DMA 완료 인터럽트를 분리 시 지우는 MUSB 결함을 단위 시험에서 재현했다. 분리 중 손실된 전송에 DMA 오류 완료를 전달하도록 수정했다. 관련 호스트 단위 시험 47개가 통과했다.
+- 같은 DMA 수정 호스트의 가상폰 단독 시험은 분리 1회, 순정 화면 반환, 새 TLS, 재연결 후 영상 ACK 1개 및 녹색 프레임까지 통과했다. 결과는 `build/stock-aa-final-20261203/host-dma-virtual/virtual-phone.json`이다.
+- 17:45부터 새 DMA 후보에서 공기계가 다시 대시보드를 표시했다. 17:49 PC에서 가상 포트를 분리·재연결하자 WinUSB는 같은 AOA 주소 53을 다시 열었다. 분리 직전 DMA/TX/RX 대기 IRQ와 보류 읽기는 모두 비어 있었다. 재연결 시 게스트의 MUSB `DEVCTL=0`, USB IRQ 0이었고 새 AAP 버전 요청이 없었다. 마지막 대시보드는 약 2분 뒤에도 남았고 앱 목록 터치에 반응하지 않았다. Android Auto 로그는 17:49:16에서 멈췄지만 순정 UART 로그는 17:55 이후에도 계속 기록됐다. 실제 정지 지점이 DMA라고 판정할 근거는 없다.
+- Windows에서 공기계는 여전히 물리 포트 2에 AOA 장치로 등록돼 있었다. Windows 포트 자체의 전원 재시작은 관리자 권한이 필요한데 현재 작업 환경은 일반 권한이다. 뷰어의 가상 재연결, Windows 포트 전원 재시작, 실제 케이블 재연결 결과를 각각 기록한다. [Microsoft USB 포트 전원 제어](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usbioctl/ni-usbioctl-ioctl_usb_hub_cycle_port)
+- 실폰 물리 분리·재연결 성공은 0/3이다. 수동 종료·재실행과 새 호스트의 1시간 연속 시험은 미검증이다. 이전 실폰 20분 22초 결과는 별도로 유지한다. 호스트만 변경했고 새 게스트 이미지나 실기 설치 패키지는 생성하지 않았다.
+- 최신 로그와 화면은 `build/stock-aa-final-20261203/phone-runs/20261203-174515-901f35aaecac4aa9a9fde5811ca3d3bc/`에 보존했다. 다음 재현 시 WinCE USB OUT의 제출·완료와 제거 콜백, MUSB의 SESSION 재설정, 순정 화면 반환 지점을 함께 계측한다.
+
+## 패키징과 실기
+
+- 실기 화면에서 S/W `GD13MY.KOR.SOP.00.061`, Firmware `GD13_I.KOR.SOP.150226.013`, NAVI APP `GD13MY.KOR.SOP.250107.13`, MAP `KOR.18.42.62`를 확인했다. 부품 번호·HW 리비전은 미확인이다. 쇼트 우려가 제기된 상태이며 임의 배선·분해·전원 재인가를 요구하지 않는다.
+- PC에서 OEM APP 재구성과 재추출 검증, 실폰 성공 이미지에서 변경 모듈 두 개를 되돌린 뒤 FAT 파일 129개 일치를 확인했다. 순정 `install.ini`에는 APP 설치 전 DiskA 포맷 설정이 있고, 실제 쓰기·검사 순서와 독립 USB/SD 복구는 검증되지 않았다. `AVNRecovery.exe` 경로 문자열만으로 무부팅 복구를 보장할 수 없다. PC 시험 패키지와 설치 승인 패키지를 분리한다. [기존 패키징](../firmware/FIRMWARE_PACKAGING.md)
+- 최초 실기 후보는 메뉴 수동 실행, 부팅·USB 자동 실행과 경고 자동 동의 기본 OFF, 순정 우선권 유지다. BSP·커널·MICOM·부트로더·지도 영역은 변경하지 않는다. 실기 쓰기는 독립 복구 확인과 별도 승인 이후에만 진행한다. G드라이브는 연구 저장 매체이며 백업과 별도 명시적 포맷 승인 전까지 읽기 전용으로 조사한다.
+
+## 설치 사전 검사 진입점
+
+`tools/verify_gd13my_app.py`는 원본 .061 APP 쌍과 비교해 헤더·멤버 MD5, 전체 CRC32·MD5·SHA-256 및 변경 경로를 점검한다. 동일 버전 순정 APP 파일 쌍은 F드라이브 `build/stock-aa-install-preflight-20261203/stock-app-reference/`에 보존했다. 119개 파일이 일치했고 변경한 헤더는 거부됐다. 이 디렉터리는 PC 복원 검사용이며 OEM 설치 매체를 구성하지 않는다.
+
+```powershell
+python tools/verify_gd13my_app.py build/stock-aa-install-preflight-20261203/stock-app-reference --expected build/stock-aa-install-preflight-20261203/original-app-integrity.json
+```
+
+순정 GD13MY `install.crc` 첫 줄 `da46babf`는 후속 원시 바이트의 CRC32와 일치하며, 순정 `install.md5`도 `install.exe`와 일치했다. 이 비교만으로 설치기의 검사 순서나 실패 후 복구 동작을 확정할 수 없다. OEM 설정은 APP·ACC·MAP 포맷과 BSP·MICOM 설치를 활성화한다. APP 전용 설정을 실기가 수락하고 보호 영역을 그대로 두는지는 미검증이다. G:는 약 16GB SanDisk Cruzer Blade FAT32이며, 읽기 전용 확인 시 점유량 약 15.24GB가 F: 여유 약 14.70GB를 넘었다. 전체 보존에는 다른 저장 공간이 필요하다.

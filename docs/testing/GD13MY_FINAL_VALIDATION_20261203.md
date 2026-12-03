@@ -1,5 +1,7 @@
 # GD13MY 최종 안정화 검증
 
+17:49 수정 호스트 실폰 재시험, USB 재연결 실패 근거, 순정 APP 사전 검사는 [후속 인계](GD13MY_GPT_HANDOFF_20261203.md)에 기록했다.
+
 ## OpenCode 가속 연구 인계
 
 2026-12-03 인계 디렉터리에 07–11번 문서가 있다. 요청된 12–17번 문서는 로컬 연구·빌드 경로에서 찾지 못했다. 후속 출력으로 `build/hwaccel-re/ghidra-out2/videodev.dll_ghidra_dump.txt`와 `ghidra-out3/002c98d9_LibMMCodec.dll_ghidra_dump.txt`, export 분석 스크립트 및 덤프를 확인했다. 이번 확인에서 해당 폴더의 Ghidra 프로젝트 파일은 찾지 못했다. 기존 산출물의 디컴파일과 주소 근거를 재사용했다.
