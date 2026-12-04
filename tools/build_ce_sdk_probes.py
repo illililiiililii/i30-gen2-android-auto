@@ -65,10 +65,13 @@ def build(args):
     compiler = (ce / 'bin/x86_arm/cl.exe').resolve(strict=True)
     linker = (ce / 'bin/x86_arm/link.exe').resolve(strict=True)
     sdk_include = sdk / 'include/ARMV4I'
+    common_include = sdk / 'include'
     sdk_lib = sdk / 'lib/ARMV4I'
     ce_lib = ce / 'lib/ARMV4I'
-    for path in (sdk_include / 'windows.h', sdk_include / 'ddraw.h', sdk_lib / 'ddraw.lib',
-                 sdk_lib / 'coredll.lib', ce_lib / 'corelibc.lib'):
+    for header in ('windows.h', 'ddraw.h'):
+        if not any((directory / header).is_file() for directory in (sdk_include, common_include)):
+            raise ValueError(f'Missing CE SDK header {header} under {common_include}')
+    for path in (sdk_lib / 'ddraw.lib', sdk_lib / 'coredll.lib', ce_lib / 'corelibc.lib'):
         if not path.is_file():
             raise ValueError(f'Missing CE SDK input {path}')
     output = args.output.resolve()
@@ -85,7 +88,7 @@ def build(args):
         subprocess.run([compiler, '/nologo', '/c', '/O2', '/MT', '/GS-', '/GR-', '/QRarch4T',
                         '/QRinterwork-return', '/D_WIN32_WCE=0x600', '/DUNDER_CE=600',
                         '/DARMV4I', '/D_ARM_', '/DARM', '/DTHUMBSUPPORT', '/DUNICODE', '/D_UNICODE',
-                        f'/I{sdk_include}', f'/I{sdk / "include"}', f'/I{ce / "include"}',
+                        f'/I{sdk_include}', f'/I{common_include}', f'/I{ce / "include"}',
                         f'/Fo{obj}', source], check=True, cwd=output)
         libs = [sdk_lib / 'coredll.lib', ce_lib / 'corelibc.lib']
         if probe == 'ddraw':

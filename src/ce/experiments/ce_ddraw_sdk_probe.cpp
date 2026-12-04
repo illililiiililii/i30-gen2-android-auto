@@ -16,6 +16,12 @@ static int report(const wchar_t *step, HRESULT hr)
     return hr == DD_OK ? 0 : 1;
 }
 
+static int report_win32_error(const wchar_t *step)
+{
+    const DWORD error = GetLastError();
+    return report(step, error ? HRESULT_FROM_WIN32(error) : E_FAIL);
+}
+
 static int probe_surface(LPDIRECTDRAW draw)
 {
     DDSURFACEDESC request = {0};
@@ -62,13 +68,13 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int)
     cls.hInstance = instance;
     cls.lpszClassName = window_class;
     if (!RegisterClassW(&cls))
-        return report(L"RegisterClass", HRESULT_FROM_WIN32(GetLastError()));
+        return report_win32_error(L"RegisterClass");
 
     HWND window = CreateWindowExW(0, window_class, L"GD13MY DirectDraw probe", WS_POPUP,
                                   0, 0, 1, 1, 0, 0, instance, 0);
     int result = 1;
     if (!window) {
-        report(L"CreateWindowEx", HRESULT_FROM_WIN32(GetLastError()));
+        report_win32_error(L"CreateWindowEx");
     } else {
         LPDIRECTDRAW draw = 0;
         HRESULT hr = DirectDrawCreate(0, &draw, 0);
@@ -82,8 +88,10 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int)
         }
         if (draw)
             draw->Release();
-        DestroyWindow(window);
+        if (!DestroyWindow(window))
+            result = report_win32_error(L"DestroyWindow");
     }
-    UnregisterClassW(window_class, instance);
+    if (!UnregisterClassW(window_class, instance))
+        result = report_win32_error(L"UnregisterClass");
     return result;
 }
