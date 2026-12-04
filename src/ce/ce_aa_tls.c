@@ -1364,7 +1364,7 @@ static int secure_read_fragment(Session *s, const I30Link *link, unsigned *chann
 {
     br_ssl_engine_context *engine = &s->client.eng;
     uint8_t header[4];
-    unsigned length, wire_len, record_bytes = 0, decoded = 0;
+    unsigned length, record_bytes = 0, decoded = 0;
     size_t capacity;
     if (poll && link->poll_read)
         link->poll_read(link->context, poll, poll_context);
@@ -1387,7 +1387,9 @@ static int secure_read_fragment(Session *s, const I30Link *link, unsigned *chann
     *channel = header[0];
     *flags = header[1] & 7U;
     length = ((unsigned)header[2] << 8) | header[3];
-    wire_len = length;
+#if I30_AA_DIAGNOSTICS
+    const unsigned wire_len = length;
+#endif
     if (!length || length > TLS_FRAME_MAX) {
 #if I30_AA_DIAGNOSTICS
         aa_diag_rx_fragment(s, *channel, *flags, wire_len, 0U, 0U, 3U);
