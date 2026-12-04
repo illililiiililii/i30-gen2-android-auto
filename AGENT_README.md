@@ -2,6 +2,14 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 영구 작업 경로는 `G:\i30-gen2-android-auto`, 기준 브랜치는 `experiment/integrated-real-phone-test`다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-05 오디오·영상·USB 소프트웨어 안정화
+
+- C: 임시 브랜치 `experiment/internal-temp-stability`의 `aa40b16`에서 이어갔다. 기존 Python/Unicorn·ARM GCC·MSVC·h264bsd/BearSSL을 재사용했다. 작업 폴더 약 35 MiB 중 빌드 산출물은 약 0.9 MiB이며 C: 여유 공간은 약 2.98 GiB다.
+- **P0 오디오** (`a66b544`, `1927718`). 이전에는 세션 마지막 close가 실패하면 드라이버가 가진 헤더와 PCM 버퍼의 포인터를 잃었다. 이제 DLL에서 재생·캡처 각각 하나의 소유권을 관리한다. reset → 준비된 헤더 반환 → close 성공 뒤에만 메모리를 해제한다. 드라이버가 실패를 반환하면 그 방향의 버퍼를 보존하고 다음 시작에서 남은 정리를 재시도한다. 영구 실패 중에는 해당 방향의 새 오디오를 열지 않는다. Windows 호스트 대역 `tests/test_ce_wave.c`는 재생 중 분리, 양방향 reset·헤더 반환·close 오류, 부분 준비·큐·시작 실패, 실패 후 12번 재연결을 통과했다. Visual Studio 개발자 셸에서 `cl /std:c11 /D_WINMM_ /Isrc/ce tests/test_ce_wave.c src/ce/ce_wave.c`로 재현한다. 실제 드라이버에서 영구 오류가 날 때의 복구와 DLL 재로드는 미확인이다.
+- **P1 영상** (`c0aec81`). 디코더의 I420 출력에서 재사용 BGRA 버퍼로 직접 변환한다. 버퍼는 코딩 크기가 커질 때만 증가하며 할당 실패를 반환한다. 기본 h264bsd와 스칼라 BGRA, 선택형 RGB565 및 폴백은 유지한다. 기존 ARM 계측의 비용은 H.264 디코드 88.057ms, BGRA 변환 36.611ms였다. 이번에는 Cortex-A8 Unicorn에서 실제 h264bsd C 변환과 NEON을 4개 크기의 전 픽셀로 대조했다. 800×480의 실행 블록 명령 슬롯은 17,282,901 → 3,222,268이었고 픽셀은 동일했다. 이 수치는 컨버터만 측정한 것으로 실기 시간이나 FPS는 미확인이다. `--neon-bgra`는 `--virtual-lcd-bench`에서만 사용 가능하다. 320×240 및 800×480 RGB565 거부→BGRA와 BGRA 할당 오류의 ARM 대역 확인도 통과했다. [기존 h264bsd 비용 분석](docs/android-auto/aare/H264_OPTIMIZATION_RESULTS.md)
+- **P2 USB** (`29651bc`). 실제 USB 데이터 링크를 PC 수신기로 넘길 때 읽기 작업을 마치고 실행기를 종료한 뒤 별개 제어 핸들을 반환한다. 로그 기록이 실패해도 정리하고, 넘기지 못한 데이터 링크는 닫는다. UI 수동 닫기는 cancel 신호 후 네이티브 워커의 종료를 확인해 창을 제거한다. 관련 Python 단위 시험과 기존 반복 종료 시험은 통과했다. G:가 돌아오면 아래 3세션 가상폰 시험과 실제 CE 드라이버 종료 동작을 별도 확인한다.
+- **검증 범위:** Python 87개 통과·9개 건너뜀, WaveOut/WaveIn 호스트 오류 시험 통과, ARMv4T 재생 전용과 재생·캡처 오브젝트 컴파일 성공. `build/low-storage-mock-import-neon-bench/`는 모의 import 번호로 ARM 링크한 검증물이다. `build/low-storage-p0/bench-link.log`에 기존 h264bsd 및 newlib wchar 경고가 남아 있다. 이미지 복구, CE SDK 설치, 신규 실폰·실기 시험은 수행하지 않았다.
+
 ## 2026-12-05 내부 저장장치 임시 개발
 
 - G:를 사용할 수 없어 C:의 Codex 작업 폴더 `gd13my-internal`에 원격 최신 `7325954`를 깊이 1로 복제했다. 사용자가 기록한 `5101468` 이후 두 선행 커밋이 원격에 있었다. 임시 브랜치는 `experiment/internal-temp-stability`다. 클론과 빌드 산출물을 합쳐 약 34 MiB, 빌드만 약 0.4 MiB였다. 시작 여유 공간은 3.27 GiB였고 검증 후 약 3.01 GiB였다. 기존 Python/Unicorn, ARM GCC, h264bsd와 두 로컬 사본의 해시가 일치한 `aasdk.pb`를 재사용했다. 펌웨어 및 이미지 다운로드·복원 없이 수행했다.
