@@ -1,12 +1,31 @@
 # GD13MY Android Auto 에이전트 인계
 
-2026-12-04 기준. 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 작업 경로는 `F:\i30-gen2-android-auto`, 브랜치는 `experiment/integrated-real-phone-test`다. 주요 단계 완료 또는 중단 시 이 문서의 판정, 증거 경로와 재개 지점을 갱신한다. 이어서 필요한 항목만 [문서 인덱스](docs/INDEX.md)에서 찾는다.
+2026-12-04 기준. 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 작업 경로는 `G:\i30-gen2-android-auto`, 브랜치는 `experiment/integrated-real-phone-test`다. 주요 단계 완료 또는 중단 시 이 문서의 판정, 증거 경로와 재개 지점을 갱신한다. 이어서 필요한 항목만 [문서 인덱스](docs/INDEX.md)에서 찾는다.
+
+## 2026-12-04 저장장치 복구
+
+- 작업 루트는 `G:\i30-gen2-android-auto`다. G:는 SanDisk Cruzer Blade USB이며 NTFS `GD13MY_DEV`로 복구했다. 기존 문서의 E:/F: 절대 경로와 이전 `build/` 폴더명은 시험 당시 기록이다. 현재 명령에는 아래 복구 경로를 사용한다. 파손된 E:/F:는 복구 입력으로 사용하지 않는다.
+- 원격 기준 `c10e0b0`에서 복제했고 미푸시 DirectDraw SDK 진단 커밋 `3ebc8cf432010831e964eaf4182604befffd30f2`를 세션에서 Git 객체까지 복원했다. OpenCode 스냅샷에서 미커밋 파일 80개를 복구했다. 기존 추적 변경의 34개 파일, 2,524 삽입 및 162 삭제가 유실 직전 기록과 일치한다. 파일 목록은 `build/recovery/integrated-snapshot-files.txt`다. 미추적 자료 전체의 동일성은 확인되지 않았다.
+- .061 순정 커널과 GDdNavi.exe, 119개 APP 파일을 포함한 순정 eMMC 시험 이미지, 이전 실폰 시험과 가상폰에 쓰인 APP 파티션 사본을 C: 캐시에서 찾았다. 기존 ARM GCC·protoc·Python·BearSSL·h264bsd는 `%LOCALAPPDATA%`에서 재사용한다. 고정 AASDK 스키마, ROM 해제 스크립트 및 ROM export를 복원했다. 공식 배포 원본 `APP.hdr`·`APP.spd.000`과 최종 PC 설치 후보의 원본 패키지는 미확보다. [현대차 구형 내비게이션 업데이트 종료 공지](https://update.hyundai.com/KR/KO/updateNoticeView/bWj0vy)
+- 재빌드한 `i30aa.exe`, `i30nav.dll`, `i30usb.dll` 세 파일의 SHA-256은 이전 최종 PC 후보 기록과 각각 일치했다. 복구본의 단위 시험은 146개 통과, 5개 건너뜀이었다. ARM 모의 P1 진단은 4개 해상도에서 통과했다. 실제 CE SDK 링크와 실폰·실차 시험은 미확인이다.
+- 순정 전용 이미지의 부팅은 WinCE LCD와 터치 보정 화면까지 확인했다. 순정 전용 시험은 지도 준비 전에 대기 상태에 머물렀다. 재생성한 Android Auto 시험 이미지는 1차에 520초 제한으로 버전 교환까지만 진행했고, 재시험은 545.055초에 종료 코드 0으로 끝났다. 순정 내비 메뉴, 상호 TLS, H.264 첫 프레임·영상 ACK, VIDEO STOP 뒤 순정 지도와 USB 콜백 종료를 확인했다. 진단 옵션을 끈 빌드 문제를 수정한 뒤 ARM/API 모의 TLS 및 투사도 통과했고, 진단을 켠 세 바이너리의 SHA-256은 그대로였다. 증거는 `build/recovery/stock-test.log`, `ce-fixture-profile-r2-arm.log`, `rebuilt-aa-virtual-r2/virtual-phone.json`이다.
+- 원본 캐시와 G:의 4,094,689,280바이트 순정·지도 이미지 SHA-256이 일치했다. 복구 이미지의 매니페스트에 용도를 명시했다. C: 원본 캐시와 G: 복구본을 독립 사본으로 보존하고, 원본 배포 패키지를 되찾으면 같은 백업 목록에 추가한다.
+- 다음 재개 지점은 복원한 기본 동작의 검증 결과를 바탕으로 기존 재연결 시험을 이어가고, 원본 패키지 백업을 찾은 뒤 이전 APP 무결성 검증을 복구하는 것이다. 신규 기능과 내비게이션 업데이트는 보류한다.
+
+### GitHub 외 별도 백업 대상
+
+| 자료 | 현재 위치 |
+| --- | --- |
+| 순정 GD13MY ROM과 내비 PE | `firmware/extracted/GD13MY/BSP/0002dfc7_kernel`, `firmware/extracted/GD13MY/APP/00d12869_GDdNavi.exe` |
+| 순정 앱·지도, 이전 시험 이미지 및 SHA-256 매니페스트 | `build/recovery/media/`, `build/recovery/aa-phone-reference/`, `build/recovery/aa-virtual/` |
+| 재빌드한 CE 수신기, PC 가상폰 이미지와 복구 재현 증거 | `build/recovery/ce/`, `build/recovery/rebuilt-aa.img`, `build/recovery/rebuilt-aa.json`, `build/recovery/` 시험 로그 |
+| 다시 확보할 자료 | 동일 .061 OEM 전체 패키지와 OEM APP 파일 쌍. 비공개 인증 자료는 출처·보관 위치만 기록하고 내용과 개인키는 공유하지 않는다. |
 
 ## 환경과 구현
 
 - 개인 소유 2013년형 현대 i30 표준형 2세대 순정 내비게이션 GD13MY(.061 한국형)에 Android Auto를 추가하고 영상 성능을 개선한다. 대상은 WinCE 6.0 ARM/OMAP 계열이다. 호스트는 Windows, PowerShell, Python과 Unicorn 기반 WinCE 에뮬레이터를 사용한다.
 - WinCE 쪽에 AOA USB, TLS, AAP 투사, 터치·오디오, 순정 메뉴 진입 및 지도 복귀 경로가 있다. 최종 PC 후보는 Android Auto 수동 실행을 지원하며 자동 실행·자동 동의는 기본 OFF다. 배포 기본 영상 경로는 소프트웨어 h264bsd와 BGRA/GDI다.
-- 최신 PC 후보와 상당량의 소스·시험 작업이 로컬에 있다. 기준 HEAD는 `0ea958f`였다. 기존 미커밋 변경은 USB/TLS/AAP·화면/오디오·에뮬레이터·패키징과 관련 문서 및 시험을 포함한다. 이어서 검증할 때 이 상태와 Git 기준을 구분한다.
+- 유실 전 최신 PC 후보와 상당량의 소스·시험 작업은 로컬에 있었다. 기준 HEAD는 `0ea958f`였다. 기존 미커밋 변경은 USB/TLS/AAP·화면/오디오·에뮬레이터·패키징과 관련 문서 및 시험을 포함한다. 이어서 검증할 때 이 상태와 Git 기준을 구분한다.
 
 ## P0 설치 준비 및 회귀
 
@@ -48,7 +67,7 @@ python tools/verify_gd13my_accel.py --compiler $cc --h264-source build/ce-video-
 | 호스트 USB·WinCE 구동 | `src/i30_receiver/usb_winusb.py`, `tools/gd13my_usb_pc.py`, `tools/view_gd13my.py`, `tools/verify_gd13my_virtual_phone.py` |
 | APP 도구 | `tools/build_gd13my_app_archive.py`, `tools/verify_gd13my_app.py`, `tools/build_gd13my_diska.py` |
 | 기존 상태와 증거 | [상태](docs/PROJECT_STATUS.md) · [다음 작업](docs/NEXT_TASKS.md) · [기존 인계](docs/HANDOFF.md) |
-| 최종 PC 후보·순정 복원 자료·검사법(로컬) | `build/gd13my-final-app-20261204/release-pc/`의 `PC-RELEASE-NOTES.md`, `Verify-PC-APP.ps1`, `pc-app-candidate/`, `pc-app.img`, `stock-app-restore-pc/`, 두 무결성 매니페스트. 상위 `run-candidate.ps1`에서 시나리오 인자 확인 |
+| 유실 전 최종 PC 후보·순정 복원 자료·검사법(기록 경로) | `build/gd13my-final-app-20261204/release-pc/`의 `PC-RELEASE-NOTES.md`, `Verify-PC-APP.ps1`, `pc-app-candidate/`, `pc-app.img`, `stock-app-restore-pc/`, 두 무결성 매니페스트. 상위 `run-candidate.ps1`에서 시나리오 인자 확인 |
 | OEM 연구 원본/산출물 | `docs/OpenCode-search/installation-recovery/`, 로컬 `build/gd13my-oem-recovery-20261204/` |
 | 원본 및 시험 지도 입력(로컬) | `firmware/original/`, `firmware/extracted/GD13MY/`, `%LOCALAPPDATA%/i30-gd13my/codex-auth-map-cache/gd13my-media-v2.img` |
 
@@ -57,6 +76,6 @@ python tools/verify_gd13my_accel.py --compiler $cc --h264-source build/ce-video-
 ## 개발 방식과 안전 범위
 
 - 기존 코드·시험·연구를 재사용한다. 필요한 변경과 시험만 수행하고 과설계·반복 분석을 줄인다. 가능한 작업은 자율적으로 진행하고 사용자 개입이 필요한 경우만 요청한다. 주요 단계에서 간결히 보고하고 정적 관측, 추론, ARM/API 모의, 가상폰, 에뮬레이터 연결 실폰, 실기기 결과를 구별한다. 검증된 변경만 선별하여 GitHub에 반영한다.
-- `rg`, Git, Python/Unicorn, 기존 ARM GNU 툴체인 및 LeanREA를 사용한다. RTK 1.2.1 로컬 실행 경로는 `build/gd13my-boot/rtk-1.2.1/rtk.exe`다. 나머지 네 도구는 현재 CLI PATH에서 찾지 못했다. Serena(심볼 탐색), Code Review Graph(의존성·영향), RTK(출력 압축), Ponytail(실용적 구현), Caveman(간결한 보고)은 설치 및 지원 여부를 먼저 확인해 유용할 때 사용한다. 미지원 도구는 강제 설치하지 않는다.
-- PC와 에뮬레이터로 한정한다. 원본 펌웨어 변경·삭제, 기존 미커밋 변경 초기화, G드라이브의 포맷·삭제·쓰기, 실제 기기 업데이트·하드웨어 제어 금지. 부트로더와 기존 설치기 보호·무결성 검사를 수정하지 않는다. BSP·커널·MICOM·파티션 변경을 금지한다.
+- `rg`, Git, Python/Unicorn, 기존 ARM GNU 툴체인 및 LeanREA를 사용한다. 복구 시작 시 Serena, Code Review Graph, RTK, Ponytail, Caveman은 CLI PATH에서 찾지 못했다. 이전 RTK 실행 파일도 복구본에서 미확보다. Serena(심볼 탐색), Code Review Graph(의존성·영향), RTK(출력 압축), Ponytail(실용적 구현), Caveman(간결한 보고)은 설치 및 지원 여부를 먼저 확인해 유용할 때 사용한다. 미지원 도구는 강제 설치하지 않는다.
+- PC와 에뮬레이터로 한정한다. 원본 펌웨어 변경·삭제, 기존 미커밋 변경 초기화, 승인 범위 밖 저장장치 포맷·삭제·쓰기와 실제 기기 업데이트·하드웨어 제어 금지. 이번 복구에는 식별한 G: 포맷과 복구본 쓰기 승인이 있었다. 부트로더와 기존 설치기 보호·무결성 검사를 수정하지 않는다. BSP·커널·MICOM·파티션 변경을 금지한다.
 - 인증서·개인키 등 민감한 자료와 원본 펌웨어를 업로드하지 않는다. 미검증 결과를 성공으로 보고하지 않고 무관한 파일을 일괄 커밋하지 않는다. 기존 연구를 새 근거 없이 처음부터 반복하지 않는다. 새 시험 출력 경로와 독립 게스트 상태를 사용한다.

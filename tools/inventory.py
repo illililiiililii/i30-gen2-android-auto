@@ -14,7 +14,7 @@ def digest(path):
     return sha.hexdigest(), md5.hexdigest(), f'{crc:08x}'
 
 def main():
-    ap=argparse.ArgumentParser(); ap.add_argument('--source',default='F:/'); ap.add_argument('--verify-only',action='store_true'); a=ap.parse_args()
+    ap=argparse.ArgumentParser(); ap.add_argument('--source',required=True,help='OEM update package directory'); ap.add_argument('--verify-only',action='store_true'); a=ap.parse_args()
     root=Path(__file__).resolve().parents[1]; source=Path(a.source).resolve(); dest=root/'firmware/original'; out=root/'research/evidence'; out.mkdir(parents=True,exist_ok=True)
     rows=[]
     for p in sorted([source/n for n in ROOT_FILES]+[p for n in ROOT_DIRS for p in (source/n).rglob('*') if p.is_file()]):
