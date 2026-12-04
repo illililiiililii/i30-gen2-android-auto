@@ -1,6 +1,8 @@
 # GD13MY agent guide
 
-Start with [status](docs/PROJECT_STATUS.md), [next tasks](docs/NEXT_TASKS.md), and [handoff](docs/HANDOFF.md). Use [topic index](docs/INDEX.md) for targeted reading; do not load every historical report. Check git status and current commit first.
+Read [AGENT_README.md](AGENT_README.md) first for current evidence, safety limits, and where to resume.
+
+Then consult [status](docs/PROJECT_STATUS.md), [next tasks](docs/NEXT_TASKS.md), and [handoff](docs/HANDOFF.md). Use [topic index](docs/INDEX.md) for targeted reading; do not load every historical report. Check git status and current commit first.
 
 - Preserve original firmware, existing evidence, and local changes. No physical flashing, bootloader, BSP, kernel, partition or MICOM changes during emulator work.
 - Keep guest USB/TLS/AAP processing and software fallback; separate host-only acceleration from deployable CE code.

@@ -1,0 +1,46 @@
+# GD13MY Android Auto 에이전트 인계
+
+2026-12-04 기준. 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 작업 경로는 `F:\i30-gen2-android-auto`, 브랜치는 `experiment/integrated-real-phone-test`다. 주요 단계 완료 또는 중단 시 이 문서의 판정, 증거 경로와 재개 지점을 갱신한다. 이어서 필요한 항목만 [문서 인덱스](docs/INDEX.md)에서 찾는다.
+
+## 환경과 구현
+
+- 개인 소유 2013년형 현대 i30 표준형 2세대 순정 내비게이션 GD13MY(.061 한국형)에 Android Auto를 추가하고 영상 성능을 개선한다. 대상은 WinCE 6.0 ARM/OMAP 계열이다. 호스트는 Windows, PowerShell, Python과 Unicorn 기반 WinCE 에뮬레이터를 사용한다.
+- WinCE 쪽에 AOA USB, TLS, AAP 투사, 터치·오디오, 순정 메뉴 진입 및 지도 복귀 경로가 있다. 최종 PC 후보는 Android Auto 수동 실행을 지원하며 자동 실행·자동 동의는 기본 OFF다. 배포 기본 영상 경로는 소프트웨어 h264bsd와 BGRA/GDI다.
+- 최신 PC 후보와 상당량의 소스·시험 작업이 로컬에 있다. 기준 HEAD는 `0ea958f`였다. 기존 미커밋 변경은 USB/TLS/AAP·화면/오디오·에뮬레이터·패키징과 관련 문서 및 시험을 포함한다. 이어서 검증할 때 이 상태와 Git 기준을 구분한다.
+
+## P0 설치 준비 및 회귀
+
+- **이번 재검증:** 순정 119개와 후보 122개 파일 검증 통과. 후보는 순정 115개 동일, 4개 교체·3개 추가다. 기존 빌더로 후보 구성 파일을 재패킹한 결과는 고정 매니페스트와 바이트 단위 해시가 일치했다. 순정·후보 각각 헤더 1바이트와 압축 볼륨 1바이트를 변경한 독립 사본 4개를 모두 종료 코드 1로 거부했다. GD13MY 단위 시험 78개 통과·1개 건너뜀, APP 출력 경로 시험 1개 통과. 증거는 `build/p0-handoff-20261204/`의 `preflight-*.json`, `corruption-results.json`이다.
+- **이번 순정 WinCE 부팅:** 기존 `build/gd13my-boot/diska.img`의 전체 FAT 파일 119개를 순정 APP 매니페스트와 읽기 대조했다. 4.5 MHz 게스트 클록 및 기존 에뮬레이터 보정으로 첫 LCD 10.198초, 순정 내비 준비 110.246초와 경고 화면을 확인했다. 동일 조건의 메뉴 시험에서는 경고 화면에 에뮬레이터 터치를 입력한 뒤 NAVIMENU 응답 및 지도를 확인했다. 초기 기본 클록 시험은 제한 내 내비 준비에 도달하지 못했다. `stock-reference-r4-boot-result.json`, `stock-reference-r5-menu-result.json`, 대응 PNG와 `run-stock-reference-r5.py` 참고.
+- **이번 가상폰 통합 1차:** 480초 제한에 도달해 종료 코드 1. 순정 부팅·메뉴, TLS, 터치, PCM 재시작 ACK, 카메라 선점·복귀와 카메라 중 터치 억제를 관측했다. 영상 ACK는 5/12였으며 순정 UI 복귀까지 완료하지 못했다. `candidate-integration/virtual-phone.json`의 종료 상태는 `time_limit`이다.
+- **이번 가상폰 통합 재시험:** 동일 후보, 720초 한도에서 205.144초 만에 종료 코드 0. 순정 메뉴 수동 진입·TLS, 영상 12/12 ACK, 복합 터치, PCM 재시작 ACK, 카메라 선점·복귀 및 터치 억제, 투사 창 해제를 확인했다. 세션 후 순정 지도 픽셀 판정은 이 시나리오의 통과 조건에 포함되지 않았다. `candidate-integration-r2/virtual-phone.json` 참고.
+- **기존 검증:** 같은 PC 후보의 WinCE 가상폰에서 순정 메뉴 수동 진입, TLS, 영상 12/12 ACK, 터치, PCM 재시작, 후방카메라 선점·복귀를 관측했다. 별도 VIDEO STOP·MUSB OUT 정체 시험에서 순정 지도 반환을 관측했다. 3세션 가상 재연결은 영상과 창 반환을 확인했으나 첫 세션의 복합 터치 순서 실패로 전체 FAIL이다. 이전 실폰+에뮬레이터 시험에서는 물리 재연결 후 수동 실행 3/3 성공, 자동 재개 0/3이었다. 앱 목록의 종료와 음악 자동 일시정지는 미해결이며 최종 후보의 실폰 결과는 미확인이다. [기존 시험 증거](docs/testing/GD13MY_GPT_HANDOFF_20261203.md#최종-pc-app-후보와-oem-설치기-검증)
+- **순정 USB 적용성:** 순정 업데이트 경로는 우선 검토 대상으로 유지한다. OEM 설치 단위는 APP 같은 컴포넌트다. 기존 정적·ARM/API 모의 연구는 무결성 거부 분기와 상태 파일·쓰기 보호·포맷 분기를 확인했다. 이 근거로 실제 저장장치 쓰기 범위, APP 외 영역 보존 또는 복구 성공을 확정할 수 없다. 순정 USB 실기 적용 판정은 **보류**다. [설치 및 복구 연구](docs/OpenCode-search/installation-recovery/00_OVERVIEW.md)
+- **복원과 설치 전 조건:** 같은 HW 리비전·부품 번호·순정 버전과 공식 복원 세트를 대조한다. .061 순정 APP 헤더/압축 볼륨 및 매니페스트를 오프라인 보관한다. 실제 설치 판단에는 APP 이외 영역 미기록, 독립적인 공식 USB/SD 복구(순정 APP 부팅 불가 포함), 설정·지도 백업/복원 및 전원 중단 복구, 별도 사용자 승인에 대한 근거가 필요하다. 모두 실기 미확인이다. [복원 안전 조건](docs/safety/PHASE6_BRICK_RISK_ASSESSMENT.md)
+- **다음 P0:** 최종 후보의 `replug`을 새 출력 경로에서 재현한다. `final-replug/virtual-phone.json`의 `cycles[0].touches`에서 첫 드래그 중 (550,350) 이동점 전에 (250,170)에서 UP→DOWN이 들어온 지점부터 입력 큐·ACK 타임라인을 단일 `integration`과 대조한다. 원인은 미확인이다. 통합 회귀 후 공식 복구 조건 및 보호 영역 근거를 검토한다. 실폰 인증·앱 종료·장시간 음성·실차 카메라 우선권은 승인된 후속 시험으로 남긴다.
+
+## P1 하드웨어 가속 준비
+
+- P0 우선. 순정 DMB 연구에서 DSP H.264 및 DirectDraw UYVY 계약을 확인했다. 기존 ARM 시험은 UYVY 메모리 스테이징과 BGRA 폴백을 대조했다. 실제 DSP·오버레이 동작과 800×480 30 FPS는 미확인이다.
+- 기존 `ce_aa_projection.c`는 H.264를 `i30_video_push`로 전달하고, `ce_aa_video.c`는 h264bsd 및 GDI 출력을 사용한다. `ce_aa_video_probe.c`의 UYVY 스테이징은 메모리 대상이다. 독립 DSP와 DirectDraw 진단 구현은 보류했다. P0 이후 기존 ARM 표본과 Antigravity DSP/DirectDraw 호출 계약으로 두 진단을 준비하고 APP 배치에서 제외한다. 표준 고정 입력으로 초기화·실패·종료 자원 회수, UYVY 색상·피치·표면 복구 및 카메라 선점을 확인한 뒤 해상도와 속도를 올린다. 실기 검증 전 기본 비활성화 상태와 소프트웨어 폴백·순정 기능을 유지한다. [Antigravity 인계](docs/Antigravity-search/hardware-acceleration/06_CODEX_HANDOFF.md) · [기존 가속 인계](docs/hardware/hardware-acceleration/FINAL_HANDOFF.md)
+
+## 필요한 파일만 열기
+
+| 대상 | 경로 |
+| --- | --- |
+| WinCE AAP·USB·TLS·표시·오디오 | `src/ce/ce_aa_projection.c`, `ce_aa_usb_client.c`, `ce_aa_tls.c`, `ce_aa_native_display.cpp`, `ce_wave.c` (모두 `src/ce/`) |
+| 호스트 USB·WinCE 구동 | `src/i30_receiver/usb_winusb.py`, `tools/gd13my_usb_pc.py`, `tools/view_gd13my.py`, `tools/verify_gd13my_virtual_phone.py` |
+| APP 도구 | `tools/build_gd13my_app_archive.py`, `tools/verify_gd13my_app.py`, `tools/build_gd13my_diska.py` |
+| 기존 상태와 증거 | [상태](docs/PROJECT_STATUS.md) · [다음 작업](docs/NEXT_TASKS.md) · [기존 인계](docs/HANDOFF.md) |
+| 최종 PC 후보·순정 복원 자료·검사법(로컬) | `build/gd13my-final-app-20261204/release-pc/`의 `PC-RELEASE-NOTES.md`, `Verify-PC-APP.ps1`, `pc-app-candidate/`, `pc-app.img`, `stock-app-restore-pc/`, 두 무결성 매니페스트. 상위 `run-candidate.ps1`에서 시나리오 인자 확인 |
+| OEM 연구 원본/산출물 | `docs/OpenCode-search/installation-recovery/`, 로컬 `build/gd13my-oem-recovery-20261204/` |
+| 원본 및 시험 지도 입력(로컬) | `firmware/original/`, `firmware/extracted/GD13MY/`, `%LOCALAPPDATA%/i30-gd13my/codex-auth-map-cache/gd13my-media-v2.img` |
+
+기준 커밋은 `0ea958f`(OpenCode 설치·복구), `b9010d3`(Antigravity 하드웨어 가속), `0e7cb1c`(Codex ARM 게이트 및 APP 복원 검증), `1d0acac`(TLS/AOA/AAP 통합)이다. 이 인계 자체의 커밋은 `git log -1 -- AGENT_README.md`로 찾는다.
+
+## 개발 방식과 안전 범위
+
+- 기존 코드·시험·연구를 재사용한다. 필요한 변경과 시험만 수행하고 과설계·반복 분석을 줄인다. 가능한 작업은 자율적으로 진행하고 사용자 개입이 필요한 경우만 요청한다. 주요 단계에서 간결히 보고하고 정적 관측, 추론, ARM/API 모의, 가상폰, 에뮬레이터 연결 실폰, 실기기 결과를 구별한다. 검증된 변경만 선별하여 GitHub에 반영한다.
+- `rg`, Git, Python/Unicorn, 기존 ARM GNU 툴체인 및 LeanREA를 사용한다. RTK 1.2.1 로컬 실행 경로는 `build/gd13my-boot/rtk-1.2.1/rtk.exe`다. 나머지 네 도구는 현재 CLI PATH에서 찾지 못했다. Serena(심볼 탐색), Code Review Graph(의존성·영향), RTK(출력 압축), Ponytail(실용적 구현), Caveman(간결한 보고)은 설치 및 지원 여부를 먼저 확인해 유용할 때 사용한다. 미지원 도구는 강제 설치하지 않는다.
+- PC와 에뮬레이터로 한정한다. 원본 펌웨어 변경·삭제, 기존 미커밋 변경 초기화, G드라이브의 포맷·삭제·쓰기, 실제 기기 업데이트·하드웨어 제어 금지. 부트로더와 기존 설치기 보호·무결성 검사를 수정하지 않는다. BSP·커널·MICOM·파티션 변경을 금지한다.
+- 인증서·개인키 등 민감한 자료와 원본 펌웨어를 업로드하지 않는다. 미검증 결과를 성공으로 보고하지 않고 무관한 파일을 일괄 커밋하지 않는다. 기존 연구를 새 근거 없이 처음부터 반복하지 않는다. 새 시험 출력 경로와 독립 게스트 상태를 사용한다.
