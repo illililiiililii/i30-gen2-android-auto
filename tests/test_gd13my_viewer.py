@@ -12,10 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 
 from gd13my_disk_state import persistent_diska
 from gd13my_guest_clock import UTC_PLACEHOLDER
-from gd13my_mmio import MicomCdp, OmapUart, ReadOnlyHsMmc
+from gd13my_mmio import DebugUart, MicomCdp, OmapUart, ReadOnlyHsMmc
 from view_gd13my import (
     AppPartitionOverlay, NAVIGATION_MENU_ACK, PROJECTION_RELEASED, USB_RECOVERY_LIMIT,
-    USB_SESSION_READY, USB_TEST_READY, USB_TEST_SUCCESS, WindowedRun,
+    USB_SESSION_READY, USB_TEST_FAILURE, USB_TEST_READY, USB_TEST_SUCCESS, WindowedRun,
+    append_rotating_log,
 )
 
 
@@ -33,6 +34,35 @@ class Gd13myWindowInputTests(unittest.TestCase):
         self.run.micom = MicomCdp(OmapUart())
         self.run.uart = SimpleNamespace(output=bytearray(NAVIGATION_MENU_ACK))
         self.run.lcd_blit_offset = self.run.lcd_blit_serial_length = 0
+
+    def test_aa_diagnostics_survive_uart_cap_and_cap_loss_is_explicit(self):
+        with TemporaryDirectory() as directory:
+            run = WindowedRun.__new__(WindowedRun)
+            run.output = Path(directory) / 'live9-session'
+            run.uart = DebugUart(trace_limit=8, diagnostic_limit=128)
+            run.serial_length = 0
+            run.serial_truncated_seen = 0
+            run.diagnostic_dropped_seen = 0
+            payload = b'0123456789\r\nI30_AA_DIAG event=discovery_response\r\n'
+            for byte in payload:
+                run.uart.write(0, 1, byte)
+
+            run.flush_serial()
+
+            self.assertEqual(run.output.with_suffix('.serial.log').read_bytes(), payload[:8])
+            diagnostic = run.output.with_suffix('.android-auto.log').read_bytes()
+            self.assertIn(b'I30_AA_DIAG event=discovery_response\r\n', diagnostic)
+            self.assertIn(b'I30_AA_DIAG host.serial_trace_cap', diagnostic)
+            self.assertIn(f'dropped={len(payload) - 8}'.encode(), diagnostic)
+
+    def test_android_auto_diagnostic_file_rotates_with_bounded_backups(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'aa.log'
+            append_rotating_log(path, b'12345', max_bytes=5, backups=1)
+            append_rotating_log(path, b'67890', max_bytes=5, backups=1)
+
+            self.assertEqual(path.read_bytes(), b'67890')
+            self.assertEqual(path.with_name('aa.1.log').read_bytes(), b'12345')
 
     def test_early_menu_request_waits_for_navigation_and_a_fresh_ack(self):
         self.run.service_menu_button(1)
@@ -126,6 +156,30 @@ class Gd13myWindowInputTests(unittest.TestCase):
         self.run.service_usb_test()
         self.assertEqual(self.run.phone_port.reconnect.call_count, USB_RECOVERY_LIMIT + 1)
 
+    def test_initial_usb_version_failure_restarts_guest_usb_with_bounded_retries(self):
+        self.run.phone_port = Mock()
+        self.run.projection = None
+        self.run.usb_test_offset = 0
+        for attempt in range(1, USB_RECOVERY_LIMIT + 1):
+            self.run.uart.output.extend(USB_TEST_FAILURE)
+            self.run.service_usb_test()
+            self.assertEqual(self.run.usb_recovery_attempts, attempt)
+        self.assertEqual(self.run.phone_port.reconnect.call_count, USB_RECOVERY_LIMIT)
+        self.run.uart.output.extend(USB_TEST_FAILURE)
+        self.run.service_usb_test()
+        self.assertEqual(self.run.phone_port.reconnect.call_count, USB_RECOVERY_LIMIT)
+
+    def test_initial_usb_version_failure_respects_explicit_user_stop(self):
+        self.run.phone_port = Mock()
+        self.run.projection = Mock(running=False)
+        self.run.projection.stop = Event()
+        self.run.projection.stop.set()
+        self.run.usb_test_offset = 0
+        self.run.uart.output.extend(USB_TEST_FAILURE)
+        self.run.service_usb_test()
+        self.run.phone_port.reconnect.assert_not_called()
+        self.assertEqual(self.run.usb_recovery_attempts, 0)
+
     def test_user_requested_projection_stop_does_not_rearm_usb(self):
         self.run.phone_port = Mock()
         self.run.projection = Mock(running=True)
@@ -139,6 +193,28 @@ class Gd13myWindowInputTests(unittest.TestCase):
 
 
 class Gd13myDiskStateTests(unittest.TestCase):
+    def test_diska_slice_can_keep_only_the_identical_stock_mbr(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            media, app = root / 'media.img', root / 'app.img'
+            contents = bytearray(4 * 512)
+            contents[450] = contents[466] = 0x0c
+            struct.pack_into('<II', contents, 454, 1, 2)
+            struct.pack_into('<II', contents, 470, 3, 1)
+            contents[510:512] = b'\x55\xaa'
+            contents[1536:] = b'm' * 512
+            media.write_bytes(contents)
+            app.write_bytes(contents[:1536])
+            with media.open('rb') as original, app.open('rb') as compact:
+                backing = AppPartitionOverlay(original, compact)
+                backing.seek(1536)
+                self.assertEqual(backing.read(512), b'm' * 512)
+            contents[470] = 4
+            app.write_bytes(contents[:1536])
+            with media.open('rb') as original, app.open('rb') as compact:
+                with self.assertRaisesRegex(ValueError, 'compact image'):
+                    AppPartitionOverlay(original, compact)
+
     def test_host_utc_refreshes_without_changing_persistent_image_identity(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

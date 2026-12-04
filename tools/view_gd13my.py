@@ -67,6 +67,26 @@ USB_AUTH_STATUS = {
     b'i30 CE projection resumed on its authorized surface.': '순정 화면 해제 · Android Auto 영상 재개',
     b'i30 CE projection released the display.': 'WinCE Android Auto 영상 종료',
 }
+
+AA_DIAGNOSTIC_FILE_BYTES = 2 * 1024 * 1024
+AA_DIAGNOSTIC_BACKUPS = 3
+
+
+def append_rotating_log(path, data, *, max_bytes=AA_DIAGNOSTIC_FILE_BYTES,
+                        backups=AA_DIAGNOSTIC_BACKUPS):
+    if not data:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.stat().st_size + len(data) > max_bytes:
+        for index in range(backups, 0, -1):
+            destination = path.with_name(f'{path.stem}.{index}{path.suffix}')
+            source = path if index == 1 else path.with_name(f'{path.stem}.{index - 1}{path.suffix}')
+            if source.exists():
+                if destination.exists():
+                    destination.unlink()
+                source.replace(destination)
+    with path.open('ab') as stream:
+        stream.write(data)
 USB_MARKERS = (USB_TEST_READY, USB_TEST_SUCCESS, USB_TEST_FAILURE, *USB_AUTH_STATUS)
 USB_TEST_EVENT = re.compile(b'|'.join(re.escape(marker) for marker in USB_MARKERS))
 LCD_BLIT_EVENT = re.compile(rb'i30 LCD blit (begin|end)\r*\n')
@@ -94,8 +114,11 @@ class AppPartitionOverlay:
             raise ValueError('APP overlay and full media must have the same first FAT32 partition')
         start, sectors = struct.unpack_from('<II', base_mbr, 454)
         self.start, self.end = start * 512, (start + sectors) * 512
+        # A DiskA slice can retain the original MBR for byte-for-byte audits.
+        # Maps and settings beyond the end of the slice are read from full media.
+        partition_table_matches = app_mbr == base_mbr or not any(app_mbr[462:510])
         if (not start or not sectors or self.end > fstat(media.fileno()).st_size or
-                self.end != fstat(app.fileno()).st_size or any(app_mbr[462:510])):
+                self.end != fstat(app.fileno()).st_size or not partition_table_matches):
             raise ValueError('Expected a compact image containing only the original DiskA partition')
         self.position = 0
         self.utc_offset = None
@@ -172,6 +195,8 @@ class WindowedRun(KernelRun):
         self.next_frame_time = 0
         self.next_serial_time = 0
         self.serial_length = 0
+        self.serial_truncated_seen = 0
+        self.diagnostic_dropped_seen = 0
         self.usb_test_offset = 0
         self.usb_auth_status = None
         self.usb_recovery_attempts = 0
@@ -236,24 +261,19 @@ class WindowedRun(KernelRun):
             self.messages.put(('menu', f'{name} · MICOM 입력 전송'))
         return True
 
-    def recover_projection_link(self):
-        """Host-only recovery after an unexpected guest projection drop.
-
-        The projection worker owns the WinUSB handle once CE has claimed it, so
-        phone_port.poll() stays paused. A guest session that ends without a
-        user stop must re-arm the virtual cable before CE can attach again.
-        The budget is per successful session and is never unbounded.
-        """
-        if self.projection is None or self.phone_port is None:
+    def recover_usb_link(self, reason):
+        """Re-arm the existing virtual cable after a bounded USB failure."""
+        if self.phone_port is None:
             return
-        stop = getattr(self.projection, 'stop', None)
+        projection = getattr(self, 'projection', None)
+        stop = getattr(projection, 'stop', None)
         if hasattr(stop, 'is_set') and stop.is_set():
             return
         if self.usb_recovery_attempts >= USB_RECOVERY_LIMIT:
-            self.messages.put(('usb', '투사 재연결 시도 횟수 초과 · 물리 USB를 분리한 뒤 다시 연결하세요'))
+            self.messages.put(('usb', 'USB 자동 재연결 시도 횟수 초과 · 휴대폰 연결/권한을 확인하세요'))
             return
         self.usb_recovery_attempts += 1
-        self.messages.put(('usb', f'투사 세션 비정상 종료 · USB 재연결 {self.usb_recovery_attempts}/{USB_RECOVERY_LIMIT}'))
+        self.messages.put(('usb', f'{reason} · 게스트 USB 재시작 {self.usb_recovery_attempts}/{USB_RECOVERY_LIMIT}'))
         self.phone_port.reconnect()
 
     def service_usb_test(self):
@@ -263,7 +283,7 @@ class WindowedRun(KernelRun):
             self.usb_test_offset = event.end()
             marker = event.group()
             if marker == PROJECTION_RELEASED:
-                self.recover_projection_link()
+                self.recover_usb_link('투사 세션 비정상 종료')
                 continue
             if marker == USB_SESSION_READY:
                 self.usb_recovery_attempts = 0
@@ -274,7 +294,8 @@ class WindowedRun(KernelRun):
                 self.use_usb_clock()
                 self.phone_port.reconnect()
             elif marker == USB_TEST_FAILURE:
-                self.messages.put(('usb', 'CE Android Auto 버전 응답 실패 · 폰에서 AARE가 액세서리를 열었는지 확인'))
+                self.messages.put(('usb', 'Android Auto 연결 실패 · 휴대폰과 USB 연결을 확인하세요'))
+                self.recover_usb_link('AAP 버전 협상 실패')
             elif marker in USB_AUTH_STATUS:
                 self.usb_auth_status = USB_AUTH_STATUS[marker]
                 self.messages.put(('usb', self.usb_auth_status))
@@ -469,6 +490,24 @@ class WindowedRun(KernelRun):
             with self.output.with_suffix('.serial.log').open('ab') as serial:
                 serial.write(self.uart.output[self.serial_length:])
             self.serial_length = len(self.uart.output)
+        diagnostic = self.uart.drain_diagnostics()
+        diagnostic_path = self.output.with_suffix('.android-auto.log')
+        if diagnostic:
+            append_rotating_log(diagnostic_path, diagnostic)
+        truncated = getattr(self.uart, 'truncated_bytes', 0)
+        if truncated > self.serial_truncated_seen:
+            append_rotating_log(
+                diagnostic_path,
+                (f'I30_AA_DIAG host.serial_trace_cap limit={self.uart.trace_limit} '
+                 f'total={self.uart.total_bytes} dropped={truncated}\r\n').encode('ascii'))
+            self.serial_truncated_seen = truncated
+        dropped = getattr(self.uart, 'diagnostic_dropped_bytes', 0)
+        if dropped > self.diagnostic_dropped_seen:
+            append_rotating_log(
+                diagnostic_path,
+                (f'I30_AA_DIAG host.android_auto_log_buffer_cap '
+                 f'limit={self.uart.diagnostic_limit} dropped={dropped}\r\n').encode('ascii'))
+            self.diagnostic_dropped_seen = dropped
 
     def observe_lcd_blit(self, started):
         serial = self.uart.output

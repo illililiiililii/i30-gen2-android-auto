@@ -9,6 +9,11 @@ extern "C" {
 
 namespace {
 
+#define I30_WIDE_(text) L##text
+#define I30_WIDE(text) I30_WIDE_(text)
+constexpr CE_WCHAR safe_mode[] = I30_WIDE(I30_SAFE_MODE_PREF);
+constexpr int32_t auto_failure_limit = 2;
+constexpr uint32_t stopped_video_grace_ms = 8000;
 using WindowProc = int32_t (*)(CE_HANDLE, uint32_t, uint32_t, int32_t);
 struct WindowClass {
     uint32_t style;
@@ -114,12 +119,15 @@ constexpr uint32_t release_qr[] = {
 
 struct Projection {
     CE_HANDLE map, cancel, worker, video, render_pending, heading, body;
-    volatile int32_t references, status;
+    CE_HANDLE out_pending, out_progress;
+    CE_HANDLE video_stopped;
+    uint32_t out_since, video_stopped_since;
+    volatile int32_t references, status, picture_ready;
     int32_t displayed, painted;
-    bool closing, aare, automatic;
+    bool closing, aare, automatic, out_waiting, video_stop_pending;
     Button pressed;
     unsigned guide_page;
-    bool touch_enabled, touch_pressed, touch_reset;
+    bool touch_enabled, touch_pressed, touch_reset, failure_counted;
     unsigned touch_head, touch_count;
     uint32_t touch_position;
     uint32_t touches[32];
@@ -127,6 +135,16 @@ struct Projection {
 
 CE_HANDLE module = reinterpret_cast<CE_HANDLE>(-1);
 int32_t automatic_create = -1;
+__attribute__((section(".data"))) volatile int32_t automatic_failures = 0;
+__attribute__((section(".data"))) bool manual_hold = false;
+
+bool automatic_failed()
+{
+    if (InterlockedIncrement(&automatic_failures) < auto_failure_limit)
+        return false;
+    OutputDebugStringW(L"i30 Android Auto automatic startup suspended after repeated failures.\r\n");
+    return true;
+}
 
 Projection *state_for(CE_HANDLE window)
 {
@@ -140,6 +158,12 @@ void release(Projection *state)
             CloseHandle(state->video);
         if (state->render_pending)
             CloseHandle(state->render_pending);
+        if (state->out_pending)
+            CloseHandle(state->out_pending);
+        if (state->out_progress)
+            CloseHandle(state->out_progress);
+        if (state->video_stopped)
+            CloseHandle(state->video_stopped);
         if (state->heading)
             DeleteObject(state->heading);
         if (state->body)
@@ -152,6 +176,22 @@ void release(Projection *state)
 void report_status(void *argument, I30UsbProjectionStatus status)
 {
     auto *state = static_cast<Projection *>(argument);
+    if (state->automatic) {
+        const bool had_picture = InterlockedCompareExchange(&state->picture_ready, 0, 0) ||
+                                 (state->video && WaitForSingleObject(state->video, 0) == CE_WAIT_OBJECT_0);
+        if (had_picture)
+            InterlockedExchange(&automatic_failures, 0);
+        if (status == I30_USB_CONNECTING || status == I30_USB_AUTHENTICATING)
+            state->failure_counted = false;
+        if (!had_picture && !state->failure_counted && (status == I30_USB_VERSION_FAILED ||
+                status == I30_USB_AUTH_FAILED || status == I30_USB_MEDIA_FAILED || status == I30_USB_UNAVAILABLE)) {
+            state->failure_counted = true;
+            if (automatic_failed())
+                SetEvent(state->cancel);
+        }
+    }
+    if (status != I30_USB_MEDIA)
+        InterlockedExchange(&state->picture_ready, 0);
     InterlockedExchange(&state->status, status);
     if (state->automatic && state->render_pending) {
         bool active = state->video && WaitForSingleObject(state->video, 0) == CE_WAIT_OBJECT_0;
@@ -176,21 +216,23 @@ bool hide(CE_HANDLE window)
            SetWindowPos(window, nullptr, 0, 0, 0, 0, visibility_flags | swp_hide);
 }
 
-const CE_WCHAR *status_text(int32_t status)
+const CE_WCHAR *status_text(int32_t status, bool aare)
 {
     switch (status) {
-    case I30_USB_WAITING: return L"휴대폰 연결 대기 중";
-    case I30_USB_CONNECTING: return L"USB 연결 준비 중";
-    case I30_USB_AUTHENTICATING: return L"프로토콜 연결됨 · 인증서 확인 중";
-    case I30_USB_AUTH_REQUIRED: return L"수신기 인증서를 설정한 뒤 다시 연결해 주세요.";
-    case I30_USB_APPROVAL: return L"AARE에서 수신기 지문을 확인하고 USB를 다시 연결하세요.";
-    case I30_USB_AUTH_FAILED: return L"인증 실패 · 인증서 등록과 USB 연결을 확인하세요.";
-    case I30_USB_MEDIA: return L"인증 완료 · 영상 연결 준비 중";
+    case I30_USB_WAITING: return L"스마트폰 연결 대기 중";
+    case I30_USB_CONNECTING: return L"Android Auto 연결 중";
+    case I30_USB_AUTHENTICATING: return L"인증 진행 중";
+    case I30_USB_AUTH_REQUIRED: return aare ? L"수신기 인증서를 설정한 뒤 다시 연결해 주세요." :
+                                              L"인증 설정 오류 · USB를 다시 연결해 주세요.";
+    case I30_USB_APPROVAL: return aare ? L"AARE에서 수신기 지문을 확인하고 USB를 다시 연결하세요." :
+                                         L"인증 실패 · 스마트폰을 확인한 뒤 USB를 다시 연결해 주세요.";
+    case I30_USB_AUTH_FAILED: return L"인증 실패 · USB를 다시 연결해 주세요.";
+    case I30_USB_MEDIA: return L"영상 연결 준비 중";
     case I30_USB_MEDIA_FAILED: return L"영상 연결 실패 · USB를 다시 연결해 주세요.";
-    case I30_USB_VERSION_FAILED: return L"프로토콜 연결 실패 · 앱 선택과 USB 권한을 확인하세요.";
+    case I30_USB_VERSION_FAILED: return L"Android Auto 연결 실패 · USB를 다시 연결해 주세요.";
     case I30_USB_RECONNECT: return L"연결이 해제됐습니다. USB를 다시 연결해 주세요.";
-    case I30_USB_UNAVAILABLE: return L"USB 대기를 시작할 수 없습니다.";
-    default: return L"휴대폰 USB 연결 준비 중";
+    case I30_USB_UNAVAILABLE: return L"USB 연결을 시작할 수 없습니다. 지도에서 다시 열어 주세요.";
+    default: return L"스마트폰 연결 대기 중";
     }
 }
 
@@ -320,7 +362,8 @@ void queue_touch(Projection *state, uint32_t message, int32_t detail)
 
 void paint_status(CE_HANDLE window, Projection *state)
 {
-    if (state->closing || video_active(state) || !i30_stock_display_safe() ||
+    if (state->closing || video_active(state) || InterlockedCompareExchange(&state->picture_ready, 0, 0) ||
+        !i30_stock_display_safe() ||
         !i30_projection_above_map(window, state->map))
         return;
     constexpr uint32_t cached_clipped_dc = 2U | 0x10U;
@@ -338,12 +381,12 @@ void paint_status(CE_HANDLE window, Projection *state)
         } else if (state->aare) {
             draw_text(dc, state->heading, L"Android Auto", {24, 65, 776, 124});
             draw_text(dc, state->body, L"휴대폰에서 AARE를 실행한 후 USB 케이블을 연결하세요.", {24, 150, 776, 200});
-            painted = draw_text(dc, state->body, status_text(state->displayed), {24, 235, 776, 294});
+            painted = draw_text(dc, state->body, status_text(state->displayed, true), {24, 235, 776, 294});
             paint_button(dc, state->body, L"취소", cancel_button);
             paint_button(dc, state->body, L"사용법 보기", help_button);
         } else {
             draw_text(dc, state->heading, L"Android Auto", {30, 130, 770, 198});
-            painted = draw_text(dc, state->body, status_text(state->displayed), {30, 207, 770, 269});
+            painted = draw_text(dc, state->body, status_text(state->displayed, false), {30, 207, 770, 269});
             paint_button(dc, state->body, L"지도 돌아가기", map_button);
         }
         if (painted && state->painted != state->displayed) {
@@ -468,6 +511,39 @@ void refresh(CE_HANDLE window, Projection *state)
         close_projection(window, state);
         return;
     }
+    if (state->worker && WaitForSingleObject(state->worker, 0) == CE_WAIT_OBJECT_0) {
+        close_projection(window, state);
+        return;
+    }
+    const bool out_pending = WaitForSingleObject(state->out_pending, 0) == CE_WAIT_OBJECT_0;
+    const bool out_progress = WaitForSingleObject(state->out_progress, 0) == CE_WAIT_OBJECT_0;
+    const uint32_t now = GetTickCount();
+    const int32_t status = InterlockedCompareExchange(&state->status, 0, 0);
+    const bool media_ready = status == I30_USB_MEDIA &&
+        (video_active(state) || InterlockedCompareExchange(&state->picture_ready, 0, 0));
+    const bool stopped = WaitForSingleObject(state->video_stopped, 0) == CE_WAIT_OBJECT_0;
+    if (stopped && !state->video_stop_pending)
+        state->video_stopped_since = now;
+    state->video_stop_pending = stopped;
+    if (stopped && (status == I30_USB_RECONNECT ||
+                    now - state->video_stopped_since >= stopped_video_grace_ms)) {
+        manual_hold = true;
+        close_projection(window, state);
+        if (!IsWindowVisible(window))
+            OutputDebugStringW(L"I30_AA_DIAG event=projection_peer_ended_map_return\r\n");
+        return;
+    }
+    if (out_pending && state->out_waiting && !out_progress && now - state->out_since >= I30_AA_OUT_STALL_MS) {
+        OutputDebugStringW(L"I30_AA_DIAG event=projection_usb_out_stalled_returning_map\r\n");
+        manual_hold = true;
+        close_projection(window, state);
+        if (!IsWindowVisible(window))
+            OutputDebugStringW(L"I30_AA_DIAG event=projection_usb_out_stall_window_hidden\r\n");
+        return;
+    }
+    if (!out_pending || !state->out_waiting || out_progress)
+        state->out_since = now;
+    state->out_waiting = out_pending;
     if (!i30_stock_display_safe()) {
         state->pressed = Button::None;
         reset_touch(state);
@@ -480,9 +556,7 @@ void refresh(CE_HANDLE window, Projection *state)
         hide(window);
         return;
     }
-    int32_t status = InterlockedCompareExchange(&state->status, 0, 0);
-    /* Keep the OEM map visible until a complete decoded frame is presented. */
-    const bool media_ready = status == I30_USB_MEDIA && video_active(state);
+    /* Keep the OEM map visible until there is a complete decoded picture to draw. */
     if (state->automatic && state->render_pending)
         EventModify(state->render_pending, media_ready ? 2U :
                     status == I30_USB_MEDIA ? 3U : 2U);
@@ -502,8 +576,11 @@ void refresh(CE_HANDLE window, Projection *state)
         InterlockedIncrement(&state->references);
         state->worker = CreateThread(nullptr, 0, run_usb, state, 0, nullptr);
         if (!state->worker) {
+            if (state->automatic)
+                automatic_failed();
             release(state);
             close_projection(window, state);
+            return;
         } else {
             OutputDebugStringW(L"i30 native projection placed immediately above the stock map.\r\n");
         }
@@ -534,6 +611,7 @@ void handle_touch(CE_HANDLE window, Projection *state, uint32_t message, int32_t
         if (button == Button::None || button != button_at(state, detail))
             return;
         if (button == Button::Cancel) {
+            manual_hold = true;
             close_projection(window, state);
             return;
         }
@@ -557,6 +635,14 @@ int32_t window_proc(CE_HANDLE window, uint32_t message, uint32_t param, int32_t 
     if (state) {
         if (message == I30_TOUCH_MESSAGE)
             return read_touch(window, state, param);
+        if (message == I30_FIRST_PICTURE_MESSAGE) {
+            if (state->closing || !state->automatic || !i30_stock_display_safe() ||
+                InterlockedCompareExchange(&state->status, 0, 0) != I30_USB_MEDIA)
+                return 0;
+            InterlockedExchange(&state->picture_ready, 1);
+            refresh(window, state);
+            return IsWindowVisible(window);
+        }
         if (message == wm_cancelmode)
             state->pressed = Button::None;
         // CE may release pointer capture before delivering a button's ordinary up message.
@@ -578,6 +664,7 @@ int32_t window_proc(CE_HANDLE window, uint32_t message, uint32_t param, int32_t 
             return 0;
         }
         if (message == wm_close || (message == wm_keydown && param == 27)) {
+            manual_hold = true;
             close_projection(window, state);
             return 0;
         }
@@ -636,6 +723,8 @@ extern "C" int i30_ce_entry(CE_HANDLE instance, uint32_t reason, void *)
 
 extern "C" int I30ToggleProjection(CE_HANDLE menu)
 {
+    if (i30_usb_file_exists(safe_mode))
+        return 0;
     CE_HANDLE map = find_map_window(menu);
     CePoint origin;
     if (!panel_origin(map, origin)) {
@@ -649,7 +738,7 @@ extern "C" int I30ToggleProjection(CE_HANDLE menu)
     }
     if (CE_HANDLE existing = FindWindowW(I30_NAVIGATION_PROJECTION_CLASS, nullptr)) {
         Projection *state = state_for(existing);
-        if (!state || state->map != map)
+        if (!state || state->closing || state->map != map)
             return 0;
         if (state->automatic) {
             state->automatic = false;
@@ -657,6 +746,7 @@ extern "C" int I30ToggleProjection(CE_HANDLE menu)
             refresh(existing, state);
             return 1;
         }
+        manual_hold = true;
         close_projection(existing, state);
         return 1;
     }
@@ -688,6 +778,13 @@ extern "C" int I30ToggleProjection(CE_HANDLE menu)
     }
     state->render_pending = CreateEventW(nullptr, 1, 0, I30_AA_RENDER_PENDING);
     if (!state->render_pending) {
+        release(state);
+        return 0;
+    }
+    state->out_pending = CreateEventW(nullptr, 1, 0, I30_AA_OUT_PENDING);
+    state->out_progress = CreateEventW(nullptr, 0, 0, I30_AA_OUT_PROGRESS);
+    state->video_stopped = CreateEventW(nullptr, 1, 0, I30_AA_VIDEO_STOPPED);
+    if (!state->out_pending || !state->out_progress || !state->video_stopped) {
         release(state);
         return 0;
     }
@@ -730,16 +827,22 @@ extern "C" int I30ToggleProjection(CE_HANDLE menu)
 extern "C" int I30AutoStartProjection(CE_HANDLE menu)
 {
     static const CE_WCHAR boot_auto[] = L"\\DiskA\\i30boot.opt";
+    static const CE_WCHAR usb_auto[] = L"\\DiskA\\i30auto.opt";
     static const CE_WCHAR pending[] = L"\\DiskA\\i30-aa-usb-pending.opt";
     static uint32_t last_check = 0xffffffffU;
     uint32_t now = GetTickCount();
     if (now - last_check < 1000U)
         return 0;
     last_check = now;
-    if (!i30_usb_file_exists(boot_auto) && !i30_usb_file_exists(pending))
+    if (manual_hold || InterlockedCompareExchange(&automatic_failures, 0, 0) >= auto_failure_limit ||
+        i30_usb_file_exists(safe_mode))
+        return 0;
+    if (!i30_usb_file_exists(boot_auto) && (!i30_usb_file_exists(usb_auto) ||
+        (i30_usb_file_exists(I30_AA_AARE_MODE) && !i30_usb_file_exists(pending))))
         return 0;
     CE_HANDLE map = find_map_window(menu);
-    if (!map)
+    CePoint origin;
+    if (!panel_origin(map, origin))
         return 0;
     if (CE_HANDLE existing = FindWindowW(I30_NAVIGATION_PROJECTION_CLASS, nullptr)) {
         Projection *state = state_for(existing);
@@ -748,8 +851,10 @@ extern "C" int I30AutoStartProjection(CE_HANDLE menu)
     automatic_create = 1;
     int started = I30ToggleProjection(menu);
     automatic_create = -1;
-    if (!started)
+    if (!started) {
+        automatic_failed();
         return 0;
+    }
     CE_HANDLE window = FindWindowW(I30_NAVIGATION_PROJECTION_CLASS, nullptr);
     Projection *state = window ? state_for(window) : nullptr;
     if (!state || state->map != map) {

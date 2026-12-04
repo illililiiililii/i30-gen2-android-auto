@@ -7,7 +7,7 @@ from struct import unpack_from
 import sys
 from time import monotonic
 
-from gd13my_musb import HostMusb, UsbTransferError, UsbTransferPending
+from gd13my_musb import DEVCTL, DMA_INTR, INTRRX, INTRTX, INTRUSB, HostMusb, UsbTransferError, UsbTransferPending
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -20,6 +20,7 @@ PHONE_IDS = {(0x04e8, 0x6860)} | {(0x18d1, product) for product in ACCESSORY_PRO
 VERSION_REQUEST = bytes.fromhex('00030006000100010006')
 VERSION_PREFIX = b'\x00\x03\x00\x08\x00\x02'
 USB_DIAGNOSTICS = os.environ.get('I30_USB_DIAGNOSTICS') == '1'
+STARTUP_BULK_OUT_TRACE_LIMIT = 24
 
 
 def _backend_code(error):
@@ -64,7 +65,9 @@ class PhonePort:
         self.next_bulk_retry = 0
         self.bulk_reader = None
         self.bulk_input = None
-        self.controller = HostMusb(self)
+        self.bulk_metrics = {}
+        self.bulk_diag_deadline = monotonic() + 1.0
+        self.controller = HostMusb(self, self.musb_session_changed if USB_DIAGNOSTICS else None)
         if wait_for_test:
             self.notify(f'물리 USB {self.port} · CE 시험 시작 대기')
 
@@ -72,6 +75,9 @@ class PhonePort:
         if text != self.last_status:
             self.status(text)
             self.last_status = text
+
+    def musb_session_changed(self, **fields):
+        self.diag('musb_session_changed', **fields)
 
     def diag(self, event, **fields):
         if not USB_DIAGNOSTICS:
@@ -82,6 +88,51 @@ class PhonePort:
         parts = [f'{key}={value}' for key, value in fields.items() if value is not None]
         suffix = f" {' '.join(parts)}" if parts else ''
         trace(f'USB_DIAG t={monotonic():.6f} {event}{suffix}')
+
+    def record_bulk(self, direction, endpoint, requested, actual=None, error=None):
+        if not hasattr(self, 'bulk_metrics'):
+            self.bulk_metrics = {}
+            self.bulk_diag_deadline = monotonic() + 1.0
+        key = direction, endpoint
+        metrics = self.bulk_metrics.setdefault(key, {
+            'requests': 0, 'requested_bytes': 0, 'completed': 0, 'actual_bytes': 0,
+            'zero': 0, 'short': 0, 'errors': 0, 'timeouts': 0, 'operations': 0,
+        })
+        metrics['operations'] += 1
+        metrics['requests'] += 1
+        metrics['requested_bytes'] += requested
+        if actual is not None:
+            metrics['completed'] += 1
+            metrics['actual_bytes'] += actual
+            metrics['zero'] += actual == 0
+            metrics['short'] += actual != requested
+        read_timeout = direction == 'in' and isinstance(error, Timeout)
+        if read_timeout:
+            metrics['timeouts'] += 1
+        elif error is not None:
+            metrics['errors'] += 1
+        startup_write = direction == 'out' and metrics['operations'] <= STARTUP_BULK_OUT_TRACE_LIMIT
+        failed_write = direction == 'out' and actual is not None and actual != requested
+        if metrics['operations'] == 1 or startup_write or failed_write or (error is not None and not read_timeout):
+            self.diag('bulk_transfer', direction=direction, endpoint=_hex(endpoint),
+                      transfer=metrics['operations'], requested=requested, completed=actual,
+                      error=error,
+                      native_error=_native_code(error) if error is not None else None)
+        now = monotonic()
+        if now >= self.bulk_diag_deadline:
+            self.flush_bulk_diagnostics(now=now)
+
+    def flush_bulk_diagnostics(self, *, now=None):
+        now = monotonic() if now is None else now
+        for (direction, endpoint), metrics in getattr(self, 'bulk_metrics', {}).items():
+            if not any(metrics.get(field, 0) for field in ('requests', 'errors')):
+                continue
+            self.diag('bulk_summary', direction=direction, endpoint=_hex(endpoint),
+                      **{key: value for key, value in metrics.items() if key != 'operations'})
+            for field in ('requests', 'requested_bytes', 'completed', 'actual_bytes',
+                          'zero', 'short', 'errors', 'timeouts'):
+                metrics[field] = 0
+        self.bulk_diag_deadline = now + 1.0
 
     def reset(self):
         pending, self.bulk_input = self.bulk_input, None
@@ -94,6 +145,14 @@ class PhonePort:
         raw, link = self.raw, self.link
         raw_address = getattr(raw, 'address', None)
         link_address = getattr(getattr(link, 'device', None), 'address', None)
+        self.flush_bulk_diagnostics()
+        self.bulk_metrics = {}
+        if USB_DIAGNOSTICS and self.controller.connected:
+            regs = self.controller.data
+            self.diag('musb_detach', devctl=_hex(regs[DEVCTL]), dma_irq=_hex(regs[DMA_INTR]),
+                      tx_irq=_hex(int.from_bytes(regs[INTRTX:INTRTX + 2], 'little')),
+                      rx_irq=_hex(int.from_bytes(regs[INTRRX:INTRRX + 2], 'little')),
+                      pending_reads=sorted(self.controller.pending_reads))
         self.device = self.raw = self.link = None
         self.controller.set_cable(False)
         self.reset()
@@ -192,7 +251,7 @@ class PhonePort:
             # Keep the guest disconnected until the data interface is usable.
             if candidate.accessory:
                 stage = f'{candidate.vendor:04x}:{candidate.product:04x} 액세서리 인터페이스'
-                link = self.backend.open_accessory(candidate, raw=raw)
+                link = self.backend.open_accessory(candidate, raw=raw, release_libusb=True)
                 self.diag('accessory_claimed', address=candidate.address,
                           interface=getattr(link, 'interface_number', None),
                           config=getattr(link, 'configuration', None),
@@ -206,13 +265,21 @@ class PhonePort:
             self.active_config = config.bConfigurationValue
             self.control_packet_size = packet_size
             self.controller.set_cable(True, raw.speed == 3)
+            if USB_DIAGNOSTICS:
+                regs = self.controller.data
+                self.diag('musb_attach', address=candidate.address,
+                          devctl=_hex(regs[DEVCTL]), usb_irq=_hex(regs[INTRUSB]))
             self.notify(f'물리 USB {self.port} · {candidate.vendor:04x}:{candidate.product:04x} 가상 포트 연결')
             return True
         except TransportError as error:
+            code = _backend_code(error)
             self.diag('poll_error', stage=stage, error=str(error),
-                      backend_error_code=_backend_code(error), native_error=_native_code(error))
-            hint = (' · ADB 등 같은 장치를 사용 중인 프로그램을 확인하세요'
-                    if _backend_code(error) == -3 else '')
+                      backend_error_code=code, native_error=_native_code(error))
+            hint = ''
+            if code == -3:
+                hint = ' · ADB 등 같은 장치를 사용 중인 프로그램을 확인하세요'
+            elif sys.platform == 'win32' and code == -5 and stage == '04e8:6860 구성 조회':
+                hint = ' · Android Auto 시작 전 Windows USB 접근 단계입니다. 이 기기의 WinUSB 바인딩을 확인하세요'
             self.notify(f'Windows USB 접근 실패 · {stage} · {error}{hint}')
             return False
 
@@ -248,14 +315,29 @@ class PhonePort:
             self.config = value
             self.trace(f'WinCE USB SET_CONFIGURATION {value}')
             return b''
+        if kind == 0 and request == 3 and length == 0:
+            # The direct WinUSB handle already selected the AOA data interface.
+            # The guest bus still sends SET_INTERFACE; acknowledge it locally
+            # instead of treating the phone's vendor-interface rejection as a
+            # physical disconnect.
+            self.trace(f'WinCE USB SET_INTERFACE alt={value} interface={index}')
+            return b''
         try:
             label = f'USB 제어 요청 {kind:02x}/{request:02x}/{value:04x}/{index:04x}'
             if request in (51, 52, 53) or (kind == 0x80 and request == 6 and value >> 8 in (1, 2)):
                 self.diag('control_request', address=getattr(self.raw, 'address', None),
                           kind=f'{kind:02x}', request=f'{request:02x}', value=f'{value:04x}',
                           index=f'{index:04x}', length=length)
-            result = self.exchange(label, self.raw.ctrl_transfer, kind, request, value, index,
-                                   length if kind & 0x80 else data, timeout=750)
+            control_device = self.raw
+            if self.link is not None and getattr(self.link, 'transport', None) == 'winusb-direct':
+                control_device = self.link.device
+            if hasattr(control_device, 'control_transfer'):
+                result = self.exchange(label, control_device.control_transfer, kind, request,
+                                       value, index, length,
+                                       b'' if kind & 0x80 else data, timeout=750)
+            else:
+                result = self.exchange(label, self.raw.ctrl_transfer, kind, request, value, index,
+                                       length if kind & 0x80 else data, timeout=750)
         except UsbTransferError as error:
             self.diag('control_failed', address=getattr(self.raw, 'address', None),
                       kind=f'{kind:02x}', request=f'{request:02x}',
@@ -313,10 +395,12 @@ class PhonePort:
                       interface=getattr(link, 'interface_number', None))
         try:
             written = self.backend.invoke(link.device.write, address, data, timeout=500)
+            self.record_bulk('out', address, len(data), written)
             if version_request:
                 self.diag('first_bulk_out_ok', address=getattr(link.device, 'address', None),
                           endpoint=_hex(address), written=written)
         except TransportError as error:
+            self.record_bulk('out', address, len(data), error=error)
             if version_request:
                 self.diag('first_bulk_out_failed', address=getattr(link.device, 'address', None),
                           endpoint=_hex(address), error=str(error),
@@ -361,6 +445,9 @@ class PhonePort:
             raise UsbTransferPending
         pending, self.bulk_input = self.bulk_input, None
         try:
-            return bytes(pending.result())
+            data = bytes(pending.result())
+            self.record_bulk('in', address, size, len(data))
+            return data
         except TransportError as error:
+            self.record_bulk('in', address, size, error=error)
             self.transfer_failed('USB bulk 입력', error, pending_on_timeout=True)

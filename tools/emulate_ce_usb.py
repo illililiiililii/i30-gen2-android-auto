@@ -1537,13 +1537,13 @@ class Settings(Machine):
             r'1256_26720\Default\Default'))
 
     def GetCommandLineW(self, *_):
-        if self.case in ('cancel', 'preferences'):
+        if self.case in ('cancel', 'preferences', 'duplicate-settings'):
             value = ''
         elif self.case == 'clock-boot':
             value = '-i30clock'
         elif self.case == 'wake':
             value = '-i30wake'
-        elif self.case in ('boot-disabled', 'resident', 'usb-auto'):
+        elif self.case in ('boot-disabled', 'resident', 'usb-auto', 'native-usb-auto'):
             value = '-i30start'
         elif self.case.startswith('owner-'):
             value = '-i30run:1234abcd'
@@ -1564,17 +1564,21 @@ class Settings(Machine):
         assert module == self.base and not owner and not data
         assert struct.unpack('<H', self.cpu.mem_read(template + 8, 2))[0] == 6
         title = self.text(template + 22)
+        assert title == 'Android Auto'
         cursor = (template + 24 + len(title.encode('utf-16-le')) + 3) & ~3
         controls = []
+        labels = []
         for _ in range(6):
             style, _, _, _, _, _, control, kind, control_type = struct.unpack(
                 '<II7H', self.cpu.mem_read(cursor, 22))
             label = self.text(cursor + 22)
+            labels.append(label)
             controls.append((control, kind, control_type, style & 15))
             cursor = (cursor + 26 + len(label.encode('utf-16-le')) + 3) & ~3
         assert controls == [(1003, 0xffff, 0x80, 3), (1005, 0xffff, 0x80, 3),
                             (1004, 0xffff, 0x82, 0), (1, 0xffff, 0x80, 1),
                             (2, 0xffff, 0x80, 0), (1002, 0xffff, 0x80, 0)]
+        assert labels[:2] == ['USB 연결 시 Android Auto 자동 실행', '부팅 시 Android Auto 자동 실행']
         self.dialog = callback - self.base
         return 2
 
@@ -1636,6 +1640,10 @@ class Settings(Machine):
 
     def GetFileAttributesW(self, path, *_):
         name = self.text(path)
+        if name == r'\DiskA\i30-aa-safe.opt':
+            return 0x80 if name in self.files else 0xffffffff
+        if name.endswith(r'\NAVI\i30-aare.opt'):
+            return 0x80 if self.case in ('resident', 'usb-auto') or name in self.files else 0xffffffff
         if name in (r'\DiskA\i30auto.opt', r'\DiskA\i30boot.opt',
                     r'\DiskA\i30-aa-usb-pending.opt'):
             if self.case == 'resident':
@@ -1656,11 +1664,13 @@ class Settings(Machine):
         if self.case.startswith('owner-'):
             assert not name
             return 20
+        if self.text(name) == 'I30.GD13MY.Settings.1':
+            return 80
         self.events.append(self.text(name).split('.')[-1])
         return len(self.events)
 
     def GetForegroundWindow(self, *_):
-        if self.case in ('wake', 'usb-auto'):
+        if self.case in ('wake', 'usb-auto', 'native-usb-auto'):
             return 0x5678
         assert self.case.startswith('owner-'), self.case
         return 0x1234abcd if self.case == 'owner-current' else 0x5678
@@ -1670,16 +1680,16 @@ class Settings(Machine):
         return 0x3456 if self.wake_posts >= 2 else 0
 
     def PostMessageW(self, window, message, wparam, lparam, *_):
-        assert self.case in ('wake', 'usb-auto')
+        assert self.case in ('wake', 'usb-auto', 'native-usb-auto')
         assert (window, message, wparam, lparam) == (0x5678, 0x0200, 0, (479 << 16) | 790)
         self.wake_posts += 1
         return 1
 
     def GetLastError(self, *_):
-        return 183 if self.case == 'already-running' else 0
+        return 183 if self.case in ('already-running', 'duplicate-settings') else 0
 
     def Sleep(self, milliseconds, *_):
-        assert self.case in ('wake', 'usb-auto') and milliseconds == 500
+        assert self.case in ('wake', 'usb-auto', 'native-usb-auto') and milliseconds == 500
         return 0
 
     def EventModify(self, gate, operation, *_):
@@ -2279,7 +2289,13 @@ def main():
     wake_test = Settings(args.artifacts / 'i30aa.exe', 'wake')
     wake_test.start()
     assert wake_test.wake_posts == 2
+    native_usb = Settings(args.artifacts / 'i30aa.exe', 'native-usb-auto')
+    settings['native-usb-auto'] = native_usb.start()
+    assert native_usb.wake_posts == 2 and not native_usb.registrations and not native_usb.files
     preferences = Settings(args.artifacts / 'i30aa.exe', 'preferences').exercise_preferences()
+    duplicate_settings = Settings(args.artifacts / 'i30aa.exe', 'duplicate-settings')
+    duplicate_settings.start()
+    assert duplicate_settings.dialog is None and not duplicate_settings.registrations
     owners = {}
     for case in ('owner-current', 'owner-replaced'):
         settings_test = Settings(args.artifacts / 'i30aa.exe', case)

@@ -42,11 +42,44 @@ class ResetBank(RegisterBank):
 
 
 class DebugUart(ResetBank):
-    def __init__(self, trace_limit=32 * 1024):
+    def __init__(self, trace_limit=32 * 1024, diagnostic_limit=512 * 1024):
         super().__init__(reset=0x54, status=0x58)
         self.trace_limit = trace_limit
         self.output = bytearray()
+        self.total_bytes = 0
+        self.truncated_bytes = 0
+        self.diagnostic_limit = diagnostic_limit
+        self.diagnostics = bytearray()
+        self.diagnostic_dropped_bytes = 0
+        self._diagnostic_line = bytearray()
+        self._diagnostic_line_overflow = False
         self.divisor_low = 0
+
+    def _capture_diagnostic_byte(self, value):
+        if self._diagnostic_line_overflow:
+            if value == 10:
+                self._diagnostic_line.clear()
+                self._diagnostic_line_overflow = False
+            return
+        self._diagnostic_line.append(value)
+        if len(self._diagnostic_line) > 2048:
+            self._diagnostic_line_overflow = True
+            self._diagnostic_line.clear()
+            return
+        if value != 10:
+            return
+        line = self._diagnostic_line
+        if line.startswith(b'I30_AA_DIAG '):
+            if len(self.diagnostics) + len(line) <= self.diagnostic_limit:
+                self.diagnostics.extend(line)
+            else:
+                self.diagnostic_dropped_bytes += len(line)
+        line.clear()
+
+    def drain_diagnostics(self):
+        data = bytes(self.diagnostics)
+        self.diagnostics.clear()
+        return data
 
     def read(self, offset, size):
         if offset == 0x00:
@@ -61,8 +94,14 @@ class DebugUart(ResetBank):
         if offset == 0x00:
             if self.data[0x0c] & 0x80:
                 self.divisor_low = value & 0xff
-            elif len(self.output) < self.trace_limit:
-                self.output.append(value & 0xff)
+            else:
+                value &= 0xff
+                self.total_bytes += 1
+                self._capture_diagnostic_byte(value)
+                if len(self.output) < self.trace_limit:
+                    self.output.append(value)
+                else:
+                    self.truncated_bytes += 1
             return
         super().write(offset, size, value)
 

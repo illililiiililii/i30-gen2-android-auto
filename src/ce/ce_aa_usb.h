@@ -17,6 +17,12 @@
 #define I30_AA_MEDIA_FAILED L"I30AA.GD13MY.061.USB.MediaFailed"
 #define I30_AA_VIDEO_ACTIVE L"I30AA.GD13MY.061.USB.VideoActive"
 #define I30_AA_RENDER_PENDING L"I30AA.GD13MY.061.USB.RenderPending"
+#define I30_AA_OUT_PENDING L"I30AA.GD13MY.061.USB.OutPending"
+#define I30_AA_OUT_PROGRESS L"I30AA.GD13MY.061.USB.OutProgress"
+#define I30_AA_VIDEO_STOPPED L"I30AA.GD13MY.061.USB.VideoStopped"
+/* Return the display within the existing eight-second TLS budget, even if
+ * the USB driver is still waiting on the longer projection idle deadline. */
+#define I30_AA_OUT_STALL_MS 8000U
 #define I30_AA_AARE_MODE L"\\DiskA\\Application\\NAVI\\i30-aare.opt"
 
 #define I30_SAMSUNG 0x04e8U

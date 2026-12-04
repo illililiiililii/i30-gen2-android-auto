@@ -78,13 +78,29 @@ enum { USB_IN = 0x80, USB_NO_WAIT = 0x100, USB_SHORT_TRANSFER_OK = 0x200, USB_BU
        USB_MASS_STORAGE = 8, USB_VENDOR_CLASS = 0xff, USB_ADB_SUBCLASS = 0x42 };
 enum { USB_INTERFACE_COUNT_MAX = 32, USB_ENDPOINT_COUNT_MAX = 16 };
 enum { EVENT_ALREADY_EXISTS = 183, WAIT_TIMEOUT = 258 };
+#ifndef I30_AA_DIAGNOSTICS
+#define I30_AA_DIAGNOSTICS 0
+#endif
+enum { USB_TRANSFER_CONTROL, USB_TRANSFER_BULK_IN, USB_TRANSFER_BULK_OUT };
+/* The local diagnostic profile runs the guest clock about 30x faster than wall
+ * time. Keep its resident video idle deadline long enough for a real phone to
+ * open the channel and produce a frame; the production deadline is unchanged. */
+#ifdef I30_LOCAL_MTLS_TEST
+enum { USB_VERSION_MS = 3000, USB_TLS_MS = 8000, USB_VIDEO_MS = 9000000U };
+#else
 enum { USB_VERSION_MS = 3000, USB_TLS_MS = 8000, USB_VIDEO_MS = 20000 };
+#endif
+
+enum UsbDeadlineStage { USB_STAGE_VERSION, USB_STAGE_TLS, USB_STAGE_VIDEO };
 
 typedef struct UsbLink {
     const UsbFunctions *api;
-    CE_HANDLE stop, input, output, video;
+    CE_HANDLE stop, input, output, video, out_pending, out_progress;
     uint32_t start;
-    unsigned offset, used, read_size, timeout;
+    unsigned offset, used, read_size, timeout, stage;
+#if I30_AA_DIAGNOSTICS
+    unsigned diag_transfer_count[3];
+#endif
     void (*set_read_size)(void *, unsigned);
 #ifdef I30_NATIVE_TLS
     I30ReadPoll poll;
@@ -117,15 +133,54 @@ static int transfer_allowed(const UsbLink *link)
     return running(link->stop) && GetTickCount() - link->start < link->timeout;
 }
 
-static CE_HANDLE session_event(const CE_WCHAR *name)
+#if I30_AA_DIAGNOSTICS
+static void aa_diag_number(const CE_WCHAR *label, uint32_t value);
+#endif
+
+static void report_deadline(const UsbLink *link, unsigned kind)
+{
+    const CE_WCHAR *message;
+    if (!running(link->stop))
+        message = kind == 1U ? L"i30 CE USB read cancelled.\r\n" :
+                  kind == 2U ? L"i30 CE USB write cancelled.\r\n" :
+                               L"i30 CE USB transfer cancelled.\r\n";
+    else
+        message = kind == 1U ? L"i30 CE USB read deadline reached.\r\n" :
+                  kind == 2U ? L"i30 CE USB write deadline reached.\r\n" :
+                               L"i30 CE USB transfer timed out.\r\n";
+    OutputDebugStringW(message);
+#if I30_AA_DIAGNOSTICS
+    OutputDebugStringW(L"I30_AA_DIAG event=usb_deadline_or_cancel\r\n");
+    aa_diag_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+    aa_diag_number(L"I30_AA_DIAG transfer_kind=", kind);
+    aa_diag_number(L"I30_AA_DIAG stage=", link->stage);
+#endif
+#ifdef I30_LOCAL_MTLS_TEST
+    if (running(link->stop)) {
+        if (link->stage == USB_STAGE_VIDEO)
+            OutputDebugStringW(L"i30 CE USB deadline stage=video.\r\n");
+        else if (link->stage == USB_STAGE_TLS)
+            OutputDebugStringW(L"i30 CE USB deadline stage=tls.\r\n");
+        else
+            OutputDebugStringW(L"i30 CE USB deadline stage=version.\r\n");
+    }
+#endif
+}
+
+static CE_HANDLE open_session_event(const CE_WCHAR *name, int manual_reset)
 {
     /* Match the menu's named manual-reset events using the CE object API. */
-    CE_HANDLE event = CreateEventW(0, 1, 0, name);
+    CE_HANDLE event = CreateEventW(0, manual_reset, 0, name);
     if (event && GetLastError() != EVENT_ALREADY_EXISTS) {
         CloseHandle(event);
         return 0;
     }
     return event;
+}
+
+static CE_HANDLE session_event(const CE_WCHAR *name)
+{
+    return open_session_event(name, 1);
 }
 
 static void signal_status(const CE_WCHAR *name)
@@ -149,12 +204,45 @@ static void transfer_error(uint32_t code)
     OutputDebugStringW(line);
 }
 
-static int finish(UsbLink *link, CE_HANDLE transfer, unsigned capacity, int reading)
+#if I30_AA_DIAGNOSTICS
+static void aa_diag_number(const CE_WCHAR *label, uint32_t value)
+{
+    CE_WCHAR line[96];
+    unsigned length = 0, digits = 0;
+    char reverse[10];
+    while (*label && length < 82U)
+        line[length++] = *label++;
+    do {
+        reverse[digits++] = (char)('0' + value % 10U);
+        value /= 10U;
+    } while (value);
+    while (digits)
+        line[length++] = (CE_WCHAR)reverse[--digits];
+    line[length++] = '\r';
+    line[length++] = '\n';
+    line[length] = 0;
+    OutputDebugStringW(line);
+}
+#endif
+
+static int finish(UsbLink *link, CE_HANDLE transfer, unsigned capacity, int reading, unsigned kind)
 {
     uint32_t length = 0, error = 1;
     int result = -1, completed = 0;
+#if I30_AA_DIAGNOSTICS
+    uint32_t started = GetTickCount();
+    int reported_wait = 0;
+#else
+    (void)kind;
+#endif
     if (!transfer) {
         OutputDebugStringW(L"i30 CE USB transfer submission failed.\r\n");
+#if I30_AA_DIAGNOSTICS
+        OutputDebugStringW(L"I30_AA_DIAG event=usb_transfer_submission_failed\r\n");
+        aa_diag_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+        aa_diag_number(L"I30_AA_DIAG requested_bytes=", capacity);
+        aa_diag_number(L"I30_AA_DIAG transfer_kind=", kind);
+#endif
         return -1;
     }
     while (transfer_allowed(link)) {
@@ -170,6 +258,15 @@ static int finish(UsbLink *link, CE_HANDLE transfer, unsigned capacity, int read
                 result = (int)length;
             break;
         }
+#if I30_AA_DIAGNOSTICS
+        if (!reported_wait && kind == USB_TRANSFER_BULK_IN && link->stage == USB_STAGE_VIDEO &&
+            GetTickCount() - started >= 1000U) {
+            reported_wait = 1;
+            OutputDebugStringW(L"I30_AA_DIAG event=usb_bulk_in_pending\r\n");
+            aa_diag_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+            aa_diag_number(L"I30_AA_DIAG requested_bytes=", capacity);
+        }
+#endif
 #ifdef I30_NATIVE_TLS
         if (reading && link->poll && !link->poll(link->poll_context)) {
             OutputDebugStringW(L"i30 CE USB receive interrupted by projection output failure.\r\n");
@@ -181,13 +278,36 @@ static int finish(UsbLink *link, CE_HANDLE transfer, unsigned capacity, int read
         Sleep(10);
     }
     /* Stock CloseTransfer aborts unfinished transfers before releasing the handle. */
+#if I30_AA_DIAGNOSTICS
+    if (kind == USB_TRANSFER_BULK_OUT && link->stage != USB_STAGE_VERSION)
+        aa_diag_number(L"I30_AA_DIAG usb_tls_out_close_tick=", GetTickCount());
+#endif
     if (!link->api->close_transfer(transfer)) {
         OutputDebugStringW(L"i30 CE USB transfer cleanup failed.\r\n");
         result = -1;
     }
     if (!completed)
-        OutputDebugStringW(running(link->stop) ? L"i30 CE USB transfer timed out.\r\n" :
-                           L"i30 CE USB transfer cancelled.\r\n");
+        report_deadline(link, 0U);
+#if I30_AA_DIAGNOSTICS
+    {
+        unsigned sequence = ++link->diag_transfer_count[kind < 3U ? kind : 0U];
+        if (sequence <= 8U || result <= 0 || error || (unsigned)(result < 0 ? 0 : result) != capacity ||
+            sequence % 64U == 0U) {
+            OutputDebugStringW(kind == USB_TRANSFER_BULK_IN ? L"I30_AA_DIAG event=usb_bulk_in\r\n" :
+                               kind == USB_TRANSFER_BULK_OUT ? L"I30_AA_DIAG event=usb_bulk_out\r\n" :
+                                                              L"I30_AA_DIAG event=usb_control_transfer\r\n");
+            aa_diag_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+            aa_diag_number(L"I30_AA_DIAG transfer_seq=", sequence);
+            aa_diag_number(L"I30_AA_DIAG stage=", link->stage);
+            aa_diag_number(L"I30_AA_DIAG requested_bytes=", capacity);
+            aa_diag_number(L"I30_AA_DIAG actual_bytes=", length);
+            aa_diag_number(L"I30_AA_DIAG usb_status=", error);
+            aa_diag_number(L"I30_AA_DIAG transfer_complete=", completed);
+            aa_diag_number(L"I30_AA_DIAG result=", result < 0 ? 0U : (unsigned)result);
+            aa_diag_number(L"I30_AA_DIAG elapsed_guest_ms=", GetTickCount() - started);
+        }
+    }
+#endif
     return result;
 }
 
@@ -199,7 +319,7 @@ static int control(UsbLink *link, CE_HANDLE device, uint8_t code, uint16_t index
         return 0;
     transfer = link->api->vendor_transfer(device, 0, 0,
                USB_NO_WAIT | (code == 51 ? USB_IN : 0U), &request, data, 0);
-    return finish(link, transfer, size, 0) == (int)size;
+    return finish(link, transfer, size, 0, USB_TRANSFER_CONTROL) == (int)size;
 }
 
 #ifndef I30_AOA_MANUFACTURER
@@ -242,12 +362,16 @@ static int write_link(void *opaque, const uint8_t *data, unsigned size)
     UsbLink *link = opaque;
     uint8_t request[16];
     unsigned i;
-    if (!transfer_allowed(link) || size > sizeof(request))
+    if (!transfer_allowed(link)) {
+        report_deadline(link, 2U);
+        return -1;
+    }
+    if (size > sizeof(request))
         return -1;
     for (i = 0; i < size; ++i)
         request[i] = data[i];
     return finish(link, link->api->bulk_transfer(link->output, 0, 0, USB_NO_WAIT,
-                  size, request, 0), size, 0);
+                  size, request, 0), size, 0, USB_TRANSFER_BULK_OUT);
 }
 
 static int read_link(void *opaque, uint8_t *data, unsigned capacity)
@@ -258,8 +382,7 @@ static int read_link(void *opaque, uint8_t *data, unsigned capacity)
     if (!capacity)
         return -1;
     if (!transfer_allowed(link)) {
-        OutputDebugStringW(running(link->stop) ? L"i30 CE USB read deadline reached.\r\n" :
-                           L"i30 CE USB read cancelled.\r\n");
+        report_deadline(link, 1U);
         return -1;
     }
     if (link->offset == link->used) {
@@ -268,7 +391,8 @@ static int read_link(void *opaque, uint8_t *data, unsigned capacity)
             flags |= USB_SHORT_TRANSFER_OK;
         do {
             length = finish(link, link->api->bulk_transfer(link->input, 0, 0, flags, link->read_size,
-                                                          link->staged, 0), link->read_size, 1);
+                                                          link->staged, 0), link->read_size, 1,
+                            USB_TRANSFER_BULK_IN);
 #ifdef I30_NATIVE_TLS
             if (length == 0 && link->resident) {
                 if ((link->poll && !link->poll(link->poll_context)) || !transfer_allowed(link))
@@ -314,6 +438,15 @@ static void start_video(void *opaque)
     /* The resident projection gets an idle deadline. Manual tests remain bounded. */
     link->start = GetTickCount();
     link->timeout = USB_VIDEO_MS;
+    link->stage = USB_STAGE_VIDEO;
+#ifdef I30_LOCAL_MTLS_TEST
+    OutputDebugStringW(L"i30 CE USB video deadline started for the local mTLS diagnostic.\r\n");
+#endif
+#if I30_AA_DIAGNOSTICS
+    OutputDebugStringW(L"I30_AA_DIAG event=video_wait_started\r\n");
+    aa_diag_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+    aa_diag_number(L"I30_AA_DIAG video_deadline_ms=", link->timeout);
+#endif
 }
 
 static void video_presented(void *opaque)
@@ -321,6 +454,10 @@ static void video_presented(void *opaque)
     UsbLink *link = opaque;
     if (link->video)
         SetEvent(link->video);
+#if I30_AA_DIAGNOSTICS
+    OutputDebugStringW(L"I30_AA_DIAG event=video_presented_signal\r\n");
+    aa_diag_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+#endif
 }
 
 static void poll_read(void *opaque, I30ReadPoll poll, void *context)
@@ -341,8 +478,22 @@ static int write_tls(void *opaque, const uint8_t *data, unsigned size)
             count = sizeof(packet);
         for (unsigned i = 0; i < count; ++i)
             packet[i] = data[sent + i];
-        if (finish(link, link->api->bulk_transfer(link->output, 0, 0, USB_NO_WAIT,
-                                                 count, packet, 0), count, 0) != (int)count)
+        if (link->out_pending)
+            SetEvent(link->out_pending);
+#if I30_AA_DIAGNOSTICS
+        aa_diag_number(L"I30_AA_DIAG usb_tls_out_submit_tick=", GetTickCount());
+#endif
+        CE_HANDLE transfer = link->api->bulk_transfer(link->output, 0, 0, USB_NO_WAIT,
+                                                     count, packet, 0);
+#if I30_AA_DIAGNOSTICS
+        aa_diag_number(L"I30_AA_DIAG usb_tls_out_submitted_tick=", GetTickCount());
+#endif
+        int written = finish(link, transfer, count, 0, USB_TRANSFER_BULK_OUT);
+        if (link->out_progress)
+            SetEvent(link->out_progress);
+        if (link->out_pending)
+            EventModify(link->out_pending, 2U);
+        if (written != (int)count)
             return -1;
         sent += count;
     }
@@ -452,10 +603,16 @@ static int negotiate(UsbLink *link, CE_HANDLE device, const UsbInterface *interf
                 signal_status(I30_AA_VERSION);
                 link->start = GetTickCount();
                 link->timeout = USB_TLS_MS;
+                link->stage = USB_STAGE_TLS;
                 link->video = 0;
                 wire.write = write_tls;
                 wire.poll_read = poll_read;
                 enum I30AuthResult result = i30_ce_authenticate(&wire, start_video, video_presented);
+#if I30_AA_DIAGNOSTICS
+                OutputDebugStringW(L"I30_AA_DIAG event=authentication_session_returned\r\n");
+                aa_diag_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+                aa_diag_number(L"I30_AA_DIAG auth_result=", (unsigned)result);
+#endif
                 if (result == I30_AUTH_CONFIG)
                     signal_status(I30_AA_AUTH_REQUIRED);
                 else if (result == I30_AUTH_PHONE_REFUSED)
@@ -466,10 +623,16 @@ static int negotiate(UsbLink *link, CE_HANDLE device, const UsbInterface *interf
                          (link->video && running(link->video)))
                     signal_status(I30_AA_MEDIA_FAILED);
                 if (link->video) {
+#if I30_AA_DIAGNOSTICS
+                    aa_diag_number(L"I30_AA_DIAG video_active_before_reset=", running(link->video));
+#endif
                     EventModify(link->video, 2U); /* EVENT_RESET */
                     CloseHandle(link->video);
                 }
             }
+#endif
+#if I30_AA_DIAGNOSTICS
+            OutputDebugStringW(L"I30_AA_DIAG event=usb_accessory_close_output_pipe\r\n");
 #endif
             success = link->api->close_pipe(link->output) && success;
         }
@@ -520,9 +683,16 @@ int USBDeviceAttach(CE_HANDLE device, const UsbFunctions *api, const UsbInterfac
     link.api = api;
     link.start = GetTickCount();
     link.timeout = USB_VERSION_MS;
+    link.stage = USB_STAGE_VERSION;
+    link.out_pending = link.out_progress = 0;
     link.read_size = I30_VERSION_FRAME_MIN;
     link.offset = link.used = 0;
     link.set_read_size = 0;
+#if I30_AA_DIAGNOSTICS
+    link.diag_transfer_count[USB_TRANSFER_CONTROL] = 0;
+    link.diag_transfer_count[USB_TRANSFER_BULK_IN] = 0;
+    link.diag_transfer_count[USB_TRANSFER_BULK_OUT] = 0;
+#endif
 #ifdef I30_NATIVE_TLS
     link.poll = 0;
     link.resident = 0;
@@ -534,11 +704,26 @@ int USBDeviceAttach(CE_HANDLE device, const UsbFunctions *api, const UsbInterfac
                interface && interface_owned(info, interface)) {
         const UsbInterface *data = accessory_interface(info);
         if (data) {
+            link.out_pending = session_event(I30_AA_OUT_PENDING);
+            link.out_progress = open_session_event(I30_AA_OUT_PROGRESS, 0);
+#if I30_AA_DIAGNOSTICS
+            aa_diag_number(L"I30_AA_DIAG usb_accessory_attach_tick=", GetTickCount());
+#endif
             signal_status(I30_AA_SWITCH);
             int success = negotiate(&link, device, data, accepted);
             signal_status(success ? I30_AA_READY : I30_AA_FAILURE);
+            if (link.out_progress)
+                CloseHandle(link.out_progress);
+            if (link.out_pending)
+                CloseHandle(link.out_pending);
         }
     }
+#if I30_AA_DIAGNOSTICS
+    OutputDebugStringW(L"I30_AA_DIAG event=usb_device_attach_return\r\n");
+    aa_diag_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+    aa_diag_number(L"I30_AA_DIAG accepted=", *accepted != 0);
+    aa_diag_number(L"I30_AA_DIAG stage=", link.stage);
+#endif
     CloseHandle(link.stop);
     return *accepted;
 }

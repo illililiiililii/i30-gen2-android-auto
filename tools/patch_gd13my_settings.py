@@ -21,10 +21,9 @@ FONT = {
     'd': (1, 1, 7, 9, 9, 9, 7), 'r': (0, 0, 6, 9, 8, 8, 8),
     'o': (0, 0, 6, 9, 9, 9, 6), 'i': (2, 0, 2, 2, 2, 2, 2),
     'u': (0, 0, 9, 9, 9, 9, 7), 't': (4, 4, 14, 4, 4, 4, 2),
-    'R': (30, 17, 17, 30, 20, 18, 17), 'E': (31, 16, 16, 30, 16, 16, 31),
     ' ': (0, 0, 0, 0, 0, 0, 0),
 }
-TITLE = 'AARE'
+TITLE = 'Android Auto'
 SHOT = 'IDC_SHOT_NMN09'
 MENU_SHOT = 'NMN01'
 BUTTON_ID = 31
@@ -52,7 +51,10 @@ def label_button(resource):
         raise ValueError('Unexpected GCF RGB565 button resource')
     stride = (width * 2 + 3) & ~3
     scale = 2
-    x = (width - len(TITLE) * 5 * scale) // 2
+    label_width = len(TITLE) * 5 * scale
+    if label_width > width - 8:
+        raise ValueError('Android Auto label exceeds the stock button interior')
+    x = (width - label_width) // 2
     y = (height - 7 * scale) // 2
     for char in TITLE:
         for row, pattern in enumerate(FONT[char]):

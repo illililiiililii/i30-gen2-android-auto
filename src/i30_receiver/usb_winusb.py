@@ -30,6 +30,9 @@ ERROR_SEM_TIMEOUT = 121
 ERROR_OPERATION_ABORTED = 995
 ERROR_GEN_FAILURE = 31
 ERROR_DEVICE_NOT_CONNECTED = 1167
+ERROR_IO_PENDING = 997
+WAIT_OBJECT_0 = 0x0
+WAIT_TIMEOUT = 0x102
 DEFAULT_TIMEOUT_MS = 15000
 
 
@@ -64,6 +67,26 @@ class _PipeInformation(ctypes.Structure):
         ('EndpointAddress', ctypes.c_ubyte),
         ('Interval', ctypes.c_uint16),
         ('MaximumPacketSize', ctypes.c_uint16),
+    ]
+
+
+class _SetupPacket(ctypes.Structure):
+    _fields_ = [
+        ('RequestType', ctypes.c_ubyte),
+        ('Request', ctypes.c_ubyte),
+        ('Value', ctypes.c_ushort),
+        ('Index', ctypes.c_ushort),
+        ('Length', ctypes.c_ushort),
+    ]
+
+
+class _Overlapped(ctypes.Structure):
+    _fields_ = [
+        ('Internal', ctypes.c_void_p),
+        ('InternalHigh', ctypes.c_void_p),
+        ('Offset', ctypes.c_uint32),
+        ('OffsetHigh', ctypes.c_uint32),
+        ('hEvent', ctypes.c_void_p),
     ]
 
 
@@ -166,6 +189,7 @@ class WinUsbBulkHandle:
         self._closed = True
         self._file_handle = None
         self._interface_handle = None
+        self._pipe_timeouts = {}
         self._open()
 
     def _api(self):
@@ -195,6 +219,21 @@ class WinUsbBulkHandle:
                                             ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32),
                                             ctypes.c_void_p]
         winusb.WinUsb_WritePipe.restype = ctypes.c_long
+        winusb.WinUsb_ControlTransfer.argtypes = [
+            ctypes.c_void_p, _SetupPacket, ctypes.c_void_p, ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
+        winusb.WinUsb_ControlTransfer.restype = ctypes.c_long
+        kernel32.CreateEventW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                          ctypes.c_wchar_p]
+        kernel32.CreateEventW.restype = ctypes.c_void_p
+        kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel32.WaitForSingleObject.restype = ctypes.c_uint32
+        kernel32.CancelIoEx.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        kernel32.CancelIoEx.restype = ctypes.c_long
+        kernel32.GetOverlappedResult.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(_Overlapped), ctypes.POINTER(ctypes.c_uint32),
+            ctypes.c_int]
+        kernel32.GetOverlappedResult.restype = ctypes.c_long
         return kernel32, winusb
 
     def _open(self):
@@ -238,13 +277,21 @@ class WinUsbBulkHandle:
         if self._closed or self._interface_handle is None:
             raise Disconnected('AOA WinUSB interface is closed')
         timeout = ctypes.c_uint32(max(0, int(timeout_ms)))
+        # Pipe policy persists on the handle. Consecutive reads at the same
+        # timeout need only issue the data operation, even while polling a NAK.
+        if self._pipe_timeouts.get(endpoint) == timeout.value:
+            return
         _, winusb = self._api()
         if not winusb.WinUsb_SetPipePolicy(self._interface_handle, endpoint,
                                            PIPE_TRANSFER_TIMEOUT,
                                            ctypes.sizeof(timeout),
                                            ctypes.byref(timeout)):
             error = ctypes.get_last_error()
-            raise TransportError(f'WinUSB pipe timeout setup failed [native={error}]')
+            failure = TransportError(f'WinUSB pipe timeout setup failed on endpoint '
+                                     f'{endpoint:#04x} at {timeout.value} ms [native={error}]')
+            failure.native_error = error
+            raise failure
+        self._pipe_timeouts[endpoint] = timeout.value
 
     def _failure(self, operation, endpoint, error):
         detail = f' [native={error}]'
@@ -253,6 +300,67 @@ class WinUsbBulkHandle:
         if error in (ERROR_GEN_FAILURE, ERROR_DEVICE_NOT_CONNECTED):
             return Disconnected(f'USB device removed during bulk {operation}{detail}')
         return TransportError(f'USB bulk {operation} failed on endpoint {endpoint:#04x}{detail}')
+
+    def _control_failure(self, error):
+        detail = f' [native={error}]'
+        if error in (ERROR_SEM_TIMEOUT, ERROR_OPERATION_ABORTED):
+            return Timeout(f'USB control transfer timed out{detail}')
+        if error in (ERROR_GEN_FAILURE, ERROR_DEVICE_NOT_CONNECTED):
+            return Disconnected(f'USB device removed during control transfer{detail}')
+        return TransportError(f'USB control transfer failed{detail}')
+
+    def control_transfer(self, kind, request, value, index, length, data=b'',
+                         timeout=DEFAULT_TIMEOUT_MS, **_kwargs):
+        if self._closed or self._interface_handle is None:
+            raise Disconnected('AOA WinUSB interface is closed')
+        if not 0 <= length <= 0xffff:
+            raise TransportError('Invalid USB control transfer length')
+        payload = bytes(data)
+        if kind & 0x80:
+            if payload:
+                raise TransportError('USB control IN already has payload data')
+            buffer = ctypes.create_string_buffer(length)
+            buffer_length = length
+        else:
+            if len(payload) != length:
+                raise TransportError('USB control OUT payload length mismatch')
+            buffer = (ctypes.c_ubyte * len(payload)).from_buffer_copy(payload)
+            buffer_length = len(payload)
+        packet = _SetupPacket(kind & 0xff, request & 0xff, value & 0xffff,
+                              index & 0xffff, length & 0xffff)
+        kernel32, winusb = self._api()
+        invalid = ctypes.c_void_p(-1).value
+        event = kernel32.CreateEventW(None, True, False, None)
+        if not event or event == invalid:
+            error = ctypes.get_last_error()
+            raise self._control_failure(error)
+        overlapped = _Overlapped()
+        overlapped.hEvent = event
+        transferred = ctypes.c_uint32(0)
+        try:
+            started = winusb.WinUsb_ControlTransfer(
+                self._interface_handle, packet, buffer, buffer_length,
+                ctypes.byref(transferred), ctypes.byref(overlapped))
+            if not started:
+                error = ctypes.get_last_error()
+                if error != ERROR_IO_PENDING:
+                    raise self._control_failure(error)
+                wait = kernel32.WaitForSingleObject(event, max(0, int(timeout)))
+                if wait == WAIT_TIMEOUT:
+                    kernel32.CancelIoEx(self._file_handle, ctypes.byref(overlapped))
+                    raise Timeout('USB control transfer timed out')
+                if wait != WAIT_OBJECT_0:
+                    raise TransportError(f'USB control transfer wait failed [native={wait}]')
+                if not kernel32.GetOverlappedResult(
+                        self._file_handle, ctypes.byref(overlapped),
+                        ctypes.byref(transferred), True):
+                    error = ctypes.get_last_error()
+                    raise self._control_failure(error)
+            if kind & 0x80:
+                return bytes(buffer.raw[:transferred.value])
+            return transferred.value
+        finally:
+            kernel32.CloseHandle(event)
 
     def read(self, endpoint, size, timeout=DEFAULT_TIMEOUT_MS, **_kwargs):
         if endpoint != self.input_endpoint or not 0 < size <= 0x8000:
@@ -285,6 +393,7 @@ class WinUsbBulkHandle:
         self._closed = True
         interface, file_handle = self._interface_handle, self._file_handle
         self._interface_handle = self._file_handle = None
+        self._pipe_timeouts.clear()
         kernel32, winusb = self._api()
         if interface is not None:
             winusb.WinUsb_Free(interface)

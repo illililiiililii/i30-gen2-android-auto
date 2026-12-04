@@ -52,6 +52,27 @@ class HostMusbTests(unittest.TestCase):
     def fifo_read(self, fifo, size):
         return bytes(self.musb.read(fifo, 1) for _ in range(size))
 
+    def test_debug_uart_keeps_bounded_aa_diagnostics_after_serial_trace_cap(self):
+        uart = DebugUart(trace_limit=8, diagnostic_limit=128)
+        payload = b'noise-noise\r\nI30_AA_DIAG event=after_cap\r\n'
+        for byte in payload:
+            uart.write(0, 1, byte)
+
+        self.assertEqual(bytes(uart.output), payload[:8])
+        self.assertEqual(uart.total_bytes, len(payload))
+        self.assertEqual(uart.truncated_bytes, len(payload) - 8)
+        self.assertEqual(uart.drain_diagnostics(), b'I30_AA_DIAG event=after_cap\r\n')
+        self.assertFalse(uart.drain_diagnostics())
+
+    def test_debug_uart_reports_diagnostic_buffer_overflow(self):
+        uart = DebugUart(trace_limit=8, diagnostic_limit=20)
+        line = b'I30_AA_DIAG event=diagnostic_buffer_overflow\r\n'
+        for byte in line:
+            uart.write(0, 1, byte)
+
+        self.assertFalse(uart.drain_diagnostics())
+        self.assertEqual(uart.diagnostic_dropped_bytes, len(line))
+
     def test_connect_interrupt_and_control_in_packets_reach_the_guest(self):
         musb = self.musb
         devices = boot_devices(DebugUart(), timer_irq=True, musb=musb)
@@ -131,6 +152,67 @@ class HostMusbTests(unittest.TestCase):
         musb.write(0x116, 2, 0x10)  # FLUSHFIFO cancels the pending request.
         self.assertFalse(musb.retry_bulk_reads())
         self.assertEqual(musb.read(4, 2), 0)
+
+    def test_disconnect_reports_error_to_pending_bulk_reader(self):
+        musb = self.musb
+        musb.write(0x60, 1, 1)
+        musb.set_cable(True)
+        musb.read(10, 1)
+        def pending_read(_address, _size):
+            raise UsbTransferPending
+
+        self.transport.read = pending_read
+        musb.write(0x114, 2, 512)
+        musb.write(0x11c, 1, 0x21)
+        musb.write(0x116, 2, 0x20)
+
+        musb.set_cable(False)
+
+        self.assertEqual(musb.read(0x116, 2), 4)
+        self.assertEqual(musb.read(4, 2), 2)
+        self.assertEqual(musb.read(10, 1), 0x20)
+        self.assertFalse(musb.retry_bulk_reads())
+        musb.set_cable(True)
+        self.assertEqual(musb.read(0x116, 2), 0)
+
+    def test_disconnect_reports_error_for_unserviced_bulk_completions(self):
+        musb = self.musb
+        musb.write(0x60, 1, 1)
+        musb.set_cable(True)
+        musb.read(10, 1)
+        musb.write(0x11a, 1, 0x21)
+        self.fifo_write(0x24, b'ack')
+        musb.write(0x112, 2, 1)
+        musb.write(0x114, 2, 64)
+        musb.write(0x11c, 1, 0x21)
+        musb.write(0x116, 2, 0x20)
+
+        musb.set_cable(False)
+
+        self.assertEqual(musb.read(0x112, 2), 4)
+        self.assertEqual(musb.read(0x116, 2), 4)
+        self.assertEqual(musb.read(2, 2), 2)
+        self.assertEqual(musb.read(4, 2), 2)
+        self.assertEqual(musb.read(10, 1), 0x20)
+
+    def test_disconnect_reports_error_for_unserviced_tx_dma_completion(self):
+        musb = self.musb
+        musb.dma_memory = (lambda _address, _count: True,
+                           lambda _address, count: b'x' * count,
+                           lambda _address, _data: None)
+        musb.set_cable(True)
+        musb.write(0x110, 2, 64)
+        musb.write(0x208, 4, 0)
+        musb.write(0x20c, 4, 4)
+        musb.write(0x204, 2, 0x1b)
+        self.assertTrue(musb.dma_irq_pending())
+
+        musb.set_cable(False)
+
+        self.assertTrue(musb.dma_irq_pending())
+        self.assertEqual(musb.read(0x204, 2) & 0x101, 0x100)
+        self.assertEqual(musb.read(0x200, 1), 1)
+        self.assertFalse(musb.dma_irq_pending())
 
     def test_bulk_mode_zero_dma_feeds_the_fifo_and_latches_a_separate_interrupt(self):
         musb = self.musb

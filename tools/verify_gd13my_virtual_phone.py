@@ -25,7 +25,7 @@ from build_ce_minimal import import_assembly, native_sections, pe_image
 from build_gd13my_diska import PARTITION_OFFSET
 from gd13my_display import RGB565
 from gd13my_mmio import ReadOnlyHsMmc
-from gd13my_musb import HostMusb, UsbTransferError
+from gd13my_musb import INTRTX, HostMusb, UsbTransferError, UsbTransferPending
 from gd13my_software_gl import GuestGL
 from inspect_ce_pe import rom_exports
 from view_gd13my import AppPartitionOverlay, DISK_START_LBA, NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET, WindowedRun
@@ -46,6 +46,8 @@ LCD_SIZE = (800, 480)
 LCD_RGB_ERROR_LIMIT = 8
 GUEST_TICKS_PER_SECOND = 32768
 VIDEO_CHANNEL = 3
+SENSOR_CHANNEL = 2
+SENSOR_NIGHT_MODE = 10
 UPDATE_UI_CONFIG_REQUEST = 0x8009
 UPDATE_UI_CONFIG_REPLY = 0x800A
 SHARED = 'aap_protobuf.service.media.shared.message.'
@@ -153,6 +155,9 @@ class VirtualPhone:
         self.acks = 0
         self.pongs = 0
         self.input_advertised = self.input_bound = False
+        self.night_mode = None
+        self.night_sensor_started = False
+        self.drop_after_discovery = False
         self.touches = []
         self.focus = 0
         self.focus_history = []
@@ -226,6 +231,8 @@ class VirtualPhone:
         elif channel == 0 and code == 6:
             services = schema.parse(schema.CTL + 'ServiceDiscoveryResponse', data)
             self.discovery = VIDEO_CHANNEL in [item.id for item in services.channels]
+            if self.drop_after_discovery:
+                return
             for service in services.channels:
                 if service.id != VIDEO_CHANNEL or not service.HasField('media_sink_service'):
                     continue
@@ -233,6 +240,11 @@ class VirtualPhone:
                     if video.HasField('ui_config'):
                         self.discovery_ui_configs.append(ui_config_summary(video.ui_config))
             touch = next((item.input_source_service for item in services.channels if item.id == INPUT_CHANNEL), None)
+            sensors = next((item.sensor_source_service for item in services.channels
+                            if item.id == SENSOR_CHANNEL and item.HasField('sensor_source_service')), None)
+            if sensors is not None:
+                assert [sensor.sensor_type for sensor in sensors.sensors] == [SENSOR_NIGHT_MODE]
+                self.send(7, b'\x08\x00\x10\x02', channel=SENSOR_CHANNEL, flags=CONTROL | ENCRYPTED)
             if touch is not None:
                 assert [(item.width, item.height) for item in touch.touchscreen] == [LCD_SIZE]
                 assert not touch.keycodes_supported
@@ -240,6 +252,13 @@ class VirtualPhone:
                 self.send(7, b'\x08\x00\x10\x01', channel=INPUT_CHANNEL, flags=CONTROL | ENCRYPTED)
             if self.discovery:
                 self.send(18, b'\x08\x01')
+        elif channel == SENSOR_CHANNEL and code == 8 and data == b'\x08\x00':
+            self.send(0x8001, bytes((8, SENSOR_NIGHT_MODE, 16, 0)), channel=SENSOR_CHANNEL)
+        elif channel == SENSOR_CHANNEL and code == 0x8002 and data == b'\x08\x00':
+            self.night_sensor_started = True
+        elif channel == SENSOR_CHANNEL and code == 0x8003:
+            assert self.night_sensor_started and data in (b'\x52\x02\x08\x00', b'\x52\x02\x08\x01')
+            self.night_mode = bool(data[-1])
         elif channel == INPUT_CHANNEL and code == 8 and data == b'\x08\x00':
             self.send(input_code('KEY_BINDING_REQUEST'), channel=INPUT_CHANNEL)
         elif channel == INPUT_CHANNEL and code == input_code('KEY_BINDING_RESPONSE') and data == b'\x08\x00':
@@ -258,8 +277,8 @@ class VirtualPhone:
             self.touch_report(event)
         elif channel == 0 and code == 15:
             self.send(16)
-        elif channel == 0 and code == 19 and data == b'\x08\x03\x10\x00':
-            self.audio_released = True
+        elif channel == 0 and code == 19 and data in (b'\x08\x03\x10\x00', b'\x08\x06\x10\x00'):
+            self.audio_released = data[1] == 3
             self.send(7, b'\x08\x00\x10\x03', channel=3, flags=CONTROL | ENCRYPTED)
         elif channel == 3 and code == 8 and data == b'\x08\x00':
             self.send(0x8000, b'\x08\x03', channel=3)
@@ -387,6 +406,136 @@ class StreamingPhone(VirtualPhone):
         return False
 
 
+class GearheadStartupPhone(StreamingPhone):
+    """Replay the common 20:05/21:31 Gearhead prefix and vary the focus initiator."""
+
+    AUDIO, MIC = 4, 5
+    OPEN, OPENED, SETUP, CONFIG = 7, 8, 0x8000, 0x8003
+    SETUP_READY = bytes((8, 2, 16, 1, 26, 1, 0))
+
+    def __init__(self, context, frames, fps, startup, av_mode):
+        super().__init__(context, frames, fps)
+        self.startup, self.av_mode = startup, av_mode
+        self.opens = iter((VIDEO_CHANNEL, INPUT_CHANNEL, SENSOR_CHANNEL, self.AUDIO, self.MIC))
+        self.steps = []
+        self.focus_due = None
+        self.focus_wait_started = None
+        self.playback_configured = False
+        self.video_started = False
+        self.playback_ack = False
+        self.playback_restart_ack = False
+        self.mic_status = None
+        self.mic_closed = False
+        self.mic_bytes = 0
+
+    def open_next(self):
+        channel = next(self.opens, None)
+        if channel is None:
+            self.send(self.SETUP, b'\x08\x03', channel=VIDEO_CHANNEL)
+        else:
+            self.send(self.OPEN, bytes((8, 0, 16, channel)), channel=channel, flags=CONTROL | ENCRYPTED)
+
+    def read(self, address, size):
+        if self.playback_configured and not self.video_started and not self.outgoing:
+            raise UsbTransferPending
+        return super().read(address, size)
+
+    def poll(self):
+        if self.focus_due is not None and self.clock() >= self.focus_due:
+            self.focus_due = None
+            self.send(0x8007, b'\x08\x00\x10\x01', channel=VIDEO_CHANNEL)
+            self.steps.append('phone-video-focus-request')
+        activity = super().poll() if self.video_started else False
+        if self.outgoing and self.controller.pending_reads:
+            activity = self.controller.retry_bulk_reads() or activity
+        return activity
+
+    def handle(self, message):
+        channel, code, data = message.channel, message.code, message.payload
+        if (channel, code) == (0, 6):
+            sdp = schema.parse(schema.CTL + 'ServiceDiscoveryResponse', data)
+            advertised = {service.id: service for service in sdp.channels}
+            assert set(advertised) == {1, 2, 3, 4, 5}
+            assert [sensor.sensor_type for sensor in advertised[SENSOR_CHANNEL].sensor_source_service.sensors] == [SENSOR_NIGHT_MODE]
+            assert advertised[self.AUDIO].media_sink_service.available_type == 1
+            assert advertised[self.MIC].media_source_service.available_type == 1
+            self.discovery = self.input_advertised = True
+            self.steps.append('discovery')
+            self.send(18, b'\x08\x01')
+        elif (channel, code) == (0, 19):
+            self.audio_released = True  # The existing report uses this for a received focus decision.
+            self.steps.append(f'audio-focus-{data[1]}')
+            self.open_next()
+        elif code == self.OPENED and channel in (1, 2, 3, 4, 5):
+            assert data == b'\x08\x00'
+            self.steps.append(f'open-{channel}')
+            self.open_next()
+        elif (channel, code) == (VIDEO_CHANNEL, self.CONFIG):
+            assert data == self.SETUP_READY
+            self.steps.append('video-setup')
+            self.send(input_code('KEY_BINDING_REQUEST'), channel=INPUT_CHANNEL)
+        elif (channel, code) == (INPUT_CHANNEL, input_code('KEY_BINDING_RESPONSE')):
+            super().handle(message)
+            self.send(0x8001, bytes((8, SENSOR_NIGHT_MODE, 16, 0)), channel=SENSOR_CHANNEL)
+        elif (channel, code) == (SENSOR_CHANNEL, 0x8003):
+            super().handle(message)
+            if not self.playback_configured:
+                self.steps.append('night-sensor-event')
+                self.send(self.SETUP, b'\x08\x01', channel=self.AUDIO)
+        elif (channel, code) == (self.AUDIO, self.CONFIG):
+            assert data == self.SETUP_READY
+            self.steps.append('playback-setup')
+            self.playback_configured = True
+            self.focus_wait_started = monotonic()
+            if self.startup == 'request' and not self.video_started:
+                self.focus_due = self.clock() + GUEST_TICKS_PER_SECOND * 376 // 1000
+        elif (channel, code) == (VIDEO_CHANNEL, 0x8008):
+            assert data[:1] == b'\x08' and data[2:3] == b'\x10'
+            self.steps.append(f'video-focus-{data[1]}-unsolicited-{data[3]}')
+            if (self.playback_configured and data[1] == 1 and not self.video_started and
+                    (data[3] == 1 or self.startup == 'request')):
+                self.send(0x8001, b'\x08\x23\x10\x00', channel=VIDEO_CHANNEL)
+                self.steps.append('video-start')
+                self.video_started = True
+            if self.video_started:
+                super().handle(message)
+        elif (channel, code) == (self.AUDIO, 0x8004):
+            if not self.playback_ack:
+                assert data == b'\x08\x24\x10\x01'
+                self.playback_ack = True
+                self.send(0x8002, channel=self.AUDIO)
+                self.send(0x8001, b'\x08\x25\x10\x00', channel=self.AUDIO)
+                self.send(0, bytes(8 + 3840), channel=self.AUDIO, fragment_size=1216)
+            else:
+                assert data == b'\x08\x25\x10\x01'
+                self.playback_restart_ack = True
+                self.send(0x8002, channel=self.AUDIO)
+        elif (channel, code) == (self.MIC, self.CONFIG):
+            assert data == self.SETUP_READY
+            self.send(0x8005, b'\x08\x01\x20\x01', channel=self.MIC)
+        elif (channel, code) == (self.MIC, 0x8006):
+            result = schema.parse('aap_protobuf.service.media.source.message.MicrophoneResponse', data)
+            if self.mic_status is None:
+                self.mic_status = result.status
+                self.send(0x8005, b'\x08\x00', channel=self.MIC)
+            else:
+                self.mic_closed = result.status == 0
+        elif (channel, code) == (self.MIC, 0):
+            assert len(data) > 8 and not (len(data) - 8) % 2
+            self.mic_bytes += len(data) - 8
+        else:
+            super().handle(message)
+
+    def video_ack(self):
+        super().video_ack()
+        if self.acks == 1:
+            if self.av_mode in ('playback', 'both'):
+                self.send(0x8001, b'\x08\x24\x10\x00', channel=self.AUDIO)
+                self.send(0, bytes(8 + 3840), channel=self.AUDIO, fragment_size=1216)
+            if self.av_mode in ('microphone', 'both'):
+                self.send(self.SETUP, b'\x08\x01', channel=self.MIC)
+
+
 class GuestVideoRun(WindowedRun):
     pixels = None
     reference_rgb = None
@@ -448,6 +597,11 @@ class NativeMenuVideoRun(GuestVideoRun):
     projection_tap_sent = False
     auto_projection = False
 
+    def recover_usb_link(self, _reason):
+        # The virtual test owns cable detach and peer replacement. The viewer's
+        # physical recovery would reconnect the old peer with its spent TLS state.
+        pass
+
     def tap(self, x, y):
         for _ in range(12):
             self.pointer.put((x, y, True))
@@ -491,6 +645,101 @@ class NativeAutoRun(NativeMenuVideoRun):
     """Verify guest USB boot-auto without sending the projection menu touch."""
 
     auto_projection = True
+
+
+class NativeOutStallRun(NativeMenuVideoRun):
+    """Withhold guest bulk OUT IRQs after a valid projected frame."""
+
+    fault_injected = False
+    out_irq_withheld = False
+    map_returned = False
+    fault_uart_offset = None
+
+    def inspect_projection(self):
+        self.next_frame_time = monotonic() + 0.2
+        phone = self.phone_port
+        if not self.fault_injected:
+            colors = self.projection_pixels()
+            if not phone.acks or not colors or not all(r > 210 and g < 35 and b < 35 for r, g, b in colors):
+                return
+            self.pixels = colors
+            interrupt = phone.controller.interrupt
+
+            def withhold_out(reg, bits):
+                if reg == INTRTX and bits & ~1:
+                    self.out_irq_withheld = True
+                    return
+                interrupt(reg, bits)
+
+            phone.controller.interrupt = withhold_out
+            self.fault_uart_offset = len(self.uart.output)
+            phone.send(11, b'\x08\x7b')  # The reply needs a TLS bulk OUT transaction.
+            self.fault_injected = True
+        elif b'event=projection_usb_out_stall_window_hidden' in self.uart.output[self.fault_uart_offset:]:
+            colors = self.projection_pixels()
+            if colors and colors != self.pixels:
+                self.map_returned = True
+                self.closing.set()
+        elif DISPLAY_RELEASED in self.uart.output[self.fault_uart_offset:]:
+            # A normal USB idle timeout does not exercise the UI watchdog.
+            self.closing.set()
+
+
+class NativePeerStopRun(NativeMenuVideoRun):
+    """A projected phone ends video without sending GOODBYE or unplugging."""
+
+    stop_offset = None
+    map_returned = False
+    usb_callback_returned = False
+
+    def inspect_projection(self):
+        self.next_frame_time = monotonic() + 0.2
+        if self.stop_offset is None:
+            colors = self.projection_pixels()
+            if not self.phone_port.acks or not colors or not all(r > 210 and g < 35 and b < 35 for r, g, b in colors):
+                return
+            self.pixels = colors
+            self.stop_offset = len(self.uart.output)
+            self.phone_port.send(0x8002, channel=VIDEO_CHANNEL)
+            return
+        trace = self.uart.output[self.stop_offset:]
+        colors = self.projection_pixels()
+        if b'event=projection_peer_ended_map_return' in trace and colors and colors != self.pixels:
+            self.map_returned = True
+        if b'event=usb_device_attach_return' in trace:
+            self.usb_callback_returned = True
+        if self.map_returned and self.usb_callback_returned:
+            self.closing.set()
+
+
+class NativeRecoveryRun(NativeMenuVideoRun):
+    """Keep the OEM UI running while a disposable image blocks projection."""
+
+    observed_after_tap = False
+
+    def publish_frame(self):
+        super().publish_frame()
+        if self.projection_tap_sent and monotonic() >= self.menu_touch_at + 5:
+            self.observed_after_tap = True
+            self.closing.set()
+
+
+class NativeFailureRun(NativeMenuVideoRun):
+    failure_at = None
+    failure_screen = False
+
+    def publish_frame(self):
+        super().publish_frame()
+        if DISPLAY_RELEASED not in self.uart.output:
+            return
+        if self.failure_at is None:
+            self.failure_at = monotonic() + 2
+        if monotonic() >= self.failure_at:
+            _, frame = self.display.capture(self.cpu.mem_read, self.contains_ram)
+            if frame:
+                self.output.with_suffix('.png').write_bytes(frame)
+                self.failure_screen = True
+                self.closing.set()
 
 
 class ReplugNativeMenuRun(NativeMenuVideoRun):
@@ -584,6 +833,12 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         })
 
     def publish_frame(self):
+        phone = self.phone_port
+        if (isinstance(phone, GearheadStartupPhone) and phone.focus_wait_started is not None and
+                not phone.video_started and monotonic() - phone.focus_wait_started >= 8):
+            self.log_milestone('focus-wait-without-video', bulk_in_pending=bool(phone.controller.pending_reads))
+            self.closing.set()
+            return
         if self.navigation_ready and not self.map_activity:
             self.sample_map_activity('stock-ready')
         super().publish_frame()
@@ -622,9 +877,10 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             return False
         if not first:
             return True
+        left_corner = any(point['x'] <= 8 and point['y'] <= 8 for point in starts)
+        right_corner = any(point['x'] >= 791 and point['y'] >= 471 for point in starts)
         return (ends[1]['timestamp_us'] - starts[1]['timestamp_us'] >= 500_000 and
-                len(moves) >= 2 and min(p['x'] for p in (starts[4], starts[5])) <= 8 and
-                max(p['x'] for p in (starts[4], starts[5])) >= 791)
+                len(moves) >= 2 and left_corner and right_corner)
 
     def capture_evidence(self, suffix):
         _, image = self.display.capture(self.cpu.mem_read, self.contains_ram)
@@ -757,6 +1013,9 @@ class NativeIntegrationRun(NativeMenuVideoRun):
 
 def verify(args):
     args.output.mkdir(parents=True, exist_ok=True)
+    progress_path = args.output / 'virtual-phone.progress.jsonl'
+    with progress_path.open('a', encoding='utf-8') as log:
+        print(json.dumps({'stage': 'harness-started', 'host_monotonic': monotonic()}), file=log)
     manifest = json.loads(args.manifest.read_text(encoding='utf-8-sig'))
     image = read_lcd_image(str(args.frame_image)) if args.frame_image else None
     kernel.VIRTUAL_CPU_UNITS_PER_SECOND = round(args.boot_clock_mhz * 1_000_000)
@@ -783,14 +1042,29 @@ def verify(args):
             for name in aare_names:
                 if files.exists(navi + name):
                     files.remove(navi + name)
-            files.writebytes(navi + 'i30-aare.opt', b'1\n')
+            if not args.stock_ui:
+                files.writebytes(navi + 'i30-aare.opt', b'1\n')
+            if args.startup_fault == 'missing-usb':
+                files.remove(navi + 'i30usb.dll')
+            elif args.startup_fault == 'safe-mode':
+                files.writebytes('/i30-aa-safe.opt', b'1\n')
+            if args.auto_preferences:
+                for option, filename in (('usb', 'i30auto.opt'), ('boot', 'i30boot.opt')):
+                    path = '/' + filename
+                    if files.exists(path):
+                        files.remove(path)
+                    if args.auto_preferences in (option, 'both'):
+                        files.writebytes(path, b'1\n')
             files.writebytes(navi + 'i30-aare-ca.pem', cert.read_bytes())
             files.writebytes(navi + 'i30-aare-client.pem', cert.read_bytes())
             files.writebytes(navi + 'i30-aare-client-key.pem', key.read_bytes())
             cert_der = ssl.PEM_cert_to_DER_cert(cert.read_text(encoding='ascii'))
             files.writebytes(navi + 'i30-aare-peer-sha256.txt',
                              sha256(cert_der).hexdigest().encode('ascii') + b'\r\n')
-        phone = (StreamingPhone(ctx, args.stream_frames, args.fps) if args.stream_frames else
+        with progress_path.open('a', encoding='utf-8') as log:
+            print(json.dumps({'stage': 'virtual-phone-image-ready', 'host_monotonic': monotonic()}), file=log)
+        phone = (GearheadStartupPhone(ctx, args.stream_frames, args.fps, args.gearhead_startup, args.gearhead_av)
+                 if args.gearhead_startup else StreamingPhone(ctx, args.stream_frames, args.fps) if args.stream_frames else
                  VirtualPhone(ctx, test_picture(frame=image), close_after_frame=not native_navigation,
                               interleave_control=args.interleave_control,
                               ui_config_experiment=args.ui_config_experiment,
@@ -798,14 +1072,18 @@ def verify(args):
         if args.stream_frames:
             phone.ui_config_experiment = args.ui_config_experiment
             phone.ui_config_discovery = args.ui_config_discovery
+        phone.drop_after_discovery = args.drop_after_discovery
         with args.disk.open('rb') as disk, patch.open('rb') as app:
             media = AppPartitionOverlay(disk, app)
-            media.enable_host_utc(manifest['emulator_utc_offset'])
+            if manifest.get('emulator_utc_offset') is not None:
+                media.enable_host_utc(manifest['emulator_utc_offset'])
             card = ReadOnlyHsMmc(media, first_lba=DISK_START_LBA, writable_lbas=(
                 DISK_START_LBA, DISK_START_LBA + args.disk.stat().st_size // 512))
             output = args.output / 'virtual-phone'
             output.with_suffix('.serial.log').write_bytes(b'')
-            runner = (NativeIntegrationRun if args.stream_frames else ReplugNativeAutoRun if args.native_auto and args.replug_after_frame else
+            runner = (NativePeerStopRun if args.peer_video_stop else NativeOutStallRun if args.stall_bulk_out else
+                      NativeRecoveryRun if args.startup_fault else NativeFailureRun if args.drop_after_discovery else
+                      NativeIntegrationRun if args.stream_frames else ReplugNativeAutoRun if args.native_auto and args.replug_after_frame else
                       ReplugNativeMenuRun if args.replug_after_frame else NativeAutoRun if args.native_auto else
                       NativeMenuVideoRun if args.native_menu else GuestVideoRun)
             run = runner(args.rom.read_bytes(), card, SimpleQueue(), SimpleQueue(), Event(), Event(),
@@ -815,10 +1093,19 @@ def verify(args):
                             if args.stream_frames else {}),
                          **({'display_mode': 2, 'assist_navi_start': True, 'assist_touch_calibration': True}
                             if native_navigation else {}))
+            if args.host_filetime:
+                from gd13my_guest_clock import install_test_filetime
+                utc_calls = install_test_filetime(run)
+            if args.stall_bulk_out:
+                run.auto_projection = bool(args.native_auto)
+            with progress_path.open('a', encoding='utf-8') as log:
+                print(json.dumps({'stage': 'emulator-starting', 'host_monotonic': monotonic()}), file=log)
             if image is not None:
                 run.reference_rgb = packed_rgb(image)
             if args.stream_frames:
                 phone.clock = run.clock_ticks
+                if args.gearhead_startup and args.auto_preferences in ('usb', 'boot', 'both'):
+                    run.auto_projection = True
             renderer = GuestGL(run, native_navigation) if native_navigation else None
             run.stock_renderer = renderer
             started = monotonic()
@@ -835,6 +1122,27 @@ def verify(args):
                       'usb_clock_mhz': args.usb_clock_mhz,
                       'transfers': phone.transfers, 'wall_seconds': round(monotonic() - started, 3)}
             ui_phone = getattr(run, 'phone_port', phone)
+            if args.host_filetime:
+                status['host_filetime_api_hit'] = bool(utc_calls)
+            if args.expect_night_sensor:
+                status['night_mode'] = phone.night_mode
+                if args.replug_after_frame:
+                    status['replug_night_mode'] = ui_phone.night_mode
+            if args.drop_after_discovery:
+                status['failure_screen_captured'] = run.failure_screen
+            if args.startup_fault:
+                status['startup_fault'] = args.startup_fault
+                status['startup_suspended'] = run.uart.output.count(
+                    b'i30 Android Auto automatic startup suspended after repeated failures.')
+                status['observed_after_tap'] = run.observed_after_tap
+                status['usb_listener_started'] = b'i30 USB attach ready.' in run.uart.output
+            if args.stall_bulk_out:
+                status.update(out_irq_withheld=run.out_irq_withheld, stock_map_returned=run.map_returned,
+                              cable_still_connected=phone.controller.connected)
+            if args.peer_video_stop:
+                status.update(video_stop_sent=run.stop_offset is not None, stock_map_returned=run.map_returned,
+                              usb_callback_returned=run.usb_callback_returned,
+                              cable_still_connected=phone.controller.connected)
             if args.ui_config_experiment:
                 status.update(ui_config_requests=ui_phone.ui_config_requests,
                               ui_config_replies=ui_phone.ui_config_replies)
@@ -876,8 +1184,36 @@ def verify(args):
                               camera_touch_suppressed=run.camera_touch_suppressed, camera_error=run.camera_error,
                               stock_ui_restored=run.map_returned,
                               guest_instructions=report.get('instructions'))
+            if args.gearhead_startup:
+                status['gearhead'] = dict(startup=args.gearhead_startup, av=args.gearhead_av,
+                                          steps=phone.steps, start=phone.video_started,
+                                          playback_ack=phone.playback_ack,
+                                          playback_restart_ack=phone.playback_restart_ack, mic_status=phone.mic_status,
+                                          mic_closed=phone.mic_closed, mic_bytes=phone.mic_bytes,
+                                          waveout_queued=b'event=first_pcm_playback_queued' in run.uart.output)
     (args.output / 'virtual-phone.json').write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(status, indent=2))
+    if args.startup_fault:
+        return (status['stock_navigation'] and status['stock_menu'] and status['observed_after_tap'] and
+                not status['usb_listener_started'] and not status['native_z_order'] and
+                status['startup_suspended'] == (1 if args.startup_fault == 'missing-usb' else 0))
+    if args.drop_after_discovery:
+        return bool(status['mutual_tls'] and status['video_service'] and status['failure_screen_captured'] and
+                    not status['media_acks'])
+    if args.stall_bulk_out:
+        return bool(status['media_acks'] and status['out_irq_withheld'] and status['stock_map_returned']
+                    and status['cable_still_connected'])
+    if args.peer_video_stop:
+        return all(status[name] for name in ('media_acks', 'video_stop_sent', 'stock_map_returned',
+                                             'usb_callback_returned', 'cable_still_connected'))
+    if args.gearhead_startup:
+        if not phone.video_started or (args.gearhead_av in ('playback', 'both') and not phone.playback_restart_ack):
+            return False
+        if args.gearhead_av in ('microphone', 'both') and (phone.mic_status != 0 or not phone.mic_closed):
+            return False
+    if args.expect_night_sensor and (status['night_mode'] is None or
+                                    (args.replug_after_frame and status['replug_night_mode'] is None)):
+        return False
     if args.interleave_control and status['interleaved_control_pongs'] != 1:
         return False
     if args.audio_query and any(set(status[key]) != {'OUT', 'IN'} for key in
@@ -945,17 +1281,43 @@ def main():
     mode.add_argument('--native-auto', type=Path, metavar='STOCK_GDDNAVI',
                       help='Verify the guest boot-auto receiver without tapping the Android Auto menu')
     parser.add_argument('--calibrate', action='store_true', help='Complete the stock touch calibration before creating the test window')
+    parser.add_argument('--expect-night-sensor', action='store_true',
+                        help='Require the night-mode sensor subscription and initial event')
+    parser.add_argument('--stock-ui', action='store_true',
+                        help='Use the generic Android Auto screens with the virtual phone identity')
+    parser.add_argument('--auto-preferences', choices=('off', 'usb', 'boot', 'both'),
+                        help='Set the startup preference files in the disposable test image')
+    parser.add_argument('--drop-after-discovery', action='store_true',
+                        help='Withhold channel opens and capture the native manual retry screen')
+    parser.add_argument('--startup-fault', choices=('missing-usb', 'safe-mode'),
+                        help='Verify OEM boot and menu access with the USB module missing or projection disabled')
     parser.add_argument('--replug-after-frame', action='store_true',
                         help='Disconnect after the first native frame and verify a fresh projected session')
+    parser.add_argument('--stall-bulk-out', action='store_true',
+                        help='Withhold bulk OUT completion and verify the native map returns with USB connected')
+    parser.add_argument('--peer-video-stop', action='store_true',
+                        help='Verify stock map and USB cleanup when the phone sends only video STOP')
     parser.add_argument('--stream-frames', type=int, default=0,
                         help='Drive native touches during this many 800x480 H.264 frames')
+    parser.add_argument('--gearhead-startup', choices=('request', 'await'),
+                        help='Replay the stock handset handshake, then send or wait for video focus')
+    parser.add_argument('--gearhead-av', choices=('inactive', 'playback', 'microphone', 'both'), default='inactive',
+                        help='Exercise WaveOut or WaveIn after the replayed startup')
     parser.add_argument('--fps', type=int, choices=(15, 24, 30), default=15)
     parser.add_argument('--cycles', type=int, default=1, help='Repeat native USB attach, input and display release')
     parser.add_argument('--camera', action='store_true', help='Inject the OEM reverse-gear event during the first stream')
     parser.add_argument('--restore-map', action='store_true', help='Tap the stock map button after the last USB detach')
     parser.add_argument('--usb-clock-mhz', type=float, default=64)
+    parser.add_argument('--host-filetime', action='store_true',
+                        help='Provide host UTC through the emulated FILETIME API without modifying APP members')
     parser.add_argument('--boot-clock-mhz', type=float, default=4.5)
     args = parser.parse_args()
+    if args.peer_video_stop and (not args.native_menu or args.stream_frames or args.startup_fault or
+                                 args.drop_after_discovery or args.replug_after_frame or args.stall_bulk_out):
+        parser.error('--peer-video-stop requires standalone --native-menu')
+    if args.stall_bulk_out and (not (args.native_menu or args.native_auto) or args.stream_frames or args.startup_fault or
+                                args.drop_after_discovery or args.replug_after_frame):
+        parser.error('--stall-bulk-out requires standalone --native-menu or --native-auto')
     if args.frame_image and not args.lcd_bench:
         parser.error('--frame-image requires --lcd-bench')
     if args.interleave_control and not args.lcd_bench:
@@ -963,12 +1325,21 @@ def main():
     if args.audio_query and not args.lcd_bench:
         parser.error('--audio-query requires --lcd-bench')
     native_navigation = args.native_menu or args.native_auto
+    if args.drop_after_discovery and (not args.native_menu or args.stream_frames or args.replug_after_frame):
+        parser.error('--drop-after-discovery requires a standalone --native-menu test')
+    if args.startup_fault and (not args.native_menu or not args.stock_ui or args.auto_preferences != 'both' or
+                               args.stream_frames or args.replug_after_frame or args.drop_after_discovery):
+        parser.error('--startup-fault requires standalone --native-menu, --stock-ui and --auto-preferences both')
     if native_navigation and not json.loads(args.manifest.read_text(encoding='utf-8-sig')).get('stock_display_sha256'):
         parser.error('Native navigation mode requires an image with the stock display publisher')
     if args.replug_after_frame and not native_navigation:
         parser.error('--replug-after-frame requires --native-menu or --native-auto')
     if args.stream_frames and (not args.native_menu or args.native_auto or args.replug_after_frame or args.stream_frames < 12):
         parser.error('--stream-frames requires --native-menu and at least 12 frames')
+    if args.gearhead_startup and (not args.stock_ui or not args.stream_frames or args.cycles != 1):
+        parser.error('--gearhead-startup requires --stock-ui, --stream-frames and a single cycle')
+    if args.gearhead_av != 'inactive' and not args.gearhead_startup:
+        parser.error('--gearhead-av requires --gearhead-startup')
     if args.cycles < 1 or (not args.stream_frames and (args.camera or args.restore_map or args.cycles != 1)):
         parser.error('--cycles, --camera and --restore-map require the native streaming test')
     if not 4.5 <= args.usb_clock_mhz <= 100:

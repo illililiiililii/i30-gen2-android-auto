@@ -4,7 +4,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 
@@ -105,6 +105,31 @@ class UsbPcDiagnosticsTests(unittest.TestCase):
         handle.close.assert_called_once_with()
         backend.util.dispose_resources.assert_not_called()
 
+    def test_direct_winusb_handle_releases_libusb_handle_when_requested(self):
+        backend = PyUsb.__new__(PyUsb)
+        backend.util = Mock()
+        backend.inventory = {}
+        backend.control_handles = {}
+        backend.invoke = Mock(return_value=None)
+        handle = Mock(address=8, _i30_direct_bulk=True)
+        backend.bulk_handle_factory = Mock(return_value=handle)
+        config = _FakeConfiguration([
+            _FakeInterface(0, 0xff, 0xff, 0),
+            _FakeInterface(1, 0xff, 0x42, 1),
+        ])
+        backend.active_configuration = Mock(return_value=config)
+        raw = Mock(address=8)
+
+        link = backend.open_accessory(
+            Device('1-2', 0x18d1, 0x2d01, 8), raw=raw, release_libusb=True)
+
+        self.assertEqual(link.transport, 'winusb-direct')
+        backend.util.dispose_resources.assert_called_once_with(raw)
+        backend.bulk_handle_factory.assert_called_once()
+        link.close()
+        handle.close.assert_called_once_with()
+        backend.util.dispose_resources.assert_called_once_with(raw)
+
     def test_accessory_without_adb_interface_keeps_libusb_claim(self):
         backend = PyUsb.__new__(PyUsb)
         backend.util = Mock()
@@ -183,6 +208,25 @@ class UsbPcDiagnosticsTests(unittest.TestCase):
 
 
 class Gd13myProjectionTests(unittest.TestCase):
+    def test_bulk_transfer_diagnostics_record_actual_lengths_and_aggregate(self):
+        port = PhonePort.__new__(PhonePort)
+        port.diag = Mock()
+        port.bulk_metrics = {}
+        port.bulk_diag_deadline = float('inf')
+
+        port.record_bulk('out', 0x01, 10, 10)
+        port.record_bulk('in', 0x81, 512, 0)
+        port.flush_bulk_diagnostics(now=1.0)
+
+        events = [call.args[0] for call in port.diag.call_args_list]
+        self.assertEqual(events.count('bulk_transfer'), 2)
+        self.assertEqual(events.count('bulk_summary'), 2)
+        summaries = [call.kwargs for call in port.diag.call_args_list if call.args[0] == 'bulk_summary']
+        input_summary = next(row for row in summaries if row['direction'] == 'in')
+        self.assertEqual(input_summary['requested_bytes'], 512)
+        self.assertEqual(input_summary['actual_bytes'], 0)
+        self.assertEqual(input_summary['zero'], 1)
+
     def test_guest_usb_waits_until_accessory_interface_can_be_claimed(self):
         class Configuration(list):
             bConfigurationValue = 1
@@ -208,6 +252,61 @@ class Gd13myProjectionTests(unittest.TestCase):
         self.assertTrue(phone.poll())
         self.assertIs(phone.link, link)
         phone.controller.set_cable.assert_called_once_with(True, True)
+
+    def test_samsung_entity_not_found_reports_windows_driver_binding(self):
+        from usb.core import USBError
+
+        port = PhonePort.__new__(PhonePort)
+        port.port = '1-2'
+        port.next_poll = 0
+        port.device = None
+        port.controller, port.backend, port.notify = Mock(), Mock(), Mock()
+        port.backend.devices.return_value = [Device(port.port, 0x04e8, 0x6860, 13)]
+        error = TransportError('Entity not found')
+        error.__cause__ = USBError('Entity not found', error_code=-5)
+        port.backend.active_configuration.side_effect = error
+
+        with patch('gd13my_usb_pc.sys.platform', 'win32'):
+            self.assertFalse(port.poll())
+
+        self.assertIn('WinUSB 바인딩', port.notify.call_args.args[0])
+        port.backend.dispose.assert_called_once_with(port.backend.get_device.return_value)
+        port.controller.set_cable.assert_not_called()
+
+    def test_phone_port_control_uses_direct_winusb_control_transfer(self):
+        port = PhonePort.__new__(PhonePort)
+        direct = Mock()
+        direct.control_transfer.return_value = b'\x12\x01\x02'
+        port.link = Mock(transport='winusb-direct', device=direct)
+        port.raw = Mock()
+        port.raw.ctrl_transfer.side_effect = AssertionError('libusb control must not be used')
+        port.backend = Mock()
+        port.backend.invoke.side_effect = lambda function, *args, **kwargs: function(*args, **kwargs)
+        port.trace = Mock()
+        port.diag = Mock()
+
+        result = port.control((0x80, 6, 0x0100, 0, 3), b'')
+
+        self.assertEqual(result, b'\x12\x01\x02')
+        direct.control_transfer.assert_called_once_with(
+            0x80, 6, 0x0100, 0, 3, b'', timeout=750)
+        port.raw.ctrl_transfer.assert_not_called()
+
+    def test_phone_port_acknowledges_set_interface_without_device_transfer(self):
+        port = PhonePort.__new__(PhonePort)
+        port.link = Mock(transport='winusb-direct', device=Mock())
+        port.raw = Mock()
+        port.backend = Mock()
+        port.backend.invoke.side_effect = AssertionError('SET_INTERFACE must stay local')
+        port.trace = Mock()
+        port.diag = Mock()
+
+        result = port.control((0, 3, 3, 0, 0), b'')
+
+        self.assertEqual(result, b'')
+        port.link.device.control_transfer.assert_not_called()
+        port.raw.ctrl_transfer.assert_not_called()
+        port.trace.assert_called_once_with('WinCE USB SET_INTERFACE alt=3 interface=0')
 
     def test_phone_port_transfers_a_single_handle_after_complete_version(self):
         port = PhonePort.__new__(PhonePort)

@@ -142,19 +142,26 @@ class PyUsb:
             # the device can enumerate before its interface driver is ready.
             raise InterfaceNotReady("USB interface driver is not ready or unsupported") from exc
 
-    def open_accessory(self, device, *, raw=None):
+    def open_accessory(self, device, *, raw=None, release_libusb=False):
         if not device.accessory:
             raise TransportError("Device has no AOA accessory data interface")
         if raw is None:
             raw = self.get_device(device)
         try:
             config = self.active_configuration(raw)
+            if any(item.bInterfaceClass == 8 for item in config):
+                raise TransportError("USB mass storage interface is present")
             interface, input_endpoint, output_endpoint = _accessory_interface(config)
             if sys.platform == 'win32' and _has_adb_interface(config):
                 # libusb can index both custom WinUSB interfaces as 0. Open the
                 # selected AOA path itself rather than retrying on ADB's pipes.
                 from .usb_winusb import open_aoa_bulk_handle
                 factory = self.bulk_handle_factory or open_aoa_bulk_handle
+                if release_libusb:
+                    # This host denies a second WinUSB handle while libusb owns
+                    # the AOA interface. The direct handle carries bulk and
+                    # control transfers after the switch, so release libusb here.
+                    self.dispose(raw)
                 bulk_handle = factory(
                     vendor=device.vendor, product=device.product,
                     address=getattr(raw, 'address', None),

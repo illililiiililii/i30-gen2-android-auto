@@ -5,11 +5,18 @@
 #ifdef I30_NATIVE_VIDEO
 #include "ce_aa_projection.h"
 #endif
+#ifdef I30_CE_WAVE_NATIVE
+#include "ce_wave.h"
+#endif
 #ifdef I30_UI_CONFIG_DISCOVERY
 #include "ce_aa_uiconfig.h"
 #endif
 
 #include <string.h>
+
+#ifdef I30_CE_WAVE_CAPTURE
+uint32_t GetFileAttributesW(const CE_WCHAR *path);
+#endif
 
 #ifndef USE_EXTERNAL_TLS_CREDS
 #define USE_EXTERNAL_TLS_CREDS 0
@@ -25,6 +32,9 @@
 #endif
 #ifndef I30_CUSTOM_KEY_TYPE
 #define I30_CUSTOM_KEY_TYPE 0
+#endif
+#ifndef I30_AA_DIAGNOSTICS
+#define I30_AA_DIAGNOSTICS 0
 #endif
 
 #define I30_CUSTOM_POLICY_REGISTERED_KEY 1U
@@ -162,11 +172,26 @@ typedef struct Session {
     uint8_t control[0x4000];
     ProtectedMessage control_rx, video_rx, input_rx;
     uint8_t input[128];
+#ifdef I30_PROJECTION_NIGHT_SENSOR
+    ProtectedMessage sensor_rx;
+    uint8_t sensor[128];
+#endif
+#ifdef I30_CE_WAVE_NATIVE
+    ProtectedMessage audio_rx;
+    uint8_t audio[0x4000];
+#endif
+#ifdef I30_CE_WAVE_CAPTURE
+    ProtectedMessage microphone_rx;
+    uint8_t microphone[128];
+#endif
     uint8_t ca[4096], dn[512];
     uint8_t client_cert[8192], key_der[4096];
     uint8_t encoded[12289];
     char peer[256];
     unsigned dn_size, fragment_remaining, message_remaining;
+#if I30_AA_DIAGNOSTICS
+    unsigned diag_tx_messages, diag_rx_messages, diag_rx_fragments;
+#endif
 } Session;
 
 #if I30_LOCAL_MTLS_TEST || I30_CUSTOM_PEER_VALIDATION
@@ -461,6 +486,51 @@ static void debug_number(const CE_WCHAR *label, uint32_t value)
     line[length] = 0;
     OutputDebugStringW(line);
 }
+
+#if I30_AA_DIAGNOSTICS
+static int aa_diag_message_sample(unsigned channel, unsigned code, unsigned sequence)
+{
+    if (channel != I30_PROJECTION_VIDEO_CHANNEL ||
+        (code != 0U && code != 1U && code != 0x8004U))
+        return 1;
+    return sequence <= 4U || sequence % 30U == 0U;
+}
+
+static void aa_diag_message(Session *s, int outgoing, unsigned channel, unsigned flags,
+                            const uint8_t *message, unsigned length)
+{
+    unsigned sequence = outgoing ? ++s->diag_tx_messages : ++s->diag_rx_messages;
+    unsigned code = length >= 2U ? ((unsigned)message[0] << 8) | message[1] : 0xffffffffU;
+    if (!aa_diag_message_sample(channel, code, sequence))
+        return;
+    OutputDebugStringW(outgoing ? L"I30_AA_DIAG event=aap_tx\r\n" : L"I30_AA_DIAG event=aap_rx\r\n");
+    debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+    debug_number(L"I30_AA_DIAG message_seq=", sequence);
+    debug_number(L"I30_AA_DIAG channel=", channel);
+    debug_number(L"I30_AA_DIAG flags=", flags);
+    debug_number(L"I30_AA_DIAG message_id=", code);
+    debug_number(L"I30_AA_DIAG message_len=", length);
+}
+
+static void aa_diag_rx_fragment(Session *s, unsigned channel, unsigned flags, unsigned wire_len,
+                                unsigned record_bytes, unsigned plain_len, unsigned result)
+{
+    unsigned sequence = ++s->diag_rx_fragments;
+    if (channel == I30_PROJECTION_VIDEO_CHANNEL && sequence > 8U && sequence % 30U != 0U && !result)
+        return;
+    OutputDebugStringW(L"I30_AA_DIAG event=tls_rx_fragment\r\n");
+    debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+    debug_number(L"I30_AA_DIAG fragment_seq=", sequence);
+    debug_number(L"I30_AA_DIAG channel=", channel);
+    debug_number(L"I30_AA_DIAG flags=", flags);
+    debug_number(L"I30_AA_DIAG aap_wire_len=", wire_len);
+    debug_number(L"I30_AA_DIAG tls_record_bytes=", record_bytes);
+    debug_number(L"I30_AA_DIAG plaintext_bytes=", plain_len);
+    debug_number(L"I30_AA_DIAG bearssl_state=", br_ssl_engine_current_state(&s->client.eng));
+    debug_number(L"I30_AA_DIAG bearssl_error=", br_ssl_engine_last_error(&s->client.eng));
+    debug_number(L"I30_AA_DIAG fragment_result=", result);
+}
+#endif
 
 static void debug_fingerprint(const CE_WCHAR *label, const uint8_t *digest)
 {
@@ -1270,10 +1340,23 @@ static int secure_write(Session *s, const I30Link *link, unsigned channel, unsig
     s->wire[2] = (uint8_t)(capacity >> 8);
     s->wire[3] = (uint8_t)capacity;
     memcpy(s->wire + 4, record, capacity);
-    if (link->write(link->context, s->wire, (unsigned)capacity + 4U) != (int)capacity + 4)
+#if I30_AA_DIAGNOSTICS
+    aa_diag_message(s, 1, channel, flags, message, length);
+    debug_number(L"I30_AA_DIAG tls_tx_record_len=", (uint32_t)capacity);
+    debug_number(L"I30_AA_DIAG tls_tx_expected=", (uint32_t)capacity + 4U);
+#endif
+    int written = link->write(link->context, s->wire, (unsigned)capacity + 4U);
+#if I30_AA_DIAGNOSTICS
+    debug_number(L"I30_AA_DIAG tls_tx_actual=", written < 0 ? 0U : (uint32_t)written);
+#endif
+    if (written != (int)capacity + 4)
         return 0;
     br_ssl_engine_sendrec_ack(engine, capacity);
-    return br_ssl_engine_last_error(engine) == 0;
+    unsigned error = br_ssl_engine_last_error(engine);
+#if I30_AA_DIAGNOSTICS
+    debug_number(L"I30_AA_DIAG tls_tx_bearssl_error=", error);
+#endif
+    return error == 0;
 }
 
 static int secure_read_fragment(Session *s, const I30Link *link, unsigned *channel, unsigned *flags,
@@ -1281,47 +1364,80 @@ static int secure_read_fragment(Session *s, const I30Link *link, unsigned *chann
 {
     br_ssl_engine_context *engine = &s->client.eng;
     uint8_t header[4];
-    unsigned length, decoded = 0;
+    unsigned length, wire_len, record_bytes = 0, decoded = 0;
     size_t capacity;
     if (poll && link->poll_read)
         link->poll_read(link->context, poll, poll_context);
     int received = read_exact(link, header, sizeof(header));
     if (poll && link->poll_read)
         link->poll_read(link->context, 0, 0);
-    if (!received)
+    if (!received) {
+#if I30_AA_DIAGNOSTICS
+        aa_diag_rx_fragment(s, 0xffffffffU, 0U, 0U, 0U, 0U, 1U);
+#endif
         return -1;
+    }
     if ((header[1] & 0xf8U) != 8U) {
         debug_number(L"i30 CE protected AAP header flags rejected: ", header[1]);
+#if I30_AA_DIAGNOSTICS
+        aa_diag_rx_fragment(s, header[0], header[1], 0U, 0U, 0U, 2U);
+#endif
         return -1;
     }
     *channel = header[0];
     *flags = header[1] & 7U;
     length = ((unsigned)header[2] << 8) | header[3];
-    if (!length || length > TLS_FRAME_MAX)
+    wire_len = length;
+    if (!length || length > TLS_FRAME_MAX) {
+#if I30_AA_DIAGNOSTICS
+        aa_diag_rx_fragment(s, *channel, *flags, wire_len, 0U, 0U, 3U);
+#endif
         return -1;
+    }
     *total = 0;
     if ((*flags & 3U) == 1U) {
-        if (!read_exact(link, header, sizeof(header)))
+        if (!read_exact(link, header, sizeof(header))) {
+#if I30_AA_DIAGNOSTICS
+            aa_diag_rx_fragment(s, *channel, *flags, wire_len, 0U, 0U, 4U);
+#endif
             return -1;
+        }
         *total = ((unsigned)header[0] << 24) | ((unsigned)header[1] << 16) |
                  ((unsigned)header[2] << 8) | header[3];
-        if (*total < 2U)
+        if (*total < 2U) {
+#if I30_AA_DIAGNOSTICS
+            aa_diag_rx_fragment(s, *channel, *flags, wire_len, 0U, 0U, 5U);
+#endif
             return -1;
+        }
     }
     while (length) {
         uint8_t *record = br_ssl_engine_recvrec_buf(engine, &capacity);
-        if (!record || !capacity)
+        if (!record || !capacity) {
+#if I30_AA_DIAGNOSTICS
+            aa_diag_rx_fragment(s, *channel, *flags, wire_len, record_bytes, decoded, 6U);
+#endif
             return -1;
+        }
         if (capacity > length)
             capacity = length;
-        if (!read_exact(link, record, (unsigned)capacity))
+        if (!read_exact(link, record, (unsigned)capacity)) {
+#if I30_AA_DIAGNOSTICS
+            aa_diag_rx_fragment(s, *channel, *flags, wire_len, record_bytes, decoded, 7U);
+#endif
             return -1;
+        }
+        record_bytes += (unsigned)capacity;
         br_ssl_engine_recvrec_ack(engine, capacity);
         length -= (unsigned)capacity;
         uint8_t *app = br_ssl_engine_recvapp_buf(engine, &capacity);
         if (app) {
-            if (capacity > sizeof(s->wire) - decoded)
+            if (capacity > sizeof(s->wire) - decoded) {
+#if I30_AA_DIAGNOSTICS
+                aa_diag_rx_fragment(s, *channel, *flags, wire_len, record_bytes, decoded, 8U);
+#endif
                 return -1;
+            }
             memcpy(s->wire + decoded, app, capacity);
             decoded += capacity;
             br_ssl_engine_recvapp_ack(engine, capacity);
@@ -1330,10 +1446,20 @@ static int secure_read_fragment(Session *s, const I30Link *link, unsigned *chann
     unsigned error = br_ssl_engine_last_error(engine);
     if (error) {
         debug_number(L"i30 CE protected AAP BearSSL error: ", error);
+#if I30_AA_DIAGNOSTICS
+        aa_diag_rx_fragment(s, *channel, *flags, wire_len, record_bytes, decoded, 9U);
+#endif
         return -1;
     }
-    if (!decoded)
+    if (!decoded) {
+#if I30_AA_DIAGNOSTICS
+        aa_diag_rx_fragment(s, *channel, *flags, wire_len, record_bytes, decoded, 10U);
+#endif
         return -1;
+    }
+#if I30_AA_DIAGNOSTICS
+    aa_diag_rx_fragment(s, *channel, *flags, wire_len, record_bytes, decoded, 0U);
+#endif
     return (int)decoded;
 }
 
@@ -1365,6 +1491,24 @@ static int secure_read(Session *s, const I30Link *link, unsigned *channel, unsig
                 pending = &s->input_rx;
                 output = s->input;
                 limit = sizeof(s->input);
+#ifdef I30_PROJECTION_NIGHT_SENSOR
+            } else if (*channel == I30_PROJECTION_SENSOR_CHANNEL) {
+                pending = &s->sensor_rx;
+                output = s->sensor;
+                limit = sizeof(s->sensor);
+#endif
+#ifdef I30_CE_WAVE_NATIVE
+            } else if (*channel == I30_PROJECTION_AUDIO_CHANNEL) {
+                pending = &s->audio_rx;
+                output = s->audio;
+                limit = sizeof(s->audio);
+#endif
+#ifdef I30_CE_WAVE_CAPTURE
+            } else if (*channel == I30_PROJECTION_MIC_CHANNEL) {
+                pending = &s->microphone_rx;
+                output = s->microphone;
+                limit = sizeof(s->microphone);
+#endif
             } else {
                 return -1;
             }
@@ -1392,6 +1536,9 @@ static int secure_read(Session *s, const I30Link *link, unsigned *channel, unsig
             pending->used = pending->total = 0;
             *flags = message_flags;
             *message = output;
+#if I30_AA_DIAGNOSTICS
+            aa_diag_message(s, 0, *channel, message_flags, output, decoded);
+#endif
             return (int)decoded;
         }
     }
@@ -1470,10 +1617,17 @@ static int discover(Session *s, const I30Link *link, void (*start_video)(void *)
     if (link->write(link->context, verified, sizeof(verified)) != (int)sizeof(verified))
         return 0;
     OutputDebugStringW(L"i30 CE Android Auto AUTH_COMPLETE sent.\r\n");
+#if I30_AA_DIAGNOSTICS
+    OutputDebugStringW(L"I30_AA_DIAG event=auth_complete_tx\r\n");
+    debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+#endif
     if (secure_read(s, link, &channel, &flags, 0, 0, &message, 0, 0) < 2 ||
         channel || flags || message[0] || message[1] != DISCOVERY_REQUEST)
         return 0;
     OutputDebugStringW(L"i30 CE Android Auto encrypted service discovery request received.\r\n");
+#if I30_AA_DIAGNOSTICS
+    OutputDebugStringW(L"I30_AA_DIAG event=service_discovery_request_valid\r\n");
+#endif
 #ifdef I30_NATIVE_VIDEO
     CE_HANDLE surface = i30_projection_target();
     if (surface) {
@@ -1482,6 +1636,9 @@ static int discover(Session *s, const I30Link *link, void (*start_video)(void *)
         static const uint8_t input_channel[] = {0x0a, 12, 8, 1, 0x22, 8, 0x12, 6,
             8, 0xa0, 6, 16, 0xe0, 3}; /* TouchScreen 800 x 480, no key codes. */
         const int input = i30_projection_has_input(surface);
+        int playback = 0;
+        int microphone = 0;
+        int stock_focus = 0;
         unsigned end = sizeof(identity);
         s->control[0] = 0;
         s->control[1] = 6;
@@ -1502,13 +1659,54 @@ static int discover(Session *s, const I30Link *link, void (*start_video)(void *)
             memcpy(s->control + end, input_channel, sizeof(input_channel));
             end += sizeof(input_channel);
         }
-        if (!secure_write(s, link, 0, 0, s->control, end))
+#ifdef I30_PROJECTION_NIGHT_SENSOR
+        /* SensorSourceService with the head unit's clock-based night mode. */
+        static const uint8_t sensor_channel[] = {0x0a, 8, 8, I30_PROJECTION_SENSOR_CHANNEL,
+            0x12, 4, 0x0a, 2, 8, I30_PROJECTION_NIGHT_MODE};
+        memcpy(s->control + end, sensor_channel, sizeof(sensor_channel));
+        end += sizeof(sensor_channel);
+#endif
+#ifdef I30_CE_WAVE_NATIVE
+        /* MediaSinkService, PCM media, 48 kHz / 16-bit / two channels. */
+        static const uint8_t audio_channel[] = {0x0a, 18, 8, I30_PROJECTION_AUDIO_CHANNEL,
+            0x1a, 14, 8, 1, 16, 3, 0x1a, 8, 8, 0x80, 0xf7, 2, 16, 16, 24, 2};
+        playback = i30_playback_query(WAVE_MAPPER) == MMSYSERR_NOERROR;
+        if (playback) {
+            memcpy(s->control + end, audio_channel, sizeof(audio_channel));
+            end += sizeof(audio_channel);
+        } else {
+            OutputDebugStringW(L"i30 CE PCM playback format is unavailable.\r\n");
+        }
+#endif
+#ifdef I30_CE_WAVE_CAPTURE
+        /* MediaSourceService, PCM 16 kHz / 16-bit / mono, unavailable during a call. */
+        static const uint8_t mic_channel[] = {0x0a, 17, 8, I30_PROJECTION_MIC_CHANNEL,
+            0x2a, 13, 8, 1, 0x12, 7, 8, 0x80, 0x7d, 16, 16, 24, 1, 24, 0};
+        microphone = i30_capture_query(WAVE_MAPPER) == MMSYSERR_NOERROR;
+        if (microphone) {
+            memcpy(s->control + end, mic_channel, sizeof(mic_channel));
+            end += sizeof(mic_channel);
+        } else {
+            OutputDebugStringW(L"i30 CE PCM microphone format is unavailable.\r\n");
+        }
+        stock_focus = playback && microphone && GetFileAttributesW(I30_AA_AARE_MODE) == 0xffffffffU;
+#endif
+        if (!secure_write(s, link, 0, 0, s->control, end)) {
+#if I30_AA_DIAGNOSTICS
+            OutputDebugStringW(L"I30_AA_DIAG event=service_discovery_response_failed\r\n");
+#endif
             return 0;
+        }
+#if I30_AA_DIAGNOSTICS
+        OutputDebugStringW(L"I30_AA_DIAG event=service_discovery_response_sent\r\n");
+        debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+        debug_number(L"I30_AA_DIAG response_plain_len=", end);
+#endif
         OutputDebugStringW(L"i30 CE authenticated service discovery completed.\r\n");
         start_video(link->context);
         MediaLink media = {s, link, video_presented};
         I30SecureChannel transport = {&media, send_media, receive_media, present_media};
-        if (!i30_projection_video(&transport, surface, input))
+        if (!i30_projection_video(&transport, surface, input, playback, microphone, stock_focus))
             OutputDebugStringW(L"i30 CE projection released the display.\r\n");
         return 1;
     }
@@ -1584,6 +1782,12 @@ static const CE_WCHAR *handshake(Session *s, const I30Link *link)
                 return L"i30 CE TLS invalid Android Auto handshake frame.\r\n";
             if (br_ssl_engine_last_error(engine))
                 return handshake_error(s);
+#if I30_AA_DIAGNOSTICS
+            OutputDebugStringW(L"I30_AA_DIAG event=tls_authenticated\r\n");
+            debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+            debug_number(L"I30_AA_DIAG tls_version=", br_ssl_engine_get_version(engine));
+            debug_number(L"I30_AA_DIAG tls_cipher_suite=", engine->session.cipher_suite);
+#endif
             debug_number(L"i30 CE TLS 1.2 authenticated; cipher suite (decimal): ", engine->session.cipher_suite);
             return 0;
         } else if (state & BR_SSL_RECVREC) {

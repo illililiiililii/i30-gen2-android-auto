@@ -469,6 +469,12 @@ class KernelRun:
         return {'rom_sha256': sha256(self.image).hexdigest(), 'omap_public_rom_sha256': self.omap_public_rom_sha256,
                 'layout': self.layout, 'periphery': self.periphery,
                 'limits': {'instructions': instructions, 'seconds': seconds},
+                'serial_capture': {'limit_bytes': self.uart.trace_limit,
+                                   'total_bytes': self.uart.total_bytes,
+                                   'retained_bytes': len(self.uart.output),
+                                   'truncated_bytes': self.uart.truncated_bytes,
+                                   'android_auto_diagnostic_buffer_limit_bytes': self.uart.diagnostic_limit,
+                                   'android_auto_diagnostic_dropped_bytes': self.uart.diagnostic_dropped_bytes},
                 'timer': {'virtual_units_per_second': VIRTUAL_CPU_UNITS_PER_SECOND, 'timer_hz': TIMER_HZ,
                           'block_clock': 'native' if self._native_clock is not None else 'python'}
                 if self.virtual_timer else 'step_per_read',

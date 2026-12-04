@@ -7,6 +7,10 @@
 #define I30_PROJECTION_WINDOW_TITLE L"Android Auto · i30"
 #define I30_PROJECTION_VIDEO_CHANNEL 3U
 #define I30_PROJECTION_INPUT_CHANNEL 1U
+#define I30_PROJECTION_SENSOR_CHANNEL 2U
+#define I30_PROJECTION_NIGHT_MODE 10U
+#define I30_PROJECTION_AUDIO_CHANNEL 4U
+#define I30_PROJECTION_MIC_CHANNEL 5U
 
 typedef struct I30SecureChannel {
     void *context;
@@ -22,6 +26,7 @@ CE_HANDLE i30_projection_surface(void);
 /* Service discovery can bind the native window during a temporary stock overlay. */
 CE_HANDLE i30_projection_target(void);
 int i30_projection_has_input(CE_HANDLE window);
-int i30_projection_video(const I30SecureChannel *transport, CE_HANDLE window, int input);
+int i30_projection_video(const I30SecureChannel *transport, CE_HANDLE window, int input,
+                         int playback, int microphone, int stock_focus);
 
 #endif

@@ -10,6 +10,7 @@ INDEX, DEVCTL = 0x0e, 0x60
 CONNECT, DISCONNECT = 0x10, 0x20
 SESSION, HOST_MODE, VBUS_VALID, FULL_SPEED = 0x01, 0x04, 0x18, 0x40
 RX_READY, EP0_TX_READY, EP0_SETUP, REQUEST, EP0_STATUS, EP0_FLUSH = 1, 2, 8, 0x20, 0x40, 0x100
+HOST_BULK_ERROR = 0x04
 DMA_INTR, DMA_CONTROL, DMA_STRIDE, DMA_CHANNELS = 0x200, 0x204, 0x10, 8
 DMA_ENABLE, DMA_TRANSMIT, DMA_MODE1, DMA_IRQ_ENABLE, DMA_BUS_ERROR = 1, 2, 4, 8, 0x100
 TX_FIFO_NOT_EMPTY, RX_AUTO_REQUEST, RX_AUTO_CLEAR = 2, 0x4000, 0x8000
@@ -39,9 +40,10 @@ class Endpoint:
 
 
 class HostMusb(ResetBank):
-    def __init__(self, transport):
+    def __init__(self, transport, session_changed=None):
         super().__init__(0x404, 0x408)
         self.transport = transport
+        self.session_changed = session_changed
         self.connected = False
         self.high_speed = False
         self.endpoints = [Endpoint() for _ in range(16)]
@@ -69,7 +71,9 @@ class HostMusb(ResetBank):
         self.connected, self.high_speed = connected, high_speed
         self.setup = None
         self.control_data.clear()
-        self.pending_reads.clear()
+        pending, self.pending_reads = self.pending_reads, set()
+        pending_tx = super().read(INTRTX, 2) & ~1
+        pending_rx = (super().read(INTRRX, 2) & ~1) | sum(1 << number for number in pending)
         for endpoint in self.endpoints:
             endpoint.input.clear()
             endpoint.output.clear()
@@ -79,7 +83,29 @@ class HostMusb(ResetBank):
         if not connected:
             super().write(INTRTX, 2, 0)
             super().write(INTRRX, 2, 0)
+            dma_irq = self.data[DMA_INTR]
+            read = super().read
+            dma_registers = [read(DMA_CONTROL + DMA_STRIDE * channel, 2)
+                             for channel in range(DMA_CHANNELS)]
             self.data[DMA_INTR:DMA_INTR + DMA_STRIDE * DMA_CHANNELS] = bytes(DMA_STRIDE * DMA_CHANNELS)
+            # Detach can interrupt DMA after filling the TX FIFO but before
+            # the guest consumes the DMA interrupt or sets TXPKTRDY.
+            for channel, control in enumerate(dma_registers):
+                bit = 1 << channel
+                if dma_irq & bit or control & DMA_ENABLE:
+                    if dma_irq & bit or control & DMA_IRQ_ENABLE:
+                        self.data[DMA_INTR] |= bit
+                    super().write(DMA_CONTROL + DMA_STRIDE * channel, 2,
+                                  (control & ~DMA_ENABLE) | DMA_BUS_ERROR)
+            # A completed token may still be waiting for the CE driver to
+            # service its interrupt. Return an error when discarding its FIFO.
+            for number, endpoint in enumerate(self.endpoints[1:], start=1):
+                if pending_tx & (1 << number):
+                    endpoint.write(2, HOST_BULK_ERROR)
+                if pending_rx & (1 << number):
+                    endpoint.write(6, HOST_BULK_ERROR)
+            self.interrupt(INTRTX, pending_tx)
+            self.interrupt(INTRRX, pending_rx)
         if self.data[DEVCTL] & SESSION:
             self.interrupt(INTRUSB, CONNECT if connected else DISCONNECT)
 
@@ -138,9 +164,13 @@ class HostMusb(ResetBank):
             endpoint.output.extend(value.to_bytes(size, 'little'))
             return
         if offset == DEVCTL and size == 1:
-            if self.connected and value & SESSION and not self.data[offset] & SESSION:
+            previous = self.data[offset]
+            if self.connected and value & SESSION and not previous & SESSION:
                 self.interrupt(INTRUSB, CONNECT)
             super().write(offset, size, value & 3)
+            if (previous ^ value) & SESSION and self.session_changed is not None:
+                self.session_changed(old=bool(previous & SESSION), new=bool(value & SESSION),
+                                     connected=self.connected)
             return
         if offset == POWER and size == 1:
             if self.data[POWER] & 8 and not value & 8:
@@ -311,7 +341,7 @@ class HostMusb(ResetBank):
             self.pending_reads.add(number)
             return  # Preserve REQPKT and wait for data or cancellation by the guest.
         except UsbTransferError:
-            result |= 4  # Host ERROR.
+            result |= HOST_BULK_ERROR
             endpoint.output.clear()
         endpoint.write(reg, result)
         self.interrupt(INTRTX if out else INTRRX, 1 << number)

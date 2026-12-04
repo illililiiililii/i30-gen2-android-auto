@@ -18,12 +18,14 @@ MMRESULT i30_playback_query(UINT device)
     return waveOutOpen(NULL, device, &fmt, 0, 0, WAVE_FORMAT_QUERY);
 }
 
+#ifdef I30_CE_WAVE_HAS_CAPTURE
 MMRESULT i30_capture_query(UINT device)
 {
     WAVEFORMATEX fmt;
     pcm_format(&fmt, 16000, 1);
     return waveInOpen(NULL, device, &fmt, 0, 0, WAVE_FORMAT_QUERY);
 }
+#endif
 
 MMRESULT i30_playback_open(I30Playback *out, UINT device, BOOL stock_granted)
 {
@@ -52,6 +54,7 @@ MMRESULT i30_playback_open(I30Playback *out, UINT device, BOOL stock_granted)
     return MMSYSERR_NOERROR;
 }
 
+#ifdef I30_CE_WAVE_HAS_CAPTURE
 MMRESULT i30_capture_open(I30Capture *in, UINT device, BOOL stock_granted)
 {
     WAVEFORMATEX fmt;
@@ -85,6 +88,7 @@ MMRESULT i30_capture_open(I30Capture *in, UINT device, BOOL stock_granted)
     }
     return result;
 }
+#endif
 
 MMRESULT i30_playback_write(I30Playback *out, const BYTE *pcm, DWORD size)
 {
@@ -103,6 +107,7 @@ MMRESULT i30_playback_write(I30Playback *out, const BYTE *pcm, DWORD size)
     return result;
 }
 
+#ifdef I30_CE_WAVE_HAS_CAPTURE
 MMRESULT i30_capture_read(I30Capture *in, BYTE *pcm, DWORD capacity, DWORD *size)
 {
     DWORD recorded;
@@ -126,6 +131,7 @@ MMRESULT i30_capture_read(I30Capture *in, BYTE *pcm, DWORD capacity, DWORD *size
     }
     return result;
 }
+#endif
 
 MMRESULT i30_playback_close(I30Playback *out)
 {
@@ -146,6 +152,7 @@ MMRESULT i30_playback_close(I30Playback *out)
     return result;
 }
 
+#ifdef I30_CE_WAVE_HAS_CAPTURE
 MMRESULT i30_capture_close(I30Capture *in)
 {
     MMRESULT result;
@@ -164,3 +171,4 @@ MMRESULT i30_capture_close(I30Capture *in)
         in->handle = NULL;
     return result;
 }
+#endif

@@ -3,6 +3,9 @@
 
 #include "ce_aa_video.h"
 #include "ce_aa_native_win.h"
+#ifdef I30_CE_WAVE_NATIVE
+#include "ce_wave.h"
+#endif
 #ifdef I30_UI_CONFIG_EXPERIMENT
 #include "ce_aa_uiconfig.h"
 #endif
@@ -37,17 +40,56 @@ enum { PROJECTED = 1, NATIVE = 2, PROJECTED_NO_INPUT = 4 };
 enum VideoState { ADVERTISED, OPENED, CONFIGURED, STREAMING };
 enum { INPUT_CHANNEL = I30_PROJECTION_INPUT_CHANNEL, INPUT_REPORT = 0x8001, KEY_BINDING = 0x8002,
        KEY_BINDING_RESPONSE = 0x8003, INPUT_FEEDBACK = 0x8004 };
+#ifdef I30_PROJECTION_NIGHT_SENSOR
+enum { SENSOR_CHANNEL = I30_PROJECTION_SENSOR_CHANNEL, SENSOR_START = 0x8001,
+       SENSOR_STARTED = 0x8002, SENSOR_EVENT = 0x8003 };
+typedef struct CeLocalTime {
+    uint16_t year, month, day_of_week, day, hour, minute, second, milliseconds;
+} CeLocalTime;
+void GetLocalTime(CeLocalTime *time);
+#endif
+
+#ifndef I30_AA_DIAGNOSTICS
+#define I30_AA_DIAGNOSTICS 0
+#endif
 
 typedef struct Projection {
     const I30SecureChannel *wire;
     CE_HANDLE window;
+    CE_HANDLE video_stopped;
     I30Video *decoder;
     enum VideoState state;
     uint32_t session;
     unsigned requested_focus, granted_focus;
     int rendered;
     int input, input_open, input_bound, touch_enabled, pointer_down;
-    unsigned x, y, touch_timeouts;
+#ifdef I30_CE_WAVE_NATIVE
+    int playback, audio_focused;
+    enum VideoState audio_state;
+    uint32_t audio_session;
+    I30Playback *audio_output;
+    unsigned audio_used;
+    uint8_t audio_block[I30_PLAYBACK_BYTES];
+#if I30_AA_DIAGNOSTICS
+    int first_audio_queued;
+#endif
+#endif
+#ifdef I30_PROJECTION_NIGHT_SENSOR
+    int sensor_open, sensor_subscribed, night_mode;
+    uint32_t next_night_sample;
+#endif
+#ifdef I30_CE_WAVE_CAPTURE
+    int microphone, mic_active, mic_pending;
+    int stock_focus_pending;
+    enum VideoState mic_state;
+    uint32_t mic_session;
+    uint64_t mic_stamp;
+    I30Capture *mic_input;
+#endif
+    unsigned x, y, touch_timeouts, frames_presented;
+#if I30_AA_DIAGNOSTICS
+    unsigned diag_messages;
+#endif
     uint32_t next_poll, last_tick;
     uint64_t touch_time;
 #ifdef I30_UI_CONFIG_EXPERIMENT
@@ -55,6 +97,43 @@ typedef struct Projection {
     I30UiConfig ui_config_reply;
 #endif
 } Projection;
+
+#if I30_AA_DIAGNOSTICS
+static void debug_number(const CE_WCHAR *label, uint32_t value)
+{
+    CE_WCHAR line[96];
+    unsigned length = 0, digits = 0;
+    char reverse[10];
+    while (*label && length < 82U)
+        line[length++] = *label++;
+    do {
+        reverse[digits++] = (char)('0' + value % 10U);
+        value /= 10U;
+    } while (value);
+    while (digits)
+        line[length++] = (CE_WCHAR)reverse[--digits];
+    line[length++] = '\r';
+    line[length++] = '\n';
+    line[length] = 0;
+    OutputDebugStringW(line);
+}
+
+static void report_projection_message(Projection *video, unsigned channel, unsigned flags,
+                                      unsigned code, unsigned length)
+{
+    unsigned sequence = ++video->diag_messages;
+    if (channel == VIDEO_CHANNEL && (code == DATA || code == CODEC) &&
+        sequence > 4U && sequence % 30U != 0U)
+        return;
+    OutputDebugStringW(L"I30_AA_DIAG event=projection_message\r\n");
+    debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+    debug_number(L"I30_AA_DIAG message_seq=", sequence);
+    debug_number(L"I30_AA_DIAG channel=", channel);
+    debug_number(L"I30_AA_DIAG flags=", flags);
+    debug_number(L"I30_AA_DIAG message_id=", code);
+    debug_number(L"I30_AA_DIAG message_len=", length);
+}
+#endif
 
 static void report_rejected_message(unsigned channel, unsigned flags, unsigned code)
 {
@@ -66,6 +145,13 @@ static void report_rejected_message(unsigned channel, unsigned flags, unsigned c
     for (unsigned i = 0; i < 4; ++i)
         line[53 + i] = hex[(code >> (12U - 4U * i)) & 15U];
     OutputDebugStringW(line);
+#if I30_AA_DIAGNOSTICS
+    OutputDebugStringW(L"I30_AA_DIAG event=projection_rejected\r\n");
+    debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+    debug_number(L"I30_AA_DIAG channel=", channel);
+    debug_number(L"I30_AA_DIAG flags=", flags);
+    debug_number(L"I30_AA_DIAG message_id=", code);
+#endif
 }
 
 CE_HANDLE i30_projection_surface(void)
@@ -183,15 +269,21 @@ static CE_HANDLE begin_paint(void *window)
     (void)window;
     return GetDC(0);
 #else
-    int pending = !IsWindowVisible(window) && automatic_render_pending();
     if (i30_projection_surface() != window)
         return 0;
     if (window != FindWindowW(I30_NAVIGATION_PROJECTION_CLASS, 0))
         return GetDC(window);
+    if (!IsWindowVisible(window)) {
+        uint32_t visible = 0;
+        /* The first decoded picture may be the only frame of a static screen. */
+        if (!SendMessageTimeout(window, I30_FIRST_PICTURE_MESSAGE, 0, 0, 0, 100, &visible) || !visible ||
+            i30_projection_surface() != window)
+            return 0;
+    }
     enum { DCX_CACHE = 2, DCX_CLIPSIBLINGS = 0x10, NULLREGION = 1 };
     CE_HANDLE dc = GetDCEx(window, 0, DCX_CACHE | DCX_CLIPSIBLINGS);
     CeRect visible;
-    if (dc && ((!pending && GetClipBox(dc, &visible) <= NULLREGION) || !i30_stock_display_safe())) {
+    if (dc && (GetClipBox(dc, &visible) <= NULLREGION || !i30_stock_display_safe())) {
         ReleaseDC(window, dc);
         return 0;
     }
@@ -226,6 +318,24 @@ static int update_focus(const I30SecureChannel *wire, Projection *video, unsigne
     video->granted_focus = focus;
     return 1;
 }
+
+#ifdef I30_CE_WAVE_CAPTURE
+static int offer_stock_focus(Projection *video)
+{
+    if (!video->stock_focus_pending || video->state != CONFIGURED || video->audio_state < CONFIGURED ||
+        i30_projection_surface() != video->window)
+        return 1;
+    video->stock_focus_pending = 0;
+    video->requested_focus = PROJECTED;
+    if (!update_focus(video->wire, video, 1))
+        return 0;
+#if I30_AA_DIAGNOSTICS
+    OutputDebugStringW(L"I30_AA_DIAG event=stock_startup_video_focus_sent\r\n");
+    debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+#endif
+    return 1;
+}
+#endif
 
 static uint8_t *put_varint(uint8_t *out, uint64_t value)
 {
@@ -355,6 +465,60 @@ static int input_message(Projection *video, unsigned flags, unsigned code, const
     return wire->send(wire->context, INPUT_CHANNEL, 0, reply, (unsigned)(end - reply));
 }
 
+#ifdef I30_PROJECTION_NIGHT_SENSOR
+static int sample_night_mode(Projection *video, int initial)
+{
+    uint32_t now = GetTickCount();
+    if (!initial && (int32_t)(now - video->next_night_sample) < 0)
+        return 1;
+    video->next_night_sample = now + 1000U;
+    CeLocalTime time;
+    GetLocalTime(&time);
+    /* This display mode uses the local clock from 18:00 to 06:00. */
+    int night = time.hour >= 18U || time.hour < 6U;
+    if (!initial && video->night_mode == night)
+        return 1;
+    video->night_mode = night;
+    const uint8_t event[] = {SENSOR_EVENT >> 8, SENSOR_EVENT & 255U, 0x52, 2, 8, (uint8_t)night};
+    return video->wire->send(video->wire->context, SENSOR_CHANNEL, 0, event, sizeof(event));
+}
+
+static int sensor_message(Projection *video, unsigned flags, unsigned code,
+                          const uint8_t *message, unsigned length)
+{
+    const I30SecureChannel *wire = video->wire;
+    if (flags == CONTROL) {
+        if (code == CLOSE) {
+            video->sensor_open = video->sensor_subscribed = 0;
+            return 1;
+        }
+        uint32_t priority = 0, service = 0;
+        if (code != OPEN || video->sensor_open ||
+            fields(message + 2, length - 2, &priority, &service) != 3 || service != SENSOR_CHANNEL)
+            return 0;
+        const uint8_t accepted[] = {0, 8, 8, 0};
+        video->sensor_open = 1;
+        return wire->send(wire->context, SENSOR_CHANNEL, CONTROL, accepted, sizeof(accepted));
+    }
+    if (flags || !video->sensor_open || code != SENSOR_START)
+        return 0;
+    uint32_t type = 0, period = 0;
+    const int request = fields(message + 2, length - 2, &type, &period);
+    if (request < 0 || !(request & 1))
+        return 0;
+    uint8_t reply[13] = {SENSOR_STARTED >> 8, SENSOR_STARTED & 255U, 8};
+    int supported = type == I30_PROJECTION_NIGHT_MODE;
+    uint8_t *end = put_varint(reply + 3, supported ? 0 : (uint64_t)-9);
+    if (!wire->send(wire->context, SENSOR_CHANNEL, 0, reply, (unsigned)(end - reply)))
+        return 0;
+    if (!supported)
+        return 1;
+    video->sensor_subscribed = 1;
+    return sample_night_mode(video, 1);
+}
+
+#endif
+
 #ifdef I30_UI_CONFIG_EXPERIMENT
 static int send_ui_config_request(const I30SecureChannel *wire, Projection *video)
 {
@@ -379,6 +543,232 @@ static void receive_ui_config_reply(Projection *video, const uint8_t *message, u
         return;
     }
     OutputDebugStringW(L"i30 CE UI config update reply received.\r\n");
+}
+#endif
+
+#ifdef I30_CE_WAVE_NATIVE
+static void release_audio(Projection *video)
+{
+    video->audio_focused = 0;
+    video->audio_used = 0;
+    if (video->audio_output && i30_playback_close(video->audio_output) == MMSYSERR_NOERROR) {
+        LocalFree(video->audio_output);
+        video->audio_output = 0;
+    }
+}
+
+static int audio_focus(Projection *video, const uint8_t *message, unsigned length)
+{
+    uint32_t request = 0, ignored = 0;
+    const int present = fields(message + 2, length - 2, &request, &ignored);
+    if (video->playback && present > 0 && (present & 1) && request >= 1U && request <= 3U &&
+        i30_projection_surface() == video->window) {
+        if (!video->audio_output)
+            video->audio_output = LocalAlloc(0x40U, sizeof(*video->audio_output));
+        if (video->audio_output && (video->audio_focused ||
+            i30_playback_open(video->audio_output, WAVE_MAPPER, 1) == MMSYSERR_NOERROR))
+            video->audio_focused = 1;
+    } else {
+        release_audio(video);
+    }
+    const uint8_t reply[] = {0, 19, 8, video->audio_focused ? (request == 1U ? 6U : 2U) : 3U, 16, 0};
+    return video->wire->send(video->wire->context, 0, 0, reply, sizeof(reply));
+}
+
+static int audio_message(Projection *video, unsigned flags, unsigned code,
+                         const uint8_t *message, unsigned length)
+{
+    const I30SecureChannel *wire = video->wire;
+    const unsigned channel = I30_PROJECTION_AUDIO_CHANNEL;
+    uint32_t one = 0, two = 0;
+    if (flags == CONTROL) {
+        if (code == CLOSE) {
+            release_audio(video);
+            video->audio_state = ADVERTISED;
+            return 1;
+        }
+        if (code != OPEN || video->audio_state != ADVERTISED ||
+            fields(message + 2, length - 2, &one, &two) != 3 || two != channel)
+            return 0;
+        const uint8_t accepted[] = {0, 8, 8, 0};
+        video->audio_state = OPENED;
+        OutputDebugStringW(L"i30 CE PCM playback channel opened.\r\n");
+        return wire->send(wire->context, channel, CONTROL, accepted, sizeof(accepted));
+    }
+    if (flags || video->audio_state == ADVERTISED)
+        return 0;
+    if (code == DATA) {
+        if (video->audio_state != STREAMING || length <= 10U || (length - 10U) % 4U)
+            return 0;
+        unsigned offset = 10U;
+        while (video->audio_focused && i30_projection_surface() == video->window && offset < length) {
+            unsigned count = length - offset;
+            if (count > I30_PLAYBACK_BYTES - video->audio_used)
+                count = I30_PLAYBACK_BYTES - video->audio_used;
+            memcpy(video->audio_block + video->audio_used, message + offset, count);
+            video->audio_used += count;
+            offset += count;
+            if (video->audio_used == I30_PLAYBACK_BYTES) {
+                MMRESULT result = i30_playback_write(video->audio_output, video->audio_block, I30_PLAYBACK_BYTES);
+                video->audio_used = 0;
+#if I30_AA_DIAGNOSTICS
+                if (result == MMSYSERR_NOERROR && !video->first_audio_queued) {
+                    video->first_audio_queued = 1;
+                    OutputDebugStringW(L"I30_AA_DIAG event=first_pcm_playback_queued\r\n");
+                }
+#endif
+                if (result != MMSYSERR_NOERROR && result != WAVERR_STILLPLAYING)
+                    release_audio(video);
+            }
+        }
+        uint8_t ack[10] = {0x80, 4, 8};
+        uint8_t *end = put_varint(ack + 3, video->audio_session);
+        *end++ = 16;
+        *end++ = 1;
+        return wire->send(wire->context, channel, 0, ack, (unsigned)(end - ack));
+    }
+    int present = fields(message + 2, length - 2, &one, &two);
+    if (present < 0)
+        return 0;
+    if (code == SETUP && (present & 1) && one == 1U &&
+        (video->audio_state == OPENED || video->audio_state == CONFIGURED)) {
+        const uint8_t config[] = {0x80, 3, 8, 2, 16, 1, 26, 1, 0};
+        video->audio_state = CONFIGURED;
+        return wire->send(wire->context, channel, 0, config, sizeof(config));
+    }
+    if (code == START && present == 3 && !(one & 0x80000000U) && !two && video->audio_state == CONFIGURED) {
+        video->audio_session = one;
+        video->audio_state = STREAMING;
+        return 1;
+    }
+    if (code == STOP) {
+        video->audio_used = 0;
+        /* Android Auto restarts media on the existing configured channel.
+         * Channel close, rather than stream stop, discards that setup. */
+        if (video->audio_state == STREAMING)
+            video->audio_state = CONFIGURED;
+        return 1;
+    }
+    return 0;
+}
+#endif
+
+#ifdef I30_CE_WAVE_CAPTURE
+static void stop_microphone(Projection *video)
+{
+    video->mic_active = video->mic_pending = 0;
+    if (video->mic_input && i30_capture_close(video->mic_input) == MMSYSERR_NOERROR) {
+        LocalFree(video->mic_input);
+        video->mic_input = 0;
+    }
+}
+
+static int pump_microphone(Projection *video)
+{
+    if (!video->mic_active)
+        return 1;
+    if (i30_projection_surface() != video->window) {
+        stop_microphone(video);
+        return 1;
+    }
+    if (video->mic_pending)
+        return 1;
+    uint8_t frame[10U + I30_CAPTURE_BYTES] = {0, 0};
+    DWORD recorded;
+    if (i30_capture_read(video->mic_input, frame + 10U, I30_CAPTURE_BYTES, &recorded) != MMSYSERR_NOERROR) {
+        stop_microphone(video);
+        return 1;
+    }
+    if (!recorded)
+        return 1;
+    uint64_t stamp = (uint64_t)GetTickCount() * 1000U;
+    if (stamp <= video->mic_stamp)
+        stamp = video->mic_stamp + 20000U;
+    video->mic_stamp = stamp;
+    for (unsigned i = 0; i < 8; ++i)
+        frame[9U - i] = (uint8_t)(stamp >> (i * 8U));
+    video->mic_pending = 1;
+    return video->wire->send(video->wire->context, I30_PROJECTION_MIC_CHANNEL, 0, frame, 10U + recorded);
+}
+
+static int microphone_message(Projection *video, unsigned flags, unsigned code,
+                              const uint8_t *message, unsigned length)
+{
+    const I30SecureChannel *wire = video->wire;
+    const unsigned channel = I30_PROJECTION_MIC_CHANNEL;
+    uint32_t one = 0, two = 0;
+    int present = fields(message + 2, length - 2, &one, &two);
+    if (flags == CONTROL) {
+        if (code == CLOSE) {
+            stop_microphone(video);
+            video->mic_state = ADVERTISED;
+            return 1;
+        }
+        if (code != OPEN || present != 3 || two != channel || video->mic_state != ADVERTISED)
+            return 0;
+        const uint8_t accepted[] = {0, 8, 8, 0};
+        video->mic_state = OPENED;
+        OutputDebugStringW(L"i30 CE PCM microphone channel opened.\r\n");
+        return wire->send(wire->context, channel, CONTROL, accepted, sizeof(accepted));
+    }
+    if (flags || present < 0 || video->mic_state == ADVERTISED)
+        return 0;
+    if (code == SETUP && (present & 1) && one == 1U && !video->mic_active) {
+        const uint8_t config[] = {0x80, 3, 8, 2, 16, 1, 26, 1, 0};
+        video->mic_state = CONFIGURED;
+        return wire->send(wire->context, channel, 0, config, sizeof(config));
+    }
+    if (code == STOP) {
+        stop_microphone(video);
+        return 1;
+    }
+    if (code == 0x8004U) {
+        if (present == 3 && one == video->mic_session && two)
+            video->mic_pending = 0;
+        return 1;
+    }
+    if (code != 0x8005U)
+        return 0;
+    int accepted = 1;
+    if (!one) {
+        stop_microphone(video);
+    } else if (!video->mic_active) {
+        accepted = video->mic_state == CONFIGURED && video->rendered &&
+                   i30_projection_surface() == video->window;
+        if (accepted) {
+            if (!video->mic_input)
+                video->mic_input = LocalAlloc(0x40U, sizeof(*video->mic_input));
+            accepted = video->mic_input &&
+                       i30_capture_open(video->mic_input, WAVE_MAPPER, 1) == MMSYSERR_NOERROR;
+            if (accepted) {
+                ++video->mic_session;
+                video->mic_active = 1;
+            }
+        }
+    }
+    uint8_t reply[13] = {0x80, 6, 8};
+    uint8_t *end = put_varint(reply + 3, accepted ? 0 : (uint64_t)-254);
+    if (accepted && video->mic_active) {
+        *end++ = 16;
+        end = put_varint(end, video->mic_session);
+    }
+    return wire->send(wire->context, channel, 0, reply, (unsigned)(end - reply));
+}
+#endif
+
+#if defined(I30_PROJECTION_NIGHT_SENSOR) || defined(I30_CE_WAVE_CAPTURE)
+static int poll_projection(void *context)
+{
+    Projection *video = context;
+#ifdef I30_PROJECTION_NIGHT_SENSOR
+    if (video->sensor_subscribed && !sample_night_mode(video, 0))
+        return 0;
+#endif
+#ifdef I30_CE_WAVE_CAPTURE
+    if (!offer_stock_focus(video) || !pump_microphone(video))
+        return 0;
+#endif
+    return poll_touch(video);
 }
 #endif
 
@@ -414,10 +804,23 @@ static int paint_packet(const I30SecureChannel *wire, Projection *video, unsigne
     int rendered = i30_video_push(video->decoder, can_paint ? &target : 0, message + prefix, length - prefix);
     if (rendered < 0)
         return 0;
+    if (rendered > 0) {
+        ++video->frames_presented;
+#if I30_AA_DIAGNOSTICS
+        if (video->frames_presented == 1U || video->frames_presented % 30U == 0U) {
+            OutputDebugStringW(L"I30_AA_DIAG event=video_packet_rendered\r\n");
+            debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+            debug_number(L"I30_AA_DIAG rendered_packets=", video->frames_presented);
+        }
+#endif
+    }
     if (rendered && !video->rendered) {
         video->rendered = 1;
         wire->presented(wire->context);
         OutputDebugStringW(L"i30 CE projection frame presented.\r\n");
+#if I30_AA_DIAGNOSTICS
+        OutputDebugStringW(L"I30_AA_DIAG event=first_frame_presented\r\n");
+#endif
     }
     while (session >= 128U) {
         ack[end++] = (uint8_t)(session | 128U);
@@ -465,19 +868,31 @@ static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
             return 0;
         video->session = one;
         video->state = STREAMING;
+        if (video->video_stopped)
+            EventModify(video->video_stopped, 2U);
         OutputDebugStringW(L"i30 CE H.264 video stream started.\r\n");
+#if I30_AA_DIAGNOSTICS
+        OutputDebugStringW(L"I30_AA_DIAG event=media_start_accepted\r\n");
+        debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+#endif
 #ifdef I30_UI_CONFIG_EXPERIMENT
         if (!video->ui_config_requested && !send_ui_config_request(wire, video))
             return 0;
 #endif
         return 1;
     case STOP:
+        if (video->state == STREAMING && video->rendered && video->video_stopped)
+            SetEvent(video->video_stopped);
         reset_video(video);
-        video->state = OPENED;
+        if (video->state == STREAMING)
+            video->state = CONFIGURED;
         return 1;
     case FOCUS: {
         if (!(present & 2))
             return 0;
+#ifdef I30_CE_WAVE_CAPTURE
+        video->stock_focus_pending = 0;
+#endif
         video->requested_focus = (two == PROJECTED || two == PROJECTED_NO_INPUT) ? two : NATIVE;
         return update_focus(wire, video, 0);
     }
@@ -486,62 +901,159 @@ static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
     }
 }
 
-int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int input)
+int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int input,
+                         int playback, int microphone, int stock_focus)
 {
     const unsigned capacity = I30_VIDEO_INPUT_LIMIT + 10U;
     uint8_t *video_buffer = LocalAlloc(0, capacity);
     Projection video = { .wire = wire, .window = window, .state = ADVERTISED, .granted_focus = NATIVE,
                          .input = input, .last_tick = GetTickCount() };
     int graceful = 0;
+    unsigned exit_reason = 0;
+#ifdef I30_CE_WAVE_NATIVE
+    video.playback = playback;
+#else
+    (void)playback;
+#endif
+#ifdef I30_CE_WAVE_CAPTURE
+    video.microphone = microphone;
+    video.stock_focus_pending = stock_focus;
+#else
+    (void)microphone;
+    (void)stock_focus;
+#endif
     if (!video_buffer)
         return 0;
+    video.video_stopped = CreateEventW(0, 1, 0, I30_AA_VIDEO_STOPPED);
+#if I30_AA_DIAGNOSTICS
+    OutputDebugStringW(L"I30_AA_DIAG event=projection_receive_loop_started\r\n");
+    debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+#endif
     while (update_focus(wire, &video, 1) && poll_touch(&video)) {
         unsigned channel, flags, code;
         uint8_t *message;
-        int size = wire->receive(wire->context, &channel, &flags, video_buffer, capacity, &message,
-                                 video.input_bound ? poll_touch : 0, &video);
+        I30ReadPoll poll = video.input_bound ? poll_touch : 0;
+#ifdef I30_PROJECTION_NIGHT_SENSOR
+        if (video.sensor_subscribed)
+            poll = poll_projection;
+#endif
+#ifdef I30_CE_WAVE_CAPTURE
+        if (video.mic_active || video.stock_focus_pending) {
+            if (!offer_stock_focus(&video))
+                break;
+            poll = poll_projection;
+        }
+#endif
+        int size = wire->receive(wire->context, &channel, &flags, video_buffer, capacity, &message, poll, &video);
         if (size < 2) {
             OutputDebugStringW(L"i30 CE projection could not receive a protected AAP message.\r\n");
+            exit_reason = 1U;
             break;
         }
         code = ((unsigned)message[0] << 8) | message[1];
+#if I30_AA_DIAGNOSTICS
+        report_projection_message(&video, channel, flags, code, (unsigned)size);
+#endif
         if (channel == 0 && !flags) {
             if (code == GOODBYE) {
                 const uint8_t reply[] = {0, 16};
                 graceful = reset_pointer(&video) && wire->send(wire->context, 0, 0, reply, sizeof(reply));
+                exit_reason = graceful ? 2U : 3U;
                 break;
             }
             if (code == PING) {
                 message[1] = 12;
-                if (!wire->send(wire->context, 0, 0, message, (unsigned)size))
+                if (!wire->send(wire->context, 0, 0, message, (unsigned)size)) {
+                    exit_reason = 4U;
                     break;
+                }
             } else if (code == AUDIO_FOCUS_REQUEST) {
+#ifdef I30_CE_WAVE_NATIVE
+                if (!audio_focus(&video, message, (unsigned)size)) {
+#else
                 /* This service advertises only video. Leave the stock audio source in control. */
                 const uint8_t reply[] = {0, 19, 8, 3, 16, 0};
-                if (!wire->send(wire->context, 0, 0, reply, sizeof(reply)))
+                if (!wire->send(wire->context, 0, 0, reply, sizeof(reply))) {
+#endif
+                    exit_reason = 5U;
                     break;
+                }
+#ifdef I30_CE_WAVE_CAPTURE
+            } else if (code == 17U) { /* VoiceSessionNotification. */
+                uint32_t status = 0, unused = 0;
+                if (fields(message + 2, (unsigned)size - 2U, &status, &unused) > 0 && status == 2U)
+                    stop_microphone(&video);
+#endif
             }
             continue;
         }
         if (channel == INPUT_CHANNEL && video.input) {
             if (!input_message(&video, flags, code, message, (unsigned)size)) {
                 report_rejected_message(channel, flags, code);
+                exit_reason = 6U;
                 break;
             }
             continue;
         }
+#ifdef I30_PROJECTION_NIGHT_SENSOR
+        if (channel == SENSOR_CHANNEL) {
+            if (!sensor_message(&video, flags, code, message, (unsigned)size)) {
+                report_rejected_message(channel, flags, code);
+                exit_reason = 9U;
+                break;
+            }
+            continue;
+        }
+#endif
+#ifdef I30_CE_WAVE_NATIVE
+        if (channel == I30_PROJECTION_AUDIO_CHANNEL && video.playback) {
+            if (!audio_message(&video, flags, code, message, (unsigned)size)) {
+                report_rejected_message(channel, flags, code);
+                exit_reason = 10U;
+                break;
+            }
+            continue;
+        }
+#endif
+#ifdef I30_CE_WAVE_CAPTURE
+        if (channel == I30_PROJECTION_MIC_CHANNEL && video.microphone) {
+            if (!microphone_message(&video, flags, code, message, (unsigned)size)) {
+                report_rejected_message(channel, flags, code);
+                exit_reason = 11U;
+                break;
+            }
+            continue;
+        }
+#endif
         if (channel != VIDEO_CHANNEL ||
             !(flags == CONTROL ? control(wire, &video, code, message, (unsigned)size) :
               !flags && media(wire, &video, code, message, (unsigned)size))) {
             report_rejected_message(channel, flags, code);
+            exit_reason = 7U;
             break;
         }
     }
+    if (!exit_reason)
+        exit_reason = 8U; /* Focus/touch poll stopped before a peer message was handled. */
+#if I30_AA_DIAGNOSTICS
+    OutputDebugStringW(L"I30_AA_DIAG event=projection_receive_loop_exit\r\n");
+    debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
+    debug_number(L"I30_AA_DIAG exit_reason=", exit_reason);
+    debug_number(L"I30_AA_DIAG rendered_packets=", video.frames_presented);
+#endif
     if (video.touch_enabled) {
         uint32_t result;
         touch_window(&video, I30_TOUCH_DISABLE, &result);
     }
     reset_video(&video);
+    if (video.video_stopped)
+        CloseHandle(video.video_stopped);
+#ifdef I30_CE_WAVE_NATIVE
+    release_audio(&video);
+#endif
+#ifdef I30_CE_WAVE_CAPTURE
+    stop_microphone(&video);
+#endif
     LocalFree(video_buffer);
     return graceful;
 }

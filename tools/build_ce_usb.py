@@ -26,6 +26,10 @@ TLS_API = ('CreateFileW', 'ReadFile', 'LocalAlloc', 'LocalFree',
 VIDEO_API = ('FindWindowW', 'GetForegroundWindow', 'GetDC', 'ReleaseDC', 'StretchDIBits',
              'GetProcessHeap', 'HeapAlloc', 'HeapFree', 'GetDCEx', 'GetClipBox',
              'GetWindow', 'IsWindowVisible', 'GetWindowLongW', 'GetClientRect', 'SendMessageTimeout')
+WAVE_PLAYBACK_API = ('waveOutOpen', 'waveOutPrepareHeader', 'waveOutWrite', 'waveOutReset',
+                     'waveOutUnprepareHeader', 'waveOutClose')
+WAVE_CAPTURE_API = ('waveInOpen', 'waveInPrepareHeader', 'waveInAddBuffer', 'waveInStart',
+                    'waveInReset', 'waveInUnprepareHeader', 'waveInClose')
 SESSION_API = ('GetFileAttributesW', 'RegCreateKeyExW', 'RegSetValueExW', 'RegCloseKey', 'RegDeleteKeyW',
                'CreateEventW', 'GetLastError', 'EventModify', 'CloseHandle', 'WaitForSingleObject',
                'WaitForMultipleObjects', 'OutputDebugStringW')
@@ -205,7 +209,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           aoa_model='Android Auto', aoa_version='1.0', aoa_manufacturer='i30 Research',
           ui_config_experiment=False, ui_config_discovery=False,
           ui_config_margins=None, ui_config_content=None, ui_config_stable=None,
-          local_mtls_test=False, custom_peer_validation=None, custom_key_type='all'):
+          local_mtls_test=False, custom_peer_validation=None, custom_key_type='all', aa_diagnostics=False,
+          night_sensor=False, audio_playback=False, audio_capture=False):
     source = ROOT / 'src/ce'
     exports = rom_exports()
     target_flags, decoder_flags = CODEGEN_FLAGS[codegen]
@@ -244,6 +249,12 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
             video = tls and h264_source is not None
             if video:
                 api = (*api, *VIDEO_API)
+                if night_sensor:
+                    api = (*api, 'GetLocalTime')
+                if audio_playback:
+                    api = (*api, *WAVE_PLAYBACK_API)
+                if audio_capture:
+                    api = (*api, *WAVE_CAPTURE_API)
             asm = work / 'imports.S'
             asm.write_text(import_assembly(exports, api), encoding='ascii')
             elf = work / (target + '.elf')
@@ -262,6 +273,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                     units.append(source / unit)
             if tls:
                 units.extend(('-DI30_NATIVE_TLS', f'-I{bearssl_source / "inc"}', source / 'ce_aa_tls.c'))
+                if aa_diagnostics:
+                    units.append('-DI30_AA_DIAGNOSTICS=1')
                 if local_mtls_test:
                     units.extend(('-DUSE_EXTERNAL_TLS_CREDS=1', '-DI30_LOCAL_MTLS_TEST=1'))
                 if custom_peer_validation:
@@ -273,6 +286,12 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 if video:
                     units.extend(('-DI30_NATIVE_VIDEO', f'-I{h264_source / "src"}', source / 'ce_aa_video.c',
                                   source / 'ce_aa_projection.c', decoder))
+                    if night_sensor:
+                        units.append('-DI30_PROJECTION_NIGHT_SENSOR=1')
+                    if audio_playback:
+                        units.extend(('-DI30_CE_WAVE_NATIVE=1', source / 'ce_wave.c'))
+                    if audio_capture:
+                        units.append('-DI30_CE_WAVE_CAPTURE=1')
                     if h264_profile:
                         units.append(source / 'ce_aa_profile.c')
                     if video_format == 'rgb565':
@@ -310,6 +329,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
             report[target]['codegen'] = codegen
             if local_mtls_test:
                 report[target]['local_mtls_test'] = True
+            if target == DRIVER:
+                report[target]['aa_diagnostics'] = bool(aa_diagnostics)
             if custom_peer_validation:
                 report[target]['custom_peer_validation'] = custom_peer_validation
                 report[target]['custom_key_type'] = custom_key_type
@@ -319,6 +340,9 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 report[target]['aoa_version'] = aoa_version
             if video:
                 report[target]['video_format'] = video_format
+                report[target]['night_sensor'] = bool(night_sensor)
+                report[target]['audio_playback'] = bool(audio_playback)
+                report[target]['audio_capture'] = bool(audio_capture)
                 report[target]['h264_fast_copy'] = h264_fast_copy
                 report[target]['ui_config_experiment'] = bool(ui_config_experiment)
                 report[target]['ui_config_discovery'] = bool(ui_config_discovery)
@@ -400,6 +424,14 @@ def main():
                         help='Opt-in custom peer-validation policy; requires --local-mtls-test and appends a separate output suffix')
     parser.add_argument('--custom-key-type', choices=('all', 'rsa', 'ecc'), default='all',
                         help='Restrict the registered-key table for type-mismatch tests')
+    parser.add_argument('--aa-diagnostics', action='store_true',
+                        help='Enable bounded Android Auto transport/TLS/AAP diagnostics in the CE USB DLL')
+    parser.add_argument('--night-sensor', action='store_true',
+                        help='Advertise the head unit’s clock-based day/night display mode as an AAP sensor')
+    parser.add_argument('--audio-playback', action='store_true',
+                        help='Advertise and handle a WinCE PCM media sink when its WaveOut format is available')
+    parser.add_argument('--audio-capture', action='store_true',
+                        help='Advertise a WaveIn microphone that opens on a projected voice request')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
     if args.custom_peer_validation and not args.local_mtls_test:
@@ -414,6 +446,14 @@ def main():
         parser.error('--h264-source needs an h264bsd source tree and --bearssl-source')
     if args.virtual_lcd_bench and not args.h264_source:
         parser.error('--virtual-lcd-bench requires --h264-source')
+    if args.aa_diagnostics and (not args.h264_source or not args.bearssl_source):
+        parser.error('--aa-diagnostics requires both --bearssl-source and --h264-source')
+    if args.night_sensor and not args.h264_source:
+        parser.error('--night-sensor requires --h264-source')
+    if args.audio_playback and not args.h264_source:
+        parser.error('--audio-playback requires --h264-source')
+    if args.audio_capture and not args.audio_playback:
+        parser.error('--audio-capture requires --audio-playback')
     try:
         manufacturer_bytes = args.aoa_manufacturer.encode('ascii')
     except UnicodeEncodeError:
@@ -441,7 +481,9 @@ def main():
                    ui_config_stable=args.ui_config_stable,
                    local_mtls_test=args.local_mtls_test,
                    custom_peer_validation=args.custom_peer_validation,
-                   custom_key_type=args.custom_key_type)
+                   custom_key_type=args.custom_key_type, aa_diagnostics=args.aa_diagnostics,
+                   night_sensor=args.night_sensor, audio_playback=args.audio_playback,
+                   audio_capture=args.audio_capture)
     print(json.dumps(report, indent=2))
 
 

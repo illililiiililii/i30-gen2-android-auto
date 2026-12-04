@@ -28,15 +28,17 @@ int DialogBoxIndirectParamW(CE_HANDLE, const void *, CE_HANDLE, DialogProc, int3
 enum { WIN_WAIT_TIMEOUT = 258 };
 static const CE_WCHAR autostart[] = WIDE_STRING(I30_USB_STARTUP_PREF);
 static const CE_WCHAR boot_auto[] = WIDE_STRING(I30_BOOT_AUTO_PREF);
+static const CE_WCHAR safe_mode[] = WIDE_STRING(I30_SAFE_MODE_PREF);
 static const CE_WCHAR boot_wake_gate[] = L"I30.GD13MY.BootWake.1";
 static const CE_WCHAR projection_class[] = L"I30.GD13MY.NavigationProjection.1";
 
 /* Standard CE dialog template. */
 enum { USB_TEST = 1002, AUTO_CHECK = 1003, BOOT_CHECK = 1005, STATUS = 1004, SAVE = 1, CANCEL = 2 };
-#define SETTINGS_TITLE L"AARE 설정"
-#define STARTUP_LABEL L"USB 연결 시 AARE 자동 실행"
-#define BOOT_LABEL L"부팅 후 AARE 연결 대기"
-#define STATUS_LABEL L"처음 연결 시 휴대폰 USB 접근과 수신기 인증서를 승인하세요."
+/* Keep this title in sync with the stock menu's foreground-existing lookup. */
+#define SETTINGS_TITLE L"Android Auto"
+#define STARTUP_LABEL L"USB 연결 시 Android Auto 자동 실행"
+#define BOOT_LABEL L"부팅 시 Android Auto 자동 실행"
+#define STATUS_LABEL L"옵션을 저장하면 다음 부팅부터 적용됩니다."
 #define CONTROL_TEMPLATE(caption) struct __attribute__((packed, aligned(4))) { \
     uint32_t style, extended; uint16_t x, y, w, h, id, kind, class_id; \
     CE_WCHAR label[sizeof(caption) / sizeof(CE_WCHAR)]; uint16_t extra; \
@@ -52,10 +54,10 @@ static const struct __attribute__((packed, aligned(4))) {
     CONTROL_TEMPLATE(L"닫기") cancel;
     CONTROL_TEMPLATE(L"USB 연결 시험") usb;
 } settings = {
-    0x80c80080, 0, 6, 0, 0, 212, 108, 0, 0, SETTINGS_TITLE,
-    {0x50010003, 0, 12, 12, 189, 16, AUTO_CHECK, 0xffff, 0x80, STARTUP_LABEL, 0},
-    {0x50010003, 0, 12, 31, 189, 16, BOOT_CHECK, 0xffff, 0x80, BOOT_LABEL, 0},
-    {0x50000000, 0, 12, 51, 188, 25, STATUS, 0xffff, 0x82, STATUS_LABEL, 0},
+    0x80c80080, 0, 6, 0, 0, 220, 108, 0, 0, SETTINGS_TITLE,
+    {0x50010003, 0, 12, 12, 196, 16, AUTO_CHECK, 0xffff, 0x80, STARTUP_LABEL, 0},
+    {0x50010003, 0, 12, 31, 196, 16, BOOT_CHECK, 0xffff, 0x80, BOOT_LABEL, 0},
+    {0x50000000, 0, 12, 51, 196, 25, STATUS, 0xffff, 0x82, STATUS_LABEL, 0},
     {0x50010001, 0, 12, 80, 42, 17, SAVE, 0xffff, 0x80, L"저장", 0},
     {0x50010000, 0, 60, 80, 42, 17, CANCEL, 0xffff, 0x80, L"닫기", 0},
     {0x50010000, 0, 115, 80, 85, 17, USB_TEST, 0xffff, 0x80, L"USB 연결 시험", 0},
@@ -63,6 +65,7 @@ static const struct __attribute__((packed, aligned(4))) {
 #undef CONTROL_TEMPLATE
 #undef SETTINGS_TITLE
 #undef STARTUP_LABEL
+#undef BOOT_LABEL
 #undef STATUS_LABEL
 
 static int save_preference(const CE_WCHAR *path, int value)
@@ -85,12 +88,14 @@ static int save_settings(CE_HANDLE window)
         return 0;
     if (boot_auto_enabled != i30_usb_file_exists(boot_auto) && !save_preference(boot_auto, boot_auto_enabled))
         return 0;
-    OutputDebugStringW(L"i30 AARE auto-run settings saved.\r\n");
+    OutputDebugStringW(L"i30 Android Auto auto-run settings saved.\r\n");
     return 1;
 }
 
 static const CE_WCHAR *test_usb(int automatic)
 {
+    if (i30_usb_file_exists(safe_mode))
+        return L"Android Auto is disabled in safe mode.";
     if (automatic)
         DeleteFileW(WIDE_STRING(I30_USB_AUTO_PENDING_PREF));
     const CE_WCHAR *result = i30_usb_file_exists(I30_AA_DRIVER_PATH) ?
@@ -112,6 +117,7 @@ static void wake_projection(void)
 {
     for (unsigned elapsed = 0; elapsed < 600000U; elapsed += 500U) {
         if (FindWindowW(projection_class, 0) ||
+            i30_usb_file_exists(safe_mode) ||
             (!i30_usb_file_exists(autostart) && !i30_usb_file_exists(boot_auto)))
             return;
         CE_HANDLE foreground = GetForegroundWindow();
@@ -195,6 +201,7 @@ static int settings_dialog(CE_HANDLE window, uint32_t msg, uint32_t command, int
         SendMessageW(GetDlgItem(window, AUTO_CHECK), 0xf1, i30_usb_file_exists(autostart), 0);
         SendMessageW(GetDlgItem(window, BOOT_CHECK), 0xf1, i30_usb_file_exists(boot_auto), 0);
         SetWindowPos(window, 0, 194, 116, 0, 0, 0x15);
+        OutputDebugStringW(L"i30 Android Auto settings opened.\r\n");
         return 1;
     }
     if (msg == 0x111) { /* WM_COMMAND */
@@ -204,7 +211,9 @@ static int settings_dialog(CE_HANDLE window, uint32_t msg, uint32_t command, int
             return 1;
         }
         if (id == USB_TEST) {
-            SetDlgItemTextW(window, STATUS, L"휴대폰에서 AARE를 열고 35초 안에 USB로 연결하세요.");
+            SetDlgItemTextW(window, STATUS, i30_usb_file_exists(I30_AA_AARE_MODE) ?
+                L"휴대폰에서 AARE를 열고 35초 안에 USB로 연결하세요." :
+                L"35초 안에 스마트폰을 USB로 연결하세요.");
             UpdateWindow(window);
             SetDlgItemTextW(window, STATUS, test_usb(0));
             return 1;
@@ -300,8 +309,11 @@ void i30_ce_entry(void)
     } else if (has_command(start, sizeof(start) / sizeof(*start) - 1)) {
         if (i30_usb_file_exists(autostart)) {
             OutputDebugStringW(L"i30 USB startup requested.\r\n");
-            test_usb(1);
-            if (i30_usb_file_exists(WIDE_STRING(I30_USB_AUTO_PENDING_PREF)))
+            const int aare = i30_usb_file_exists(I30_AA_AARE_MODE);
+            if (aare)
+                test_usb(1);
+            /* The native Android Auto listener owns the whole session, including Discovery. */
+            if (!aare || i30_usb_file_exists(WIDE_STRING(I30_USB_AUTO_PENDING_PREF)))
                 wake_projection();
         }
     } else if (has_command(wake, sizeof(wake) / sizeof(*wake) - 1)) {
@@ -311,6 +323,8 @@ void i30_ce_entry(void)
         if (gate)
             CloseHandle(gate);
     } else if (owner || has_command(launch, sizeof(launch) / sizeof(*launch) - 1)) {
+        if (i30_usb_file_exists(safe_mode))
+            ExitThread(0);
         OutputDebugStringW(L"i30 Android Auto requested from stock navigation menu.\r\n");
         if (owner && i30_usb_file_exists(I30_AA_DRIVER_PATH) &&
             (i30_usb_file_exists(L"\\DiskA\\Application\\NAVI\\i30-aare-ca.der") ||
@@ -319,7 +333,11 @@ void i30_ce_entry(void)
         else
             test_usb(0);
     } else {
-        DialogBoxIndirectParamW(GetModuleHandleW(0), &settings, 0, settings_dialog, 0);
+        CE_HANDLE gate = CreateEventW(0, 1, 0, L"I30.GD13MY.Settings.1");
+        if (gate && GetLastError() != 183U)
+            DialogBoxIndirectParamW(GetModuleHandleW(0), &settings, 0, settings_dialog, 0);
+        if (gate)
+            CloseHandle(gate);
     }
     ExitThread(0);
 }
