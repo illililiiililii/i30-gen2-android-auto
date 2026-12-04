@@ -1,0 +1,321 @@
+"""Exercise the stock installer CRC and phase dispatch in RAM."""
+from hashlib import md5, sha256
+import json
+from pathlib import Path
+from struct import pack, unpack
+
+import pefile
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, Uc
+from unicorn.arm_const import (UC_ARM_REG_FP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0,
+                               UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6,
+                               UC_ARM_REG_R7, UC_ARM_REG_SP)
+
+repo = Path(__file__).resolve().parents[1]
+installer = (repo / 'firmware/original/install.exe').read_bytes()
+manifest = (repo / 'firmware/original/GD13MY/install.crc').read_bytes()
+assert sha256(installer).hexdigest() == 'cfe2ea0e84f2bc4fce518315e7e432a89321e2935bc413b0bcaef6774735272a'
+pe = pefile.PE(data=installer)
+base = pe.OPTIONAL_HEADER.ImageBase
+scratch = 0x800000
+frame = scratch + 0x8000
+
+
+def machine():
+    cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+    cpu.mem_map(base, pe.OPTIONAL_HEADER.SizeOfImage)
+    cpu.mem_write(base, pe.get_memory_mapped_image())
+    cpu.mem_map(scratch, 0x10000)
+    cpu.reg_write(UC_ARM_REG_FP, frame)
+    cpu.reg_write(UC_ARM_REG_SP, frame - 0x800)
+    return cpu
+
+
+def result(cpu, value):
+    cpu.reg_write(UC_ARM_REG_R0, value)
+    cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+
+
+def wide(cpu, pointer):
+    data = bytearray()
+    for offset in range(0, 256, 2):
+        pair = cpu.mem_read(pointer + offset, 2)
+        if pair == b'\0\0':
+            return data.decode('utf-16le')
+        data.extend(pair)
+    raise ValueError('Unterminated OEM string')
+
+
+def manifest_crc(data):
+    expected, tail = data.split(b'\n', 1)
+    expected = int(expected, 16)
+    cpu = machine()
+    vector, buffer = scratch + 0x100, scratch + 0x200
+    cpu.mem_write(buffer, tail)
+    cpu.mem_write(vector + 0x8, pack('<I', buffer + len(tail)))
+    cpu.mem_write(vector + 0x10, pack('<I', buffer))
+    cpu.mem_write(frame - 0x14, pack('<I', scratch + 0x4000))
+    cpu.reg_write(UC_ARM_REG_R4, vector)
+    verdict = {}
+
+    def probe(_cpu, pc, _size, _data):
+        if pc == 0x39a50:  # Numeric text has already been parsed by the fixture.
+            result(cpu, expected)
+        if pc in (0x1dd18, 0x1dd58):
+            verdict.update(expected=f'{expected:08x}', computed=f'{cpu.reg_read(UC_ARM_REG_R0):08x}',
+                           accepted=pc == 0x1dd58, branch=hex(pc))
+            cpu.emu_stop()
+
+    cpu.hook_add(UC_HOOK_CODE, probe)
+    cpu.emu_start(0x1dce4, 0x1dd84, count=200000)
+    assert verdict
+    return verdict
+
+
+def dispatch(mode, checksum_ok):
+    cpu = machine()
+    cpu.mem_write(0x59cfc, pack('<I', mode))
+    cpu.reg_write(UC_ARM_REG_R5, scratch + 0x400)
+    trace = []
+
+    def probe(_cpu, pc, _size, _data):
+        if pc == 0x1f4e4:
+            trace.append('verify_dispatch')
+            if mode == 2:
+                # The original phase gate receives the measured CRC outcome.
+                result(cpu, int(checksum_ok))
+        elif pc == 0x1f830:
+            trace.append('verify_bypassed_in_this_phase')
+        elif pc in (0x1f3f0, 0x1cad8, 0x19568):
+            trace.append(hex(pc))
+            result(cpu, 1)
+        elif pc in (0x204cc, 0x20b8c, 0x217d8, 0x217dc):
+            trace.append(hex(pc))
+            cpu.emu_stop()
+
+    cpu.hook_add(UC_HOOK_CODE, probe)
+    cpu.emu_start(0x20af4, 0x217e0, count=400)
+    assert trace[-1] in ('0x204cc', '0x20b8c', '0x217d8', '0x217dc')
+    return trace
+
+
+def app_format_branch(mode, enabled):
+    cpu = machine()
+    cpu.mem_write(0x59cfc, pack('<I', mode))
+    section_and_key = {}
+    trace = []
+
+    def probe(_cpu, pc, _size, _data):
+        if pc == 0x13ff4:
+            result(cpu, 1)
+        elif pc == 0x12b18:
+            destination, string = (cpu.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1))
+            data = b''.join(bytes(cpu.mem_read(string + i, 2)) for i in range(0, 12, 2))
+            section_and_key[f'{destination-frame:#x}'] = data.decode('utf-16le').split('\0')[0]
+            cpu.mem_write(destination, pack('<I', string))
+            result(cpu, destination)
+        elif pc == 0x13270:
+            result(cpu, enabled)
+        elif pc == 0x38514:
+            result(cpu, 1)
+        elif pc in (0x143e8, 0x14404, 0x144ac):
+            trace.append(hex(pc))
+            cpu.emu_stop()
+
+    cpu.hook_add(UC_HOOK_CODE, probe)
+    cpu.emu_start(0x143c0, 0x144c0, count=160)
+    assert trace
+    return {'reached': trace[0], 'ini': section_and_key}
+
+
+def app_header_gate(header):
+    cpu = machine()
+    buffer = scratch + 0x1000
+    cpu.mem_write(buffer, header)
+    cpu.reg_write(UC_ARM_REG_R6, buffer)
+    cpu.reg_write(UC_ARM_REG_LR, len(header))
+    trace, hashed = [], []
+
+    def probe(_cpu, pc, _size, _data):
+        a, b, c = (cpu.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
+        if pc in (0x17b98, 0x17c10):
+            trace.append(hex(pc))
+            cpu.emu_stop()
+        elif pc == 0x386b4:  # CryptAcquireContextW
+            cpu.mem_write(a, pack('<I', 1))
+            result(cpu, 1)
+        elif pc == 0x386a4:  # CryptCreateHash
+            assert b == 0x8003  # CALG_MD5
+            destination, = unpack('<I', cpu.mem_read(cpu.reg_read(UC_ARM_REG_SP), 4))
+            cpu.mem_write(destination, pack('<I', 2))
+            result(cpu, 1)
+        elif pc == 0x38694:  # CryptHashData
+            hashed.append(bytes(cpu.mem_read(b, c)))
+            result(cpu, 1)
+        elif pc == 0x38674:  # CryptGetHashParam
+            assert b == 2
+            cpu.mem_write(c, md5(hashed[0]).digest())
+            result(cpu, 1)
+        elif pc in (0x38684, 0x3978c):
+            result(cpu, 1)
+        elif pc == 0x39804:  # memset
+            cpu.mem_write(a, bytes([b & 255]) * c)
+            result(cpu, a)
+        elif pc == 0x399b0:  # memcmp
+            result(cpu, int(cpu.mem_read(a, c) != cpu.mem_read(b, c)))
+
+    cpu.hook_add(UC_HOOK_CODE, probe)
+    try:
+        cpu.emu_start(0x17b74, 0x17c20, count=4000)
+    except Exception as error:
+        raise RuntimeError(f'APP checksum ARM PC {cpu.reg_read(UC_ARM_REG_PC):#x}') from error
+    assert hashed == [header[0x38:]] and len(trace) == 1
+    return trace[0]
+
+
+def component_dispatch(header_ok):
+    cpu = machine()
+    cpu.reg_write(UC_ARM_REG_R7, scratch + 0x400)
+    reached = []
+
+    def probe(_cpu, pc, _size, _data):
+        if pc == 0x17568:
+            result(cpu, 1)
+        elif pc == 0x17870:
+            result(cpu, int(header_ok))
+        elif pc in (0x18190, 0x181b4):
+            reached.append(hex(pc))
+            cpu.emu_stop()
+
+    cpu.hook_add(UC_HOOK_CODE, probe)
+    cpu.emu_start(0x18180, 0x181b8, count=40)
+    assert len(reached) == 1
+    return reached[0]
+
+
+def selected_components(flags):
+    cpu = machine()
+    control = scratch + 0x400
+    cpu.reg_write(UC_ARM_REG_R5, control)
+    cpu.mem_write(control + 0x1d2, bytes(flags))
+    constructors = {0x1b460: 'BSP', 0x1b4e0: 'APP', 0x1b548: 'ACC',
+                    0x1b5b0: 'MAP', 0x1b620: 'MICOM', 0x1b688: 'BLUETOOTH'}
+    objects, applied = {}, []
+    finished = False
+
+    def probe(_cpu, pc, _size, _data):
+        nonlocal finished
+        a, b = (cpu.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1))
+        if pc in constructors:
+            objects[a] = constructors[pc]
+            result(cpu, a)
+        elif pc in (0x18064, 0x184d8):
+            applied.append(objects[a])
+            result(cpu, 1)
+        elif pc == 0x12b18:
+            cpu.mem_write(a, pack('<I', b))
+            result(cpu, a)
+        elif pc in (0x22c1c, 0x38514, 0x1a088):
+            result(cpu, 1)
+        elif pc == 0x21654:
+            finished = True
+            cpu.emu_stop()
+
+    cpu.hook_add(UC_HOOK_CODE, probe)
+    cpu.emu_start(0x21124, 0x21658, count=2000)
+    assert finished
+    return applied
+
+
+def write_protection_prep(map_enabled):
+    cpu = machine()
+    control = scratch + 0x400
+    cpu.reg_write(UC_ARM_REG_R0, control)
+    cpu.reg_write(UC_ARM_REG_LR, scratch)
+    cpu.mem_write(control + 0x1d5, bytes([map_enabled]))
+    requests = []
+
+    def initializer_literal(pc):
+        instruction, = unpack('<I', cpu.mem_read(pc, 4))
+        assert instruction & 0xffff0000 in (0xe59f0000, 0xe51f0000)
+        displacement = instruction & 0xfff
+        address = pc + 8 + (displacement if instruction & 0x800000 else -displacement)
+        return unpack('<I', cpu.mem_read(address, 4))[0]
+
+    targets = {initializer_literal(pc + 4): wide(cpu, initializer_literal(pc))
+               for pc in (0x44a04, 0x44bfc)}
+
+    def probe(_cpu, pc, _size, _data):
+        if pc == 0x1b89c:
+            result(cpu, 0)
+        elif pc == 0x1ecd0:
+            requests.append(targets[cpu.reg_read(UC_ARM_REG_R1)])
+            result(cpu, 1)
+
+    cpu.hook_add(UC_HOOK_CODE, probe)
+    cpu.emu_start(0x1f3f0, scratch, count=160)
+    assert cpu.reg_read(UC_ARM_REG_R0) == 1
+    return requests
+
+
+def install_flag_open():
+    cpu = machine()
+    cpu.reg_write(UC_ARM_REG_R0, scratch + 0x400)
+    path = scratch + 0x1000
+    recorded = {}
+
+    def probe(_cpu, pc, _size, _data):
+        a, b, c = (cpu.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
+        if pc == 0x1b89c:
+            result(cpu, 0)
+        elif pc == 0x13f10:
+            cpu.mem_write(path, ('/DiskA' + wide(cpu, c) + '\0').encode('utf-16le'))
+            cpu.mem_write(a, pack('<I', path))
+            result(cpu, a)
+        elif pc == 0x38654:
+            disposition, = unpack('<I', cpu.mem_read(cpu.reg_read(UC_ARM_REG_SP), 4))
+            recorded.update(path=wide(cpu, a), access=f'{b:#x}', share=c, disposition=disposition)
+            cpu.emu_stop()
+
+    cpu.hook_add(UC_HOOK_CODE, probe)
+    cpu.emu_start(0x1cad8, 0x1cb38, count=160)
+    assert recorded == {'path': '/DiskA/install.a', 'access': '0xc0000000', 'share': 0, 'disposition': 2}
+    return recorded
+
+
+changed = bytearray(manifest)
+changed[-8] ^= 1
+stock_crc = manifest_crc(manifest)
+corrupt_crc = manifest_crc(bytes(changed))
+assert stock_crc['accepted'] and not corrupt_crc['accepted']
+good = dispatch(2, stock_crc['accepted'])
+bad = dispatch(2, corrupt_crc['accepted'])
+apply = dispatch(1, False)
+assert bad == ['verify_dispatch', '0x19568', '0x217d8']
+assert good[-1] == '0x204cc'
+assert apply[-1] == '0x20b8c' and 'verify_bypassed_in_this_phase' in apply
+formats = {'normal_fmt_off': app_format_branch(0, 0), 'normal_fmt_on': app_format_branch(0, 1),
+           'mode_1_fmt_off': app_format_branch(1, 0)}
+assert [row['reached'] for row in formats.values()] == ['0x14404', '0x144ac', '0x143e8']
+assert formats['normal_fmt_on']['ini'] == {'-0x54': 'format', '-0x58': 'app'}
+stock_header = (repo / 'firmware/original/GD13MY/APP.hdr').read_bytes()
+changed_header = bytearray(stock_header)
+changed_header[512] ^= 1
+headers = {kind: app_header_gate(data) for kind, data in (
+    ('original', stock_header), ('changed', bytes(changed_header)))}
+assert headers == {'original': '0x17c10', 'changed': '0x17b98'}
+dispatches = {kind: component_dispatch(pc == '0x17c10') for kind, pc in headers.items()}
+assert dispatches == {'original': '0x181b4', 'changed': '0x18190'}
+stages = {'app_flag_only': selected_components([0, 1, 0, 0, 0, 0]),
+          'all_flags': selected_components([1] * 6)}
+assert stages == {'app_flag_only': ['APP'], 'all_flags': ['BSP', 'APP', 'ACC', 'MAP', 'BLUETOOTH', 'MICOM']}
+protection = {case: write_protection_prep(enabled) for case, enabled in [('map_off', 0), ('map_on', 1)]}
+assert protection == {'map_off': ['/DiskA'], 'map_on': ['/DiskA', '/DiskA2']}
+marker = install_flag_open()
+print(json.dumps({'stock_install_crc': stock_crc, 'changed_install_crc': corrupt_crc,
+                  'verification_phase_success': good, 'verification_phase_failure': bad,
+                  'mode_1_dispatch': apply, 'app_format_branches': formats,
+                  'app_header_md5_branches': headers, 'component_after_header_check': dispatches,
+                  'component_dispatch_with_injected_flags': stages,
+                  'write_protection_targets': protection, 'install_flag_createfile': marker,
+                  'scope': 'original CRC and ARM branches; storage not attached'},
+                 indent=2))
