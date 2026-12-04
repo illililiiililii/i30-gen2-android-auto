@@ -43,6 +43,9 @@ struct I30Video {
 #endif
     uint16_t *frame565;       /* Reused direct-conversion frame; never written during a blit. */
     uint32_t *bgra_fallback;  /* Allocated only when GDI rejects the 16-bit DIB. */
+#ifdef I30_VIDEO_RGB565
+    unsigned rgb565_rejected;
+#endif
 };
 
 /* Decoder allocations are process-local and bounded for the selected 800x480 profile. */
@@ -70,6 +73,9 @@ I30Video *i30_video_open(void)
 #endif
     video->frame565 = 0;
     video->bgra_fallback = 0;
+#ifdef I30_VIDEO_RGB565
+    video->rgb565_rejected = 0;
+#endif
     if (h264bsdInit(&video->decoder, 1) != H264BSD_RDY) {
         free(video);
         return 0;
@@ -151,13 +157,15 @@ static int blit_bgra(const I30VideoTarget *target, const I30VideoGeometry *geome
 }
 
 #ifdef I30_VIDEO_RGB565
+enum { RGB565_ALLOC_FAILED = -2, RGB565_BLIT_REJECTED = -1 };
+
 static int paint_from_yuv565(I30Video *video, const I30VideoTarget *target,
                             const I30VideoGeometry *geometry, const uint8_t *data)
 {
     uint16_t *pixels = frame565_buffer(video);
     const unsigned pixels_count = geometry->coded_w * geometry->coded_h;
     if (!pixels)
-        return -1;
+        return RGB565_ALLOC_FAILED;
     const size_t chroma = (size_t)pixels_count / 4U;
     i30_yuv420_to_rgb565(geometry->coded_w, geometry->coded_h, data, data + pixels_count,
                          data + pixels_count + chroma, pixels);
@@ -175,7 +183,7 @@ static int paint_from_yuv565(I30Video *video, const I30VideoTarget *target,
                                 pixels, &info.info, 0, I30_SRCCOPY);
     target->end(target->context, dc);
     OutputDebugStringW(L"i30 LCD blit end\r\n");
-    return painted > 0 ? 1 : -1;
+    return painted > 0 ? 1 : RGB565_BLIT_REJECTED;
 }
 #endif
 
@@ -238,10 +246,17 @@ static int paint(I30Video *video, const I30VideoTarget *target)
         return 1;
 #endif
 #ifdef I30_VIDEO_RGB565
-    int painted = paint_from_yuv565(video, target, &geometry, data);
-    if (painted >= 0)
-        return painted;
-    OutputDebugStringW(L"i30 CE GDI rejected 16-bit DIB; using BGRA fallback.\r\n");
+    if (!video->rgb565_rejected) {
+        int painted = paint_from_yuv565(video, target, &geometry, data);
+        if (painted >= 0)
+            return painted;
+        if (painted == RGB565_BLIT_REJECTED) {
+            video->rgb565_rejected = 1;
+            free(video->frame565);
+            video->frame565 = 0;
+            OutputDebugStringW(L"i30 CE GDI rejected 16-bit DIB; using BGRA fallback.\r\n");
+        }
+    }
 #endif
     return paint_from_yuv_bgra(video, target, &geometry, data);
 #else
