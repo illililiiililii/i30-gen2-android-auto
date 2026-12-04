@@ -27,7 +27,7 @@ VIDEO_API = ('FindWindowW', 'GetForegroundWindow', 'GetDC', 'ReleaseDC', 'Stretc
              'GetProcessHeap', 'HeapAlloc', 'HeapFree', 'GetDCEx', 'GetClipBox',
              'GetWindow', 'IsWindowVisible', 'GetWindowLongW', 'GetClientRect', 'SendMessageTimeout')
 WAVE_PLAYBACK_API = ('waveOutOpen', 'waveOutPrepareHeader', 'waveOutWrite', 'waveOutReset',
-                     'waveOutUnprepareHeader', 'waveOutClose')
+                     'waveOutUnprepareHeader', 'waveOutClose', 'InterlockedCompareExchange', 'InterlockedExchange')
 WAVE_CAPTURE_API = ('waveInOpen', 'waveInPrepareHeader', 'waveInAddBuffer', 'waveInStart',
                     'waveInReset', 'waveInUnprepareHeader', 'waveInClose')
 SESSION_API = ('GetFileAttributesW', 'RegCreateKeyExW', 'RegSetValueExW', 'RegCloseKey', 'RegDeleteKeyW',

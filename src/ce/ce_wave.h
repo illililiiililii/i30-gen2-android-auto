@@ -74,7 +74,8 @@ MMRESULT waveInClose(HWAVEIN);
 /* Zero-initialize and retain storage until close succeeds. Call on one thread. */
 typedef struct I30Playback {
     HWAVEOUT handle;
-    UINT cursor;
+    UINT cursor, prepared;
+    BOOL closing, reset_done;
     WAVEHDR slots[I30_WAVE_SLOTS];
     BYTE data[I30_WAVE_SLOTS][I30_PLAYBACK_BYTES];
 } I30Playback;
@@ -82,7 +83,8 @@ typedef struct I30Playback {
 #ifdef I30_CE_WAVE_HAS_CAPTURE
 typedef struct I30Capture {
     HWAVEIN handle;
-    UINT cursor;
+    UINT cursor, prepared;
+    BOOL closing, reset_done;
     WAVEHDR slots[I30_WAVE_SLOTS];
     BYTE data[I30_WAVE_SLOTS][I30_CAPTURE_BYTES];
 } I30Capture;
@@ -92,11 +94,17 @@ MMRESULT i30_playback_query(UINT device);
 MMRESULT i30_playback_open(I30Playback *out, UINT device, BOOL stock_granted);
 MMRESULT i30_playback_write(I30Playback *out, const BYTE *pcm, DWORD size);
 MMRESULT i30_playback_close(I30Playback *out);
+/* One lease per direction. Release ends the caller's lease even when close
+ * fails. The next acquire retries close before reusing that direction. */
+I30Playback *i30_playback_acquire(void);
+MMRESULT i30_playback_release(I30Playback *out);
 #ifdef I30_CE_WAVE_HAS_CAPTURE
 MMRESULT i30_capture_query(UINT device);
 MMRESULT i30_capture_open(I30Capture *in, UINT device, BOOL stock_granted);
 MMRESULT i30_capture_read(I30Capture *in, BYTE *pcm, DWORD capacity, DWORD *size);
 MMRESULT i30_capture_close(I30Capture *in);
+I30Capture *i30_capture_acquire(void);
+MMRESULT i30_capture_release(I30Capture *in);
 #endif
 
 #endif

@@ -551,8 +551,9 @@ static void release_audio(Projection *video)
 {
     video->audio_focused = 0;
     video->audio_used = 0;
-    if (video->audio_output && i30_playback_close(video->audio_output) == MMSYSERR_NOERROR) {
-        LocalFree(video->audio_output);
+    if (video->audio_output) {
+        if (i30_playback_release(video->audio_output) != MMSYSERR_NOERROR)
+            OutputDebugStringW(L"i30 CE playback close pending; retaining wave buffers.\r\n");
         video->audio_output = 0;
     }
 }
@@ -564,9 +565,8 @@ static int audio_focus(Projection *video, const uint8_t *message, unsigned lengt
     if (video->playback && present > 0 && (present & 1) && request >= 1U && request <= 3U &&
         i30_projection_surface() == video->window) {
         if (!video->audio_output)
-            video->audio_output = LocalAlloc(0x40U, sizeof(*video->audio_output));
-        if (video->audio_output && (video->audio_focused ||
-            i30_playback_open(video->audio_output, WAVE_MAPPER, 1) == MMSYSERR_NOERROR))
+            video->audio_output = i30_playback_acquire();
+        if (video->audio_output)
             video->audio_focused = 1;
     } else {
         release_audio(video);
@@ -657,8 +657,9 @@ static int audio_message(Projection *video, unsigned flags, unsigned code,
 static void stop_microphone(Projection *video)
 {
     video->mic_active = video->mic_pending = 0;
-    if (video->mic_input && i30_capture_close(video->mic_input) == MMSYSERR_NOERROR) {
-        LocalFree(video->mic_input);
+    if (video->mic_input) {
+        if (i30_capture_release(video->mic_input) != MMSYSERR_NOERROR)
+            OutputDebugStringW(L"i30 CE capture close pending; retaining wave buffers.\r\n");
         video->mic_input = 0;
     }
 }
@@ -736,10 +737,8 @@ static int microphone_message(Projection *video, unsigned flags, unsigned code,
         accepted = video->mic_state == CONFIGURED && video->rendered &&
                    i30_projection_surface() == video->window;
         if (accepted) {
-            if (!video->mic_input)
-                video->mic_input = LocalAlloc(0x40U, sizeof(*video->mic_input));
-            accepted = video->mic_input &&
-                       i30_capture_open(video->mic_input, WAVE_MAPPER, 1) == MMSYSERR_NOERROR;
+            video->mic_input = i30_capture_acquire();
+            accepted = video->mic_input != NULL;
             if (accepted) {
                 ++video->mic_session;
                 video->mic_active = 1;
