@@ -1,6 +1,14 @@
 # GD13MY Android Auto 에이전트 인계
 
-2026-12-04 기준. 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 작업 경로는 `G:\i30-gen2-android-auto`, 브랜치는 `experiment/integrated-real-phone-test`다. 주요 단계 완료 또는 중단 시 이 문서의 판정, 증거 경로와 재개 지점을 갱신한다. 이어서 필요한 항목만 [문서 인덱스](docs/INDEX.md)에서 찾는다.
+먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 영구 작업 경로는 `G:\i30-gen2-android-auto`, 기준 브랜치는 `experiment/integrated-real-phone-test`다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
+
+## 2026-12-05 내부 저장장치 임시 개발
+
+- G:를 사용할 수 없어 C:의 Codex 작업 폴더 `gd13my-internal`에 원격 최신 `7325954`를 깊이 1로 복제했다. 사용자가 기록한 `5101468` 이후 두 선행 커밋이 원격에 있었다. 임시 브랜치는 `experiment/internal-temp-stability`다. 클론과 빌드 산출물을 합쳐 약 34 MiB, 빌드만 약 0.4 MiB였다. 시작 여유 공간은 3.27 GiB였고 검증 후 약 3.01 GiB였다. 기존 Python/Unicorn, ARM GCC, h264bsd와 두 로컬 사본의 해시가 일치한 `aasdk.pb`를 재사용했다. 펌웨어 및 이미지 다운로드·복원 없이 수행했다.
+- **가상 터치와 USB:** 기존 C: 로그 `../work/replug-3-timeout-fix/virtual-phone.json`에서 첫 세션의 다섯 제스처와 807ms 홀드, 중간 UP 없는 드래그, 처음 두 세션의 영상 ACK 12/4와 분리 후 표시 해제를 확인했다. 이전 3회 전체 시험은 980초에서 종료했다. 직렬 로그에서 세 번째 Vbus ON이 이전 USB 콜백 반환과 순정 USB 분리 상태보다 앞섰다. `1a009e8`은 한 제스처씩 보내고 영상 버스트 이후 홀드·드래그에 별도 시간을 부여한다. 새 연결은 같은 세션의 투사 해제와 순정 USB 분리 로그를 모두 기다린다. 수동 재실행은 리스너가 준비된 뒤 새 가상폰을 붙이며, 성공 판정은 새 TLS와 영상 ACK·화면을 요구한다. 새 코드의 단위 경로는 검증했고 3세션 전체와 수동 재실행의 에뮬레이터 종단간 결과는 미확인이다.
+- **SDK와 진단:** Toradex CE 6.0 SDK 후보의 다운로드 약관과 VS2005/2008 CE ARM 도구가 필요하다. Microsoft VS2008 평가판 ISO의 응답 크기는 3,554,287,616바이트로 현재 여유 공간을 넘었다. 로컬 VS18/Windows 10 데스크톱 SDK를 사용해 DirectDraw 소스를 x64 GUI로 컴파일·링크했다. CE ABI 검사기는 이를 거부했다. DSP는 `VID1:` 등록 검색과 검색 핸들 닫기만 수행한다. 성공·미등록·닫기 실패의 호스트 대역 시험 3개가 통과했다. `0d501b2`에서 정리 오류 기록을 추가했다. 실제 CE 컴파일·링크는 사용 가능한 CE6 ARMV4I SDK와 레거시 `VC/ce`를 확보한 뒤 `tools/build_ce_sdk_probes.py build`로 재개한다. [공급사 SDK](https://developer.toradex.com/windows-ce/knowledge-base/windows-embedded-compact-sdk/) · [레거시 도구](https://developer.toradex.com/windows-ce/knowledge-base/visual-studio-2008/)
+- **영상·오디오:** `3283fde`에서 선택형 RGB565의 GDI 블릿이 거부되면 해당 스트림의 16비트 버퍼를 반환하고 다음 프레임부터 BGRA만 변환한다. 기본 h264bsd/BGRA와 실험 비활성화 정책을 유지한다. 320×240과 800×480의 ARM/Unicorn API 대역에서 각 3프레임을 검증했다. RGB565 허용 시 3회 16비트 블릿, 거부 시 16비트 1회 뒤 기본과 일치하는 BGRA 3회였고 추적 자원 잔류는 0이었다. 모의 import 실행 파일과 재현 스크립트는 `build/internal-rgb565-check/`에 있으며 CE 배포용으로 사용하지 않는다. 오디오는 wave reset→unprepare→close 성공 뒤 메모리를 해제한다. 드라이버가 종료를 계속 거부할 경우 세션 종료 뒤 반환을 보장하는 경로가 없어 후속 검증 대상으로 남겼다.
+- **시험·병합 재개:** `test_gd13my*.py` 78개 통과·9개 건너뜀. G:가 돌아오면 원격 임시 브랜치를 fetch해 작업 단위별 커밋을 대조한다. 원래 G:에 있던 미커밋 시험 수정과 `tools/verify_gd13my_virtual_phone.py`가 겹칠 수 있으므로 그 차이를 먼저 확인한다. 기존 복구 이미지로 `--stream-frames 12 --cycles 3 --restore-map --stock-ui --auto-preferences off --reopen`을 실행해 세 번째 새 세션과 수동 종료·재실행을 확인한다. 미복구 OEM APP 자료와 실제 차량 작업은 아래 기록을 따른다.
 
 ## 2026-12-04 저장장치 복구
 

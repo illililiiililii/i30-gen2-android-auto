@@ -1,5 +1,7 @@
 # 다음 작업
 
+2026-12-05 현재 재개 순서는 [루트 인계](../AGENT_README.md#2026-12-05-내부-저장장치-임시-개발)를 따른다.
+
 **우선 순위 변경(2026-11-29 사용자 지시):** 아래 기존 로드맵(순정 지도 자원, UYVY/DSP)보다 먼저 연결 안정화와 티맵 화면을 다룬다. 완료된 빌드·인증서 연구·오류 16 조사·과거 환경 복원은 반복하지 않는다. [작업 카드](testing/AARE_CONNECT_STABILITY_TASK.md), [검증 기록](testing/AARE_CONNECT_STABILITY_VERIFICATION_20261129.md).
 
 1. **사용자 승인 대기**: 연결 안정화 이미지 `build/connect-stability-20261129/gd13my-connect-stability.img`로 실폰 재연결, 시동 OFF→ON, 앱 목록/터치, 후방카메라 시험을 진행할지 승인을 받는다. 승인 전에는 요청하지 않는다. 기존 성공 이미지와 상태 DB는 그대로 보존한다.
