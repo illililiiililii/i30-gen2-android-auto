@@ -33,6 +33,13 @@ $cc = "$env:LOCALAPPDATA/i30-phase5-tools/arm-gnu-14.2/bin/arm-none-eabi-gcc.exe
 python tools/verify_gd13my_accel.py --compiler $cc --h264-source build/ce-video-dependency/h264bsd --output build/p1-accel-replay --frames 30
 ```
 
+### CE SDK 독립 진단
+
+- **DirectDraw:** `src/ce/experiments/ce_ddraw_sdk_probe.cpp`는 CE 6.0 SDK의 `windows.h`와 `ddraw.h`를 직접 사용한다. 기존 모의 진단은 오류와 자원 반환을 재현한다. 이 소스는 실제 SDK 호출에서 얻을 정상 협력 모드, 미표시 320×240 UYVY 표면의 생성·읽기 전용 잠금·피치 및 HRESULT를 디버그 출력에 기록하도록 준비했다. 표면에 픽셀을 쓰거나 표시하지 않는다. [CE DirectDrawCreate](https://learn.microsoft.com/en-us/previous-versions/windows/embedded/aa451583(v=msdn.10)) · [CE 6.0 BSP 호출 예시](https://community.nxp.com/pwmxy87654/attachments/pwmxy87654/imx-processors/9897/1/481-WCE600_MX51_ER_1104_ReferenceManual.pdf#page=111)
+- **빌드 재개:** ARM 대상 CE 6.0 SDK Win32 애플리케이션 프로젝트에 위 단일 소스를 넣고 SDK의 `coredll.lib`와 `ddraw.lib`를 연결한다. 산출물은 별도 `build/` 디렉터리에 둔다. 현재 PC에서는 CE SDK를 찾지 못해 CE 바이너리의 컴파일·링크와 GD13MY 동작은 미확인이다. APP 및 Android Auto 배포 설정과 기존 설치 후보는 그대로다.
+- **집중 검증:** PC 호출 대역으로 성공·실패 및 정리 순서 11개를 통과했다. CE ABI 검증은 별도 단계다. 로컬 증거는 `build/p1-sdk-probe-check/result.txt`에 있다.
+- **DSP:** 기존 모의 수명주기 시험을 유지한다. 초기화 성공과 슬롯 반환의 계약, 부분 초기화 실패 후 정리 책임, 매핑의 소유자·수명 및 DMA 완료 시점을 확인한 뒤 실제 프로브를 구성한다. 모의 종료 시 강제 자원 회수는 시험 대역의 동작이며 순정 드라이버의 보장이 아니다. 이번에는 실제 드라이버 호출을 추가하지 않았다.
+
 ## 필요한 파일만 열기
 
 | 대상 | 경로 |
