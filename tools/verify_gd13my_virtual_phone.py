@@ -792,11 +792,13 @@ class ReplugNativeAutoRun(ReplugNativeMenuRun):
 class NativeIntegrationRun(NativeMenuVideoRun):
     """Use actual guest touch sampling, a changing stream and USB re-enumeration."""
 
-    def __init__(self, *args, cycles, camera, restore_map, **kwargs):
+    def __init__(self, *args, cycles, camera, restore_map, reopen=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.cycles = cycles
         self.camera = camera
         self.restore_map = restore_map
+        self.reopen = reopen
+        self.manual_closed = self.manual_reopened = False
         self.map_returned = False
         self.map_offset = None
         self.map_activity = []
@@ -813,6 +815,12 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         self.camera_error = None
         self.red = self.green = None
         self.phone_port.on_touch = self.log_touch
+
+    def service_usb_test(self):
+        super().service_usb_test()
+        if ((self.stage == 'detached' or self.stage.startswith('map-')) and
+                not self.closing.is_set() and monotonic() >= self.next_frame_time):
+            self.inspect_projection()
 
     def log_touch(self, event):
         with self.output.with_suffix('.touch.jsonl').open('a', encoding='utf-8') as log:
@@ -849,43 +857,78 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 self.pointer.put((x, y, True))
         self.pointer.put((x, y, False))
 
-    def send_gestures(self):
-        self.contact(((400, 240, 10),))
-        self.contact(((701, 430, 20),))
-        self.contact(((75, 75, 3), (250, 170, 3), (550, 350, 3), (735, 430, 3)))
-        self.contact(((5, 5, 6),))
-        self.contact(((794, 474, 6),))
+    gestures = (
+        ((400, 240, 10),),
+        ((701, 430, 34),),
+        ((75, 75, 8), (250, 170, 8), (550, 350, 8), (735, 430, 8)),
+        ((5, 5, 10),),
+        ((794, 474, 10),),
+    )
 
     @staticmethod
-    def touches_valid(touches, first):
-        pressed = False
-        starts, ends, moves = [], [], []
+    def at_point(event, point, tolerance=3):
+        return abs(event['x'] - point[0]) <= tolerance and abs(event['y'] - point[1]) <= tolerance
+
+    def queue_next_gesture(self):
+        gestures = self.gestures[:1] if self.completed else self.gestures
+        index = self.gesture_index
+        if index >= len(gestures):
+            return
+        phone = self.phone_port
+        # Keep frame feedback on the first tap and give longer gestures a
+        # separate timing budget after the initial frame burst.
+        if index and phone.acks < phone.frames:
+            return
+        releases = [event for event in phone.touches if event['action'] == 1]
+        if len(releases) != index or (index and not self.at_point(releases[-1], gestures[index - 1][-1])):
+            return
+        self.contact(gestures[index])
+        self.gesture_index += 1
+
+    @classmethod
+    def touches_valid(cls, touches, first):
+        gestures = cls.gestures if first else cls.gestures[:1]
+        index, start, moves = 0, None, []
         for event in touches:
-            if event['action'] == 0 and not pressed:
-                pressed = True
-                starts.append(event)
-            elif event['action'] == 2 and pressed:
+            if index == len(gestures):
+                return False
+            points = gestures[index]
+            action = event['action']
+            if action == 0 and start is None and cls.at_point(event, points[0]):
+                start, moves = event, []
+            elif action == 2 and start is not None:
                 moves.append(event)
-            elif event['action'] == 1 and pressed:
-                pressed = False
-                ends.append(event)
+            elif action == 1 and start is not None and cls.at_point(event, points[-1]):
+                if index == 1 and event['timestamp_us'] - start['timestamp_us'] < 500_000:
+                    return False
+                if len(points) > 1 and (len(moves) < 2 or
+                        not any(cls.at_point(move, points[-2], tolerance=12) for move in moves)):
+                    return False
+                start = None
+                index += 1
             else:
                 return False
-        if pressed or len(starts) < (5 if first else 1):
-            return False
-        if abs(starts[0]['x'] - 400) > 2 or abs(starts[0]['y'] - 240) > 2:
-            return False
-        if not first:
-            return True
-        left_corner = any(point['x'] <= 8 and point['y'] <= 8 for point in starts)
-        right_corner = any(point['x'] >= 791 and point['y'] >= 471 for point in starts)
-        return (ends[1]['timestamp_us'] - starts[1]['timestamp_us'] >= 500_000 and
-                len(moves) >= 2 and left_corner and right_corner)
+        return index == len(gestures)
 
     def capture_evidence(self, suffix):
         _, image = self.display.capture(self.cpu.mem_read, self.contains_ram)
         if image:
             self.output.with_name(f'{self.output.name}-{suffix}').with_suffix('.png').write_bytes(image)
+
+    def replace_phone(self, *, attach):
+        old = self.phone_port
+        phone = StreamingPhone(old.context, min(old.frames, 4), old.fps)
+        phone.ui_config_experiment = old.ui_config_experiment
+        phone.ui_config_discovery = old.ui_config_discovery
+        phone.clock, phone.on_touch = self.clock_ticks, self.log_touch
+        phone.controller = old.controller
+        phone.controller.transport = self.phone_port = phone
+        if attach:
+            phone.reconnect()
+
+    def detach_finished(self):
+        serial = self.uart.output[self.detached_at:]
+        return DISPLAY_RELEASED in serial and b'USB Driver STATUS Detach!!!' in serial
 
     def inspect_projection(self):
         self.next_frame_time = monotonic() + 0.15
@@ -902,6 +945,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 self.tap(400, 345)
                 self.stage = 'map-close'
         elif self.stage == 'map-close' and b'Android Auto projection listener stopped.' in uart[self.map_offset:]:
+            self.manual_closed = True
+            self.log_milestone('manual-close')
             self.map_offset = len(uart)
             self.micom.reply(NAVIGATION_MENU_PACKET)
             self.stage = 'map-menu'
@@ -911,11 +956,28 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             self.log_milestone('stock-menu-after-close')
             self.sample_map_activity('stock-menu-after-close')
             self.capture_evidence('restored-stock')
-            self.closing.set()
+            if self.reopen and self.manual_closed:
+                self.stage = 'map-reopen-menu'
+                self.restore_at = monotonic() + 2
+            else:
+                self.closing.set()
+        elif self.stage == 'map-reopen-menu' and monotonic() >= self.restore_at:
+            # The guest's listener-ready marker triggers attachment.
+            self.replace_phone(attach=False)
+            self.tap(399, 439)
+            self.stage = 'map-reopen-frame'
+        elif self.stage == 'map-reopen-frame' and phone.tls.ready and phone.acks:
+            pixels = self.projection_pixels()
+            if pixels and all(r > 210 and g < 35 and b < 35 for r, g, b in pixels):
+                self.manual_reopened = True
+                self.log_milestone('manual-reopen-frame', acks=phone.acks)
+                self.capture_evidence('manual-reopened')
+                phone.controller.set_cable(False)
+                self.closing.set()
         if self.stage.startswith('map-'):
             return
         if self.stage == 'detached':
-            if DISPLAY_RELEASED not in uart[self.detached_at:]:
+            if not self.detach_finished():
                 return
             if self.restore_at is None:
                 self.completed[-1]['display_released'] = True
@@ -931,15 +993,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 self.restore_at = monotonic() + 3
             if monotonic() < self.restore_at:
                 return
-            controller = phone.controller
-            self.phone_port = StreamingPhone(phone.context, min(phone.frames, 4), phone.fps)
-            self.phone_port.ui_config_experiment = phone.ui_config_experiment
-            self.phone_port.ui_config_discovery = phone.ui_config_discovery
-            self.phone_port.clock = self.clock_ticks
-            self.phone_port.on_touch = self.log_touch
-            self.phone_port.controller = controller
-            controller.transport = self.phone_port
-            self.phone_port.reconnect()
+            self.replace_phone(attach=True)
             self.restore_at = None
             self.stage = 'frame'
             return
@@ -947,13 +1001,19 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         if self.stage == 'frame' and phone.acks and pixels and all(r > 210 and g < 35 and b < 35 for r, g, b in pixels):
             self.red = pixels
             self.stream_start = process_time(), self.clock_ticks(), monotonic()
+            self.gesture_start = ticks
             self.sample_map_activity('projection-first-frame')
             self.log_milestone('first-frame', session=len(self.completed) + 1)
             if not self.completed:
                 self.capture_evidence('before-touch')
-            self.send_gestures()
+            self.gesture_index = 0
+            self.queue_next_gesture()
             self.stage = 'touch'
         elif self.stage == 'touch':
+            trying_hold = not self.completed and self.gesture_index == 1
+            self.queue_next_gesture()
+            if trying_hold and self.gesture_index == 2:
+                self.gesture_start = ticks
             feedback = phone.feedback_frame is not None and phone.acks >= phone.feedback_frame
             if feedback and not self.green and pixels and all(r < 35 and g > 210 and b < 35 for r, g, b in pixels):
                 self.green = pixels
@@ -961,7 +1021,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 if not self.completed:
                     self.capture_evidence('after-touch')
             cases_valid = self.green and self.touches_valid(phone.touches, not self.completed)
-            if not cases_valid and ticks - self.stream_start[1] < 30 * GUEST_TICKS_PER_SECOND:
+            waiting_frames = trying_hold and phone.acks < phone.frames
+            if not cases_valid and (waiting_frames or ticks - self.gesture_start < 30 * GUEST_TICKS_PER_SECOND):
                 return
             if self.camera and not self.completed and self.green:
                 self.camera_sent_tick = ticks
@@ -1089,7 +1150,8 @@ def verify(args):
             run = runner(args.rom.read_bytes(), card, SimpleQueue(), SimpleQueue(), Event(), Event(),
                          output, phone_port=phone, auto_calibrate=args.calibrate or native_navigation is not None,
                          usb_clock_units=round(args.usb_clock_mhz * 1_000_000),
-                         **({'cycles': args.cycles, 'camera': args.camera, 'restore_map': args.restore_map}
+                         **({'cycles': args.cycles, 'camera': args.camera, 'restore_map': args.restore_map,
+                             'reopen': args.reopen}
                             if args.stream_frames else {}),
                          **({'display_mode': 2, 'assist_navi_start': True, 'assist_touch_calibration': True}
                             if native_navigation else {}))
@@ -1183,6 +1245,7 @@ def verify(args):
                               camera_focus_tick=run.camera_focus_tick, camera_resumed_tick=run.camera_resumed_tick,
                               camera_touch_suppressed=run.camera_touch_suppressed, camera_error=run.camera_error,
                               stock_ui_restored=run.map_returned,
+                              manual_closed=run.manual_closed, manual_reopened=run.manual_reopened,
                               guest_instructions=report.get('instructions'))
             if args.gearhead_startup:
                 status['gearhead'] = dict(startup=args.gearhead_startup, av=args.gearhead_av,
@@ -1227,6 +1290,7 @@ def verify(args):
         return (len(status['cycles']) == args.cycles and
                 all(c.get('display_released') and c['after_rgb'] and c['touch_cases_passed'] for c in status['cycles']) and
                 (not args.restore_map or status['stock_ui_restored']) and
+                (not args.reopen or (status['manual_closed'] and status['manual_reopened'])) and
                 (not args.camera or (status['camera_resumed_tick'] is not None and status['camera_touch_suppressed'])))
     if image is not None:
         return bool(status['mutual_tls'] and status['media_acks'] and run.lcd_mean_error is not None and
@@ -1307,6 +1371,7 @@ def main():
     parser.add_argument('--cycles', type=int, default=1, help='Repeat native USB attach, input and display release')
     parser.add_argument('--camera', action='store_true', help='Inject the OEM reverse-gear event during the first stream')
     parser.add_argument('--restore-map', action='store_true', help='Tap the stock map button after the last USB detach')
+    parser.add_argument('--reopen', action='store_true', help='Check a fresh TLS session after manually reopening AA')
     parser.add_argument('--usb-clock-mhz', type=float, default=64)
     parser.add_argument('--host-filetime', action='store_true',
                         help='Provide host UTC through the emulated FILETIME API without modifying APP members')
@@ -1342,6 +1407,8 @@ def main():
         parser.error('--gearhead-av requires --gearhead-startup')
     if args.cycles < 1 or (not args.stream_frames and (args.camera or args.restore_map or args.cycles != 1)):
         parser.error('--cycles, --camera and --restore-map require the native streaming test')
+    if args.reopen and (not args.restore_map or not args.stock_ui or args.auto_preferences != 'off'):
+        parser.error('--reopen requires --restore-map, --stock-ui and --auto-preferences off')
     if not 4.5 <= args.usb_clock_mhz <= 100:
         parser.error('--usb-clock-mhz must be between 4.5 and 100')
     if not 1 <= args.boot_clock_mhz <= 64:

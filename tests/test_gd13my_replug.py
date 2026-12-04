@@ -1,0 +1,82 @@
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from verify_gd13my_virtual_phone import (
+    DISPLAY_RELEASED, GUEST_TICKS_PER_SECOND, NativeIntegrationRun, NativeMenuVideoRun,
+)
+
+
+def touch(action, x, y, stamp):
+    return dict(action=action, x=x, y=y, timestamp_us=stamp)
+
+
+class ReplugTests(unittest.TestCase):
+    def setUp(self):
+        self.run = NativeIntegrationRun.__new__(NativeIntegrationRun)
+        self.run.uart = SimpleNamespace(output=b'')
+        self.run.clock_ticks = Mock(return_value=90 * GUEST_TICKS_PER_SECOND)
+
+    def test_touch_order_detects_a_split_drag(self):
+        stream = [
+            touch(0, 400, 240, 0), touch(1, 400, 240, 100_000),
+            touch(0, 701, 430, 200_000), touch(1, 701, 430, 1_007_000),
+            touch(0, 75, 75, 1_050_000), touch(2, 250, 170, 1_150_000),
+            touch(2, 550, 350, 1_250_000), touch(1, 735, 430, 1_450_000),
+            touch(0, 5, 5, 1_550_000), touch(1, 5, 5, 1_650_000),
+            touch(0, 794, 474, 1_750_000), touch(1, 794, 474, 1_850_000),
+        ]
+        self.assertTrue(self.run.touches_valid(stream, True))
+        self.assertTrue(self.run.touches_valid(stream[:2], False))
+        stream[6:6] = [touch(1, 250, 170, 1_160_000), touch(0, 250, 170, 1_230_000)]
+        self.assertFalse(self.run.touches_valid(stream, True))
+
+    def test_frame_burst_does_not_use_hold_budget(self):
+        run = self.run
+        run.stage, run.completed, run.gesture_index, run.gesture_start = 'touch', [], 1, 0
+        run.green = [(0, 255, 0)]
+        run.projection_pixels = Mock(return_value=run.green)
+        run.contact = Mock()
+        run.phone_port = SimpleNamespace(acks=11, frames=12, feedback_frame=3, touches=[
+            touch(0, 400, 240, 0), touch(1, 400, 240, 100_000),
+        ])
+        run.inspect_projection()
+        self.assertEqual(run.stage, 'touch')
+        run.contact.assert_not_called()
+        run.phone_port.acks = 12
+        run.inspect_projection()
+        self.assertEqual(run.gesture_start, run.clock_ticks())
+        run.contact.assert_called_once_with(run.gestures[1])
+
+    def test_detach_waits_for_stock_usb_teardown_after_current_disconnect(self):
+        marker = b'USB Driver STATUS Detach!!!'
+        self.run.detached_at = len(marker)
+        self.run.uart.output = marker + DISPLAY_RELEASED
+        self.assertFalse(self.run.detach_finished())
+        self.run.uart.output += marker
+        self.assertTrue(self.run.detach_finished())
+
+    def test_manual_reopen_arms_the_new_peer_before_guest_usb_request(self):
+        run = self.run
+        run.stage, run.restore_at, run.phone_port = 'map-reopen-menu', 0, None
+        run.replace_phone, run.tap = Mock(), Mock()
+        run.inspect_projection()
+        run.replace_phone.assert_called_once_with(attach=False)
+        run.tap.assert_called_once_with(399, 439)
+        self.assertEqual(run.stage, 'map-reopen-frame')
+
+    def test_closed_scanout_does_not_block_serial_progress(self):
+        run = self.run
+        run.stage, run.next_frame_time = 'map-close', 0
+        run.closing, run.inspect_projection = Mock(), Mock()
+        run.closing.is_set.return_value = False
+        with patch.object(NativeMenuVideoRun, 'service_usb_test'):
+            run.service_usb_test()
+        run.inspect_projection.assert_called_once_with()
+
+
+if __name__ == '__main__':
+    unittest.main()
