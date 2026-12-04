@@ -1980,6 +1980,7 @@ def arm_video_profile(guest, path):
     assert sha256(path.read_bytes()).hexdigest() == abi['sha256']
     labels = {'h264bsdDecode': 'decode', 'h264bsdNextOutputPictureBGRA': 'bgra_conversion',
               'h264bsdConvertToBGRA': 'fallback_bgra_conversion',
+              'i30_yuv420_bgra_neon': 'neon_bgra_conversion',
               'i30_yuv420_to_rgb565': 'rgb565_conversion', 'i30_video_push': 'video_push'}
     started = {}
     returns = {}

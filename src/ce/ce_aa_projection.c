@@ -19,6 +19,7 @@ void *LocalAlloc(uint32_t, uint32_t);
 void *LocalFree(void *);
 int32_t SendMessageTimeout(CE_HANDLE, unsigned, uint32_t, int32_t, unsigned, unsigned, uint32_t *);
 
+#ifndef I30_VIRTUAL_LCD_BENCH
 static CE_HANDLE render_pending = (CE_HANDLE)-1;
 
 static int automatic_render_pending(void)
@@ -28,6 +29,7 @@ static int automatic_render_pending(void)
     return render_pending && render_pending != (CE_HANDLE)-1 &&
            WaitForSingleObject(render_pending, 0) == 0U;
 }
+#endif
 
 enum { VIDEO_CHANNEL = I30_PROJECTION_VIDEO_CHANNEL, CONTROL = 4, H264_BASELINE = 3 };
 enum { OPEN = 7, CLOSE = 9, PING = 11, GOODBYE = 15, AUDIO_FOCUS_REQUEST = 18 };

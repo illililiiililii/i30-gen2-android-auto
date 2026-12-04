@@ -210,7 +210,9 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           ui_config_experiment=False, ui_config_discovery=False,
           ui_config_margins=None, ui_config_content=None, ui_config_stable=None,
           local_mtls_test=False, custom_peer_validation=None, custom_key_type='all', aa_diagnostics=False,
-          night_sensor=False, audio_playback=False, audio_capture=False):
+          night_sensor=False, audio_playback=False, audio_capture=False, neon_bgra=False):
+    if neon_bgra and (not virtual_lcd_bench or not h264_source or not bearssl_source):
+        raise ValueError('The NEON converter requires the isolated virtual LCD bench with native video')
     source = ROOT / 'src/ce'
     exports = rom_exports()
     target_flags, decoder_flags = CODEGEN_FLAGS[codegen]
@@ -286,6 +288,12 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 if video:
                     units.extend(('-DI30_NATIVE_VIDEO', f'-I{h264_source / "src"}', source / 'ce_aa_video.c',
                                   source / 'ce_aa_projection.c', decoder))
+                    if neon_bgra:
+                        neon = work / 'bgra-neon.o'
+                        run_tool([compiler, *options, '-march=armv7-a', '-mtune=cortex-a8', '-mfpu=neon',
+                                  '-mfloat-abi=softfp', '-fno-lto', '-O3', '-c', source / 'ce_aa_bgra_neon.c',
+                                  '-o', neon])
+                        units.extend(('-DI30_VIDEO_NEON_BGRA', neon))
                     if night_sensor:
                         units.append('-DI30_PROJECTION_NIGHT_SENSOR=1')
                     if audio_playback:
@@ -346,7 +354,9 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 report[target]['h264_fast_copy'] = h264_fast_copy
                 report[target]['ui_config_experiment'] = bool(ui_config_experiment)
                 report[target]['ui_config_discovery'] = bool(ui_config_discovery)
-                sample_symbols = {'h264bsdDecode', 'h264bsdNextOutputPictureBGRA',
+                if neon_bgra:
+                    report[target]['neon_bgra_bench'] = True
+                sample_symbols = {'h264bsdDecode', 'h264bsdNextOutputPictureBGRA', 'i30_yuv420_bgra_neon',
                                   'h264bsdConvertToBGRA', 'i30_yuv420_to_rgb565', 'i30_video_push',
                                   '__cyg_profile_func_enter', '__cyg_profile_func_exit'}
                 with elf.open('rb') as linked:
@@ -395,6 +405,8 @@ def main():
     parser.add_argument('--bearssl-source', type=Path, help='Include the native TLS stage from an extracted BearSSL release')
     parser.add_argument('--h264-source', type=Path, help='Include the guest video channel and decoder for an authorized surface')
     parser.add_argument('--virtual-lcd-bench', action='store_true', help='Use the LCD in an isolated virtual-phone test image')
+    parser.add_argument('--neon-bgra', action='store_true',
+                        help='Use the Cortex-A8 NEON BGRA converter in the isolated LCD bench')
     parser.add_argument('--video-format', choices=('bgra', 'rgb565'), default='bgra',
                         help='Select the WinCE DIB color path; BGRA remains the validated fallback')
     parser.add_argument('--codegen', choices=tuple(CODEGEN_FLAGS), default='armv4t-os',
@@ -446,6 +458,8 @@ def main():
         parser.error('--h264-source needs an h264bsd source tree and --bearssl-source')
     if args.virtual_lcd_bench and not args.h264_source:
         parser.error('--virtual-lcd-bench requires --h264-source')
+    if args.neon_bgra and not args.virtual_lcd_bench:
+        parser.error('--neon-bgra requires --virtual-lcd-bench')
     if args.aa_diagnostics and (not args.h264_source or not args.bearssl_source):
         parser.error('--aa-diagnostics requires both --bearssl-source and --h264-source')
     if args.night_sensor and not args.h264_source:
@@ -461,6 +475,8 @@ def main():
     if len(manufacturer_bytes) > 35:
         parser.error('--aoa-manufacturer must fit the 36-byte AOA string buffer')
     output = args.output
+    if args.neon_bgra:
+        output = output.with_name(f'{output.name}-neon-bgra-bench')
     if args.local_mtls_test:
         output = output.with_name(f'{output.name}-local-mtls-test')
     if args.custom_peer_validation:
@@ -483,7 +499,7 @@ def main():
                    custom_peer_validation=args.custom_peer_validation,
                    custom_key_type=args.custom_key_type, aa_diagnostics=args.aa_diagnostics,
                    night_sensor=args.night_sensor, audio_playback=args.audio_playback,
-                   audio_capture=args.audio_capture)
+                   audio_capture=args.audio_capture, neon_bgra=args.neon_bgra)
     print(json.dumps(report, indent=2))
 
 

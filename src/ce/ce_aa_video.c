@@ -13,6 +13,10 @@
 #include <stddef.h>
 #include <stdlib.h>
 
+#ifdef I30_VIDEO_NEON_BGRA
+void i30_yuv420_bgra_neon(unsigned width, unsigned height, const uint8_t *data, uint8_t *out);
+#endif
+
 typedef struct BitmapHeader {
     uint32_t size;
     int32_t width, height;
@@ -42,7 +46,8 @@ struct I30Video {
     I30UyvyOverlay *overlay;
 #endif
     uint16_t *frame565;       /* Reused direct-conversion frame; never written during a blit. */
-    uint32_t *bgra_fallback;  /* Allocated only when GDI rejects the 16-bit DIB. */
+    u32 *bgra_frame;
+    unsigned bgra_capacity;  /* Pixels, grown only when the coded size increases. */
 #ifdef I30_VIDEO_RGB565
     unsigned rgb565_rejected;
 #endif
@@ -72,7 +77,8 @@ I30Video *i30_video_open(void)
     video->overlay = 0;
 #endif
     video->frame565 = 0;
-    video->bgra_fallback = 0;
+    video->bgra_frame = 0;
+    video->bgra_capacity = 0;
 #ifdef I30_VIDEO_RGB565
     video->rgb565_rejected = 0;
 #endif
@@ -107,7 +113,7 @@ void i30_video_close(I30Video *video)
 #endif
         h264bsdShutdown(&video->decoder);
         free(video->frame565);
-        free(video->bgra_fallback);
+        free(video->bgra_frame);
         free(video);
     }
 }
@@ -123,14 +129,18 @@ static uint16_t *frame565_buffer(I30Video *video)
 }
 #endif
 
-#if defined(I30_VIDEO_RGB565) || defined(I30_VIDEO_UYVY_STAGING)
-static uint32_t *bgra_fallback_buffer(I30Video *video)
+static u32 *bgra_buffer(I30Video *video, unsigned pixels)
 {
-    if (!video->bgra_fallback)
-        video->bgra_fallback = malloc(sizeof(uint32_t) * I30_VIDEO_WIDTH * I30_VIDEO_HEIGHT);
-    return video->bgra_fallback;
+    if (pixels > video->bgra_capacity) {
+        u32 *frame = malloc(sizeof(*frame) * pixels);
+        if (!frame)
+            return 0;
+        free(video->bgra_frame);
+        video->bgra_frame = frame;
+        video->bgra_capacity = pixels;
+    }
+    return video->bgra_frame;
 }
-#endif
 
 /* External symbol so ARM fixtures can time the direct color conversion. */
 __attribute__((noinline)) void i30_yuv420_to_rgb565(unsigned width, unsigned height, const uint8_t *luma,
@@ -139,8 +149,19 @@ __attribute__((noinline)) void i30_yuv420_to_rgb565(unsigned width, unsigned hei
     i30_yuv420_to_rgb565_impl(width, height, luma, cb, cr, out);
 }
 
-static int blit_bgra(const I30VideoTarget *target, const I30VideoGeometry *geometry, const void *pixels)
+static int paint_from_yuv_bgra(I30Video *video, const I30VideoTarget *target,
+                               const I30VideoGeometry *geometry, const uint8_t *data)
 {
+    u32 *pixels = bgra_buffer(video, geometry->coded_w * geometry->coded_h);
+    if (!pixels)
+        return -1;
+#ifdef I30_VIDEO_NEON_BGRA
+    if (geometry->coded_w % 8U == 0)
+        i30_yuv420_bgra_neon(geometry->coded_w, geometry->coded_h, data, (uint8_t *)pixels);
+    else
+#endif
+        h264bsdConvertToBGRA(geometry->coded_w, geometry->coded_h, (u8 *)data, pixels);
+
     const BitmapHeader info = {sizeof(info), (int32_t)geometry->coded_w, -(int32_t)geometry->coded_h,
                                1, 32, 0, geometry->coded_w * geometry->coded_h * 4U, 0, 0, 0, 0};
     CE_HANDLE dc = target->begin(target->context);
@@ -187,29 +208,6 @@ static int paint_from_yuv565(I30Video *video, const I30VideoTarget *target,
 }
 #endif
 
-#if defined(I30_VIDEO_RGB565) || defined(I30_VIDEO_UYVY_STAGING)
-static int paint_from_yuv_bgra(I30Video *video, const I30VideoTarget *target,
-                              const I30VideoGeometry *geometry, const uint8_t *data)
-{
-    uint32_t *pixels = bgra_fallback_buffer(video);
-    if (!pixels)
-        return -1;
-    h264bsdConvertToBGRA(geometry->coded_w, geometry->coded_h, (u8 *)data, (u32 *)pixels);
-    return blit_bgra(target, geometry, pixels);
-}
-#endif
-
-#if !defined(I30_VIDEO_RGB565) && !defined(I30_VIDEO_UYVY_STAGING)
-static int paint_bgra(storage_t *decoder, const I30VideoTarget *target, const I30VideoGeometry *geometry)
-{
-    unsigned id, keyframe, errors;
-    const u32 *pixels = h264bsdNextOutputPictureBGRA(decoder, &id, &keyframe, &errors);
-    if (!pixels)
-        return 0;
-    return blit_bgra(target, geometry, pixels);
-}
-#endif
-
 static int paint(I30Video *video, const I30VideoTarget *target)
 {
     storage_t *decoder = &video->decoder;
@@ -229,13 +227,8 @@ static int paint(I30Video *video, const I30VideoTarget *target)
         geometry.width > geometry.coded_w - geometry.left || geometry.top >= geometry.coded_h ||
         geometry.height > geometry.coded_h - geometry.top)
         return -1;
-    if (!target) {
-        h264bsdNextOutputPicture(decoder, &id, &keyframe, &errors);
-        return 0;
-    }
-#if defined(I30_VIDEO_RGB565) || defined(I30_VIDEO_UYVY_STAGING)
     const uint8_t *data = h264bsdNextOutputPicture(decoder, &id, &keyframe, &errors);
-    if (!data)
+    if (!target || !data)
         return 0;
 #ifdef I30_VIDEO_UYVY_STAGING
 #ifdef I30_VIDEO_DDRAW_EXPERIMENT
@@ -259,9 +252,6 @@ static int paint(I30Video *video, const I30VideoTarget *target)
     }
 #endif
     return paint_from_yuv_bgra(video, target, &geometry, data);
-#else
-    return paint_bgra(decoder, target, &geometry);
-#endif
 }
 
 #ifdef I30_VIDEO_DDRAW_EXPERIMENT
