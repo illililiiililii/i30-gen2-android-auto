@@ -1,0 +1,179 @@
+# GD13MY OEM 설치/복구 리서치 — 07 위험, 미확인 항목, 다음 단계
+
+> **문서 ID**: IR-07
+> **상태**: 정적 분석 결과 정리
+> **기준 커밋**: `0e7cb1c`
+> **관련 문서**: 00~06, EVIDENCE_VERIFICATION.md
+> **주의**: 이 문서는 확률/성공률/벽돌 위험 수치를 주장하지 않는다.
+
+---
+
+## 1. 안전 경계
+
+이 리서치는 다음을 **수행하지 않았다.**
+
+- 실기기/가상기기 플래싱, 부트로더 진입, 파티션 재작성
+- `install.exe`, `AVNRecovery.exe`, `AutoStartUp.exe` 실행
+- USB/ADB/상태 DB 조작
+- MICOM 명령 전송
+- 인증 우회, 보안 기능 비활성화, 인증서/개인키 추출
+
+모든 결론은 **파일 바이트, 디스어셈블리, 해시/CRC 대조**에 근거한다.
+
+---
+
+## 2. 위험 분류 (정성)
+
+| ID | 위험 | 근거 | 등급 |
+|----|------|------|------|
+| RK-01 | `format=1` 로 APP/ACC/MAP 파티션이 포맷되어 사용자 데이터가 사라질 수 있음 | `install.ini`, `0x143e4`→`0x133e8` | **VERIFIED** (포맷 경로), 실제 손실 **UNKNOWN** |
+| RK-02 | 백업이 실패하거나 복원되지 않으면 데이터가 복구되지 않을 수 있음 | `/temp/upd_bk/backup%02d.upd` (`0x12eb0`), 복원 미확인 | **PARTIAL** |
+| RK-03 | 변종 교차 설치 시 CRC/모델 불일치로 설치가 중단되거나 비호환 상태가 될 수 있음 | 변종별 CRC/이미지 차이 | **PARTIAL** (차이 VERIFIED, 결과 UNKNOWN) |
+| RK-04 | `MIM1:` 3바이트 기록의 의미를 모른 채 실행하면 MICOM 상태가 바뀔 수 있음 | AVNRecovery `0x113b8` | **VERIFIED** (기록), 영향 **UNKNOWN** |
+| RK-05 | `SetPartitionAttributes(attrs\|2)` 가 파티션 속성을 바꿀 수 있음 | AutoStartUp `0x11c70` | **VERIFIED** (호출), 의미 **UNKNOWN** |
+| RK-06 | 강제 업데이트 진입 조건(GPIO=1)을 오작동으로 만족하면 의도치 않은 복구가 시작될 수 있음 | `0x11d10` | **PARTIAL** |
+| RK-07 | 검증 생략 분기(`0x59cfc==2`)가 변조 패키지를 허용할 수 있음 | `0x1f4e4` | **VERIFIED** (분기), 악용 가능성 **UNKNOWN** |
+| RK-08 | 복구 실패 시 자동 롤백이 없을 수 있음 | 롤백 코드 미확인 | **UNKNOWN** |
+| RK-09 | `explorer.exe` 대체 실행이 복구 실패를 사용자에게 숨길 수 있음 | AVNRecovery `0x114d0` | **VERIFIED** (분기) |
+
+> 위험의 **발생 확률**과 **결과 심각도**는 실측 없이 수치화하지 않는다.
+> 기존 `docs/safety/PHASE6_BRICK_RISK_ASSESSMENT.md` 의 프레이밍을 따른다.
+
+---
+
+## 3. 미확인 항목 통합 목록
+
+### 3.1 설치기 (`install.exe`)
+
+| ID | 항목 | 상태 |
+|----|------|------|
+| I-01 | ARM/Thumb 혼용 및 함수 경계 | UNKNOWN |
+| I-02 | `/emergency` → `emergency` 정규화 | UNKNOWN |
+| I-03 | `0x59cfc` 값 1/2/3/4 의 업무적 의미 | PARTIAL |
+| I-04 | `0x59cfc==2` 검증 생략의 설계 의도 | UNKNOWN |
+| I-05 | `format=0` 의 실제 포맷 스킵 | PARTIAL |
+| I-06 | `partitioning=0` 의 실제 효과 | UNKNOWN |
+| I-07 | `KernelIoControl(0x20580)` IOCTL 코드/효과 | UNKNOWN |
+| I-08 | 백업/복원 순서와 실패 롤백 | UNKNOWN |
+| I-09 | `install.a` 생성/판독 시점과 의미 | PARTIAL |
+
+### 3.2 부팅 (`AutoStartUp.exe`)
+
+| ID | 항목 | 상태 |
+|----|------|------|
+| A-01 | E32 임포트 이름 해석 | PARTIAL |
+| A-02 | `GIO1:` IOCTL `0x00220c0c` 비트 정의 | UNKNOWN |
+| A-03 | GPIO=1 의 물리적 트리거 | UNKNOWN |
+| A-04 | `SetPartitionAttributes` 속성 비트 2 | UNKNOWN |
+| A-05 | `writable.cgf` 생성 주체 | UNKNOWN |
+| A-06 | `install.a` 존재 확인 목적 | UNKNOWN |
+| A-07 | `UComH_New.EXE` 정체 | UNKNOWN |
+| A-08 | 강제 업데이트 실행 인자 | UNKNOWN |
+
+### 3.3 복구 (`AVNRecovery.exe`)
+
+| ID | 항목 | 상태 |
+|----|------|------|
+| R-01 | 리소스 문자열 103/106/109 내용 | UNKNOWN |
+| R-02 | `E0 01 64` 프로토콜 의미 | UNKNOWN |
+| R-03 | `Sleep(3000)` 목적 | UNKNOWN |
+| R-04 | explorer 대체 실행 시 `/emergency` 유지 | **VERIFIED** |
+| R-05 | `/emergency` → 모드 2 | PARTIAL |
+| R-07 | 창 표시 여부 | `ShowWindow` 없음 (VERIFIED), 비표시 **HYPOTHESIS** |
+
+### 3.4 패키지/설치 단위
+
+| ID | 항목 | 상태 |
+|----|------|------|
+| M-01 | `.ver` 선두 `14156` 의미 | UNKNOWN |
+| M-02 | `.hdr`/`.spd` 내부 포맷 | UNKNOWN |
+| M-03 | `MAP.spd` 블록 CRC 재계산 | PARTIAL |
+| M-04 | `partitioning=0` 효과 | UNKNOWN |
+| M-05 | 백업/복원 순서 | UNKNOWN |
+| M-06 | `install.crc` 검사 시점/순서 | PARTIAL |
+| P-01 | `.hdr`/`.spd` 내부 파일 목록/압축 | UNKNOWN |
+| P-02 | `install.crc` 누락 파일 처리 | UNKNOWN |
+| P-03 | `i30_2013.ver` 를 설치기가 읽는지 | UNKNOWN |
+| P-04 | `format=0` 덮어쓰기 | UNKNOWN |
+| P-05 | 백업 복원/롤백 | UNKNOWN |
+| P-06 | 이미지 재패킹 도구/포맷 | UNKNOWN |
+
+---
+
+## 4. 검증 등급별 결론
+
+| 결론 | 등급 | 근거 문서 |
+|------|------|-----------|
+| 패키지는 이중 무결성(`.ver` + `install.crc` + `install.md5`) 구조다 | **VERIFIED** | 01 |
+| `install.exe` 는 ARM PE32, COREDLL 299 + `FATUTIL!FormatVolumeEx` | **VERIFIED** | 02 |
+| `FormatVolumeEx` 호출은 `0x136b8` 1회 | **VERIFIED** | 02 |
+| `normal`/`emergency`/`source` → 1/2/3 파서 | **VERIFIED** | 02 |
+| `AutoStartUp` 은 GPIO=1 일 때만 강제 업데이트 | **VERIFIED** | 03 |
+| `AVNRecovery` 는 `MIM1:` 기록 후 DiskB→DiskA 순서로 install 복사 | **VERIFIED** | 04 |
+| `install.exe /emergency` 실행 | **VERIFIED** | 04 |
+| 부팅 체인 전체 연결 | **PARTIAL** | 05 |
+| 파일 단위 설치 불가 | **VERIFIED** | 06 |
+| 복구 성공/실기기 호환성 | **UNKNOWN** | 05, 07 |
+
+---
+
+## 5. 다음 단계
+
+우선순위 순. 모두 **읽기 전용/오프라인** 범위를 유지한다.
+
+1. **`.hdr`/`.spd` 포맷 분석**
+   - `APP.hdr`, `BSP.hdr` 의 헤더 필드와 `*.spd` 조각 연결 규칙 확인.
+   - 가능하면 내부 파일 테이블/압축 여부만 정적으로 식별.
+   - 성공 기준: 이미지 재패킹 없이 내부 구조를 설명할 수 있음.
+
+2. **`i30_2013.ver` 소비자 확인**
+   - `install.exe` 가 `.ver` 문자열/파일명을 참조하는지 정적 검색.
+   - 현재는 `install.crc` 만 검증 경로에서 확인됨.
+   - 성공 기준: `.ver` 참조 지점 유무를 VERIFIED/부재로 확정.
+
+3. **`0x59cfc` 상태 머신 정리**
+   - `install.a` 생성(`0x1cad8`) → 재실행 시 `0x59cfc` 값 변화 추적.
+   - 성공 기준: 각 값의 진입 조건과 후속 분기를 표로 확정.
+
+4. **emergency 핸들러 `0x24068` 호출자 추적**
+   - `PostMessageW(0x1403)` 및 메시지 루프와의 연결 확인.
+   - 성공 기준: `/emergency` → 모드 2 → `0x24068` 경로 VERIFIED.
+
+5. **백업/복원 경로**
+   - `/temp/upd_bk/backup%02d.upd` 의 복원 코드 위치 확인.
+   - 성공 기준: 복원 함수 주소와 순서 기술.
+
+6. **문서/상태 갱신**
+   - `docs/PROJECT_STATUS.md`, `docs/NEXT_TASKS.md`, `docs/HANDOFF.md` 에
+     본 문서군 링크와 검증 등급만 추가.
+   - 기존 HW 가속 보고서(12~17)와 혼합하지 않는다.
+
+---
+
+## 6. 재현성 체크리스트
+
+- [x] `install.exe`/`AVNRecovery.exe` SHA-256 재계산
+- [x] PE 헤더/임포트/엔트리 확인
+- [x] COREDLL ordinal → 이름 해석
+- [x] `install.crc` 본문 CRC(`da46babf`) 재계산
+- [x] `.ver` 40개 파일 CRC/크기 대조 (MAP.spd 3개 제외)
+- [x] `install.md5` = `install.exe` MD5 대조
+- [x] `AutoStartUp.exe` / `AVNSysInit.exe` 재구성 및 레이아웃 확인
+- [x] 주요 문자열/경로 주소 확인
+- [x] 분기 주소와 조건 명령 확인
+- [ ] 실기기/가상기기 실행 (범위 밖)
+- [ ] 물리 복구 성공률 측정 (범위 밖)
+- [ ] `.hdr`/`.spd` 내부 포맷 (미완)
+
+---
+
+## 7. 산출물 위치
+
+| 산출물 | 경로 |
+|--------|------|
+| 보고서 | `docs/OpenCode-search/installation-recovery/00`~`07`, `EVIDENCE_VERIFICATION.md` |
+| 디스어셈블리 | `build/gd13my-oem-recovery-20261204/*.asm` |
+| 임포트/주소 | `build/gd13my-oem-recovery-20261204/*.json` |
+| CE 모듈 이미지 | `build/gd13my-oem-recovery-20261204/AutoStartUp.exe.img`, `AVNSysInit.exe.img` |
+| 도구 | `build/gd13my-oem-recovery-20261204/disasm_pe.py`, `annotate_imports.py` |
+| 기존 게이트 테스트 | `tools/verify_gd13my_oem_gate.py` |
