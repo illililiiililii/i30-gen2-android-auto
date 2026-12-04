@@ -141,32 +141,34 @@ class PhonePort:
         self.config = 0
         self.version_input = self.version_packet = None
 
-    def close_device(self):
+    def close_device(self, *, keep_link=False):
         raw, link = self.raw, self.link
         raw_address = getattr(raw, 'address', None)
         link_address = getattr(getattr(link, 'device', None), 'address', None)
-        self.flush_bulk_diagnostics()
-        self.bulk_metrics = {}
-        if USB_DIAGNOSTICS and self.controller.connected:
-            regs = self.controller.data
-            self.diag('musb_detach', devctl=_hex(regs[DEVCTL]), dma_irq=_hex(regs[DMA_INTR]),
-                      tx_irq=_hex(int.from_bytes(regs[INTRTX:INTRTX + 2], 'little')),
-                      rx_irq=_hex(int.from_bytes(regs[INTRRX:INTRRX + 2], 'little')),
-                      pending_reads=sorted(self.controller.pending_reads))
         self.device = self.raw = self.link = None
-        self.controller.set_cable(False)
-        self.reset()
-        if self.bulk_reader is not None:
-            self.bulk_reader.shutdown(cancel_futures=True)
-            self.bulk_reader = None
         try:
-            if link is not None:
-                link.close()
+            self.flush_bulk_diagnostics()
+            if USB_DIAGNOSTICS and self.controller.connected:
+                regs = self.controller.data
+                self.diag('musb_detach', devctl=_hex(regs[DEVCTL]), dma_irq=_hex(regs[DMA_INTR]),
+                          tx_irq=_hex(int.from_bytes(regs[INTRTX:INTRTX + 2], 'little')),
+                          rx_irq=_hex(int.from_bytes(regs[INTRRX:INTRRX + 2], 'little')),
+                          pending_reads=sorted(self.controller.pending_reads))
         finally:
-            if raw is not None and (link is None or raw is not link.device):
-                self.backend.dispose(raw)
+            self.bulk_metrics = {}
+            self.controller.set_cable(False)
+            self.reset()
+            if self.bulk_reader is not None:
+                self.bulk_reader.shutdown(cancel_futures=True)
+                self.bulk_reader = None
+            try:
+                if link is not None and not keep_link:
+                    link.close()
+            finally:
+                if raw is not None and (link is None or raw is not link.device):
+                    self.backend.dispose(raw)
         self.diag('handle_release', raw_address=raw_address, link_address=link_address,
-                  interface=getattr(link, 'interface_number', None))
+                  interface=getattr(link, 'interface_number', None), link_retained=keep_link)
 
     def shutdown(self):
         self.next_poll = float('inf')
@@ -187,9 +189,12 @@ class PhonePort:
         if self.link is None or self.version_packet is None:
             return None
         claimed = self.link, self.version_packet
-        self.device = self.raw = self.link = None
-        self.close_device()
         self.next_poll = float('inf')
+        try:
+            self.close_device(keep_link=True)
+        except Exception:
+            claimed[0].close()
+            raise
         return claimed
 
     def poll(self):

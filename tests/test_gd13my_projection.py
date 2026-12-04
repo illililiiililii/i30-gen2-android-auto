@@ -328,6 +328,41 @@ class Gd13myProjectionTests(unittest.TestCase):
         port.controller.set_cable.assert_called_once_with(False)
         self.assertEqual(port.next_poll, float('inf'))
         link.close.assert_not_called()
+        port.backend.dispose.assert_not_called()
+
+    def test_handoff_waits_for_reader_then_disposes_only_separate_control_handle(self):
+        port = PhonePort.__new__(PhonePort)
+        raw, link = Mock(), Mock()
+        port.raw, port.link, port.device = raw, link, Mock()
+        port.controller, port.backend = Mock(), Mock()
+        port.version_packet = VERSION_RESPONSE
+        port.bulk_reader, port.bulk_input = Mock(), Mock()
+        port.bulk_input.cancel.return_value = False
+        ordering = Mock()
+        reader = port.bulk_reader
+        ordering.attach_mock(reader.shutdown, 'shutdown')
+        ordering.attach_mock(port.backend.dispose, 'dispose')
+        with patch('gd13my_usb_pc.wait', ordering.wait):
+            self.assertEqual(port.take_projection_link(), (link, VERSION_RESPONSE))
+        self.assertEqual([item[0] for item in ordering.mock_calls], ['wait', 'shutdown', 'dispose'])
+        port.backend.dispose.assert_called_once_with(raw)
+        link.close.assert_not_called()
+        self.assertIsNone(port.take_projection_link())
+
+    def test_failed_handoff_releases_unclaimed_data_handle(self):
+        port = PhonePort.__new__(PhonePort)
+        port.link = link = Mock()
+        port.raw = raw = Mock()
+        port.controller, port.backend = Mock(), Mock()
+        port.bulk_reader = port.bulk_input = None
+        port.version_packet = VERSION_RESPONSE
+        port.flush_bulk_diagnostics = Mock(side_effect=OSError('log write failed'))
+        with self.assertRaisesRegex(OSError, 'log write failed'):
+            port.take_projection_link()
+        link.close.assert_called_once_with()
+        port.backend.dispose.assert_called_once_with(raw)
+        self.assertIsNone(port.take_projection_link())
+        self.assertEqual(port.next_poll, float('inf'))
 
     def test_version_write_timeout_reports_physical_replug_and_discards_old_response(self):
         port = PhonePort.__new__(PhonePort)
