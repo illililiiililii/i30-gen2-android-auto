@@ -159,6 +159,23 @@ static void capture_start_failure(Step failure, unsigned call)
     assert(recording && !i30_capture_release(recording));
 }
 
+static void capture_disconnect(Step failure, unsigned call)
+{
+    input = (Driver){0};
+    I30Capture *recording = i30_capture_acquire();
+    assert(recording && !i30_capture_acquire());
+    input.fail = failure;
+    input.fail_call = call;
+    assert(i30_capture_release(recording) == WAVERR_STILLPLAYING && !i30_capture_acquire());
+    assert(input.calls[OPEN] == 1);
+    if (failure == RESET)
+        assert(input.slots[2]->dwFlags & WHDR_INQUEUE);
+    else
+        assert(input.calls[RESET] == 1);
+    input.fail_call = 0;
+    assert(i30_capture_acquire() == recording && !i30_capture_release(recording));
+}
+
 int main(void)
 {
     playback_disconnect(RESET, 1);
@@ -168,15 +185,9 @@ int main(void)
     capture_start_failure(QUEUE, 2);
     capture_start_failure(START, 1);
 
-    input = (Driver){0};
-    I30Capture *recording = i30_capture_acquire();
-    assert(recording && !i30_capture_acquire());
-    input.fail = RESET;
-    input.fail_call = 1;
-    assert(i30_capture_release(recording) == WAVERR_STILLPLAYING && !i30_capture_acquire());
-    assert(input.slots[2]->dwFlags & WHDR_INQUEUE);
-    input.fail_call = 0;
-    assert(i30_capture_acquire() == recording && !i30_capture_release(recording));
+    capture_disconnect(RESET, 1);
+    capture_disconnect(UNPREPARE, 2);
+    capture_disconnect(CLOSE, 1);
 
     output = (Driver){0};
     output.fail_call = 1; /* Driver returns a non-null output even on failed open. */
