@@ -1,6 +1,13 @@
 #include "ce_aa_video.h"
 #include "ce_aa_rgb565.h"
 
+#ifdef I30_VIDEO_DDRAW_EXPERIMENT
+#ifndef I30_VIDEO_UYVY_STAGING
+#error The experimental overlay needs the existing I420 output path.
+#endif
+#include "experiments/ce_aa_uyvy_overlay.h"
+#endif
+
 #include "h264bsd_decoder.h"
 
 #include <stddef.h>
@@ -31,6 +38,9 @@ int StretchDIBits(CE_HANDLE, int, int, int, int, int, int, int, int,
 struct I30Video {
     storage_t decoder;
     unsigned picture;
+#ifdef I30_VIDEO_DDRAW_EXPERIMENT
+    I30UyvyOverlay *overlay;
+#endif
     uint16_t *frame565;       /* Reused direct-conversion frame; never written during a blit. */
     uint32_t *bgra_fallback;  /* Allocated only when GDI rejects the 16-bit DIB. */
 };
@@ -55,6 +65,9 @@ I30Video *i30_video_open(void)
     if (!video)
         return 0;
     video->picture = 0;
+#ifdef I30_VIDEO_DDRAW_EXPERIMENT
+    video->overlay = 0;
+#endif
     video->frame565 = 0;
     video->bgra_fallback = 0;
     if (h264bsdInit(&video->decoder, 1) != H264BSD_RDY) {
@@ -64,9 +77,28 @@ I30Video *i30_video_open(void)
     return video;
 }
 
+#ifdef I30_VIDEO_DDRAW_EXPERIMENT
+void i30_video_yield_overlay(I30Video *video)
+{
+    if (video)
+        i30_uyvy_overlay_yield(video->overlay);
+}
+
+void i30_video_set_overlay(I30Video *video, I30UyvyOverlay *overlay)
+{
+    if (video && video->overlay != overlay) {
+        i30_video_yield_overlay(video);
+        video->overlay = overlay;
+    }
+}
+#endif
+
 void i30_video_close(I30Video *video)
 {
     if (video) {
+#ifdef I30_VIDEO_DDRAW_EXPERIMENT
+        i30_video_yield_overlay(video);
+#endif
         h264bsdShutdown(&video->decoder);
         free(video->frame565);
         free(video->bgra_fallback);
@@ -198,6 +230,10 @@ static int paint(I30Video *video, const I30VideoTarget *target)
     if (!data)
         return 0;
 #ifdef I30_VIDEO_UYVY_STAGING
+#ifdef I30_VIDEO_DDRAW_EXPERIMENT
+    if (i30_uyvy_overlay_present(video->overlay, &geometry, data))
+        return 1;
+#endif
     if (target->present_yuv && target->present_yuv(target->context, &geometry, data))
         return 1;
 #endif
@@ -213,26 +249,36 @@ static int paint(I30Video *video, const I30VideoTarget *target)
 #endif
 }
 
+#ifdef I30_VIDEO_DDRAW_EXPERIMENT
+#define I30_VIDEO_PUSH_ERROR(video) (i30_video_yield_overlay(video), -1)
+#else
+#define I30_VIDEO_PUSH_ERROR(video) (-1)
+#endif
+
 int i30_video_push(I30Video *video, const I30VideoTarget *target, uint8_t *bytes, unsigned size)
 {
     int pictures = 0;
     unsigned stalled = 0;
     if (!video || !bytes || !size || size > I30_VIDEO_INPUT_LIMIT)
-        return -1;
+        return I30_VIDEO_PUSH_ERROR(video);
+#ifdef I30_VIDEO_DDRAW_EXPERIMENT
+    if (!target)
+        i30_video_yield_overlay(video);
+#endif
     while (size) {
         u32 used = 0;
         u32 result = h264bsdDecode(&video->decoder, bytes, size, video->picture, &used);
         if (result > H264BSD_HDRS_RDY || used > size || (!used && ++stalled > 2U))
-            return -1;
+            return I30_VIDEO_PUSH_ERROR(video);
         if (result == H264BSD_HDRS_RDY &&
             (h264bsdProfile(&video->decoder) != 66 ||
              h264bsdPicWidth(&video->decoder) > I30_VIDEO_WIDTH / 16U ||
              h264bsdPicHeight(&video->decoder) > I30_VIDEO_HEIGHT / 16U))
-            return -1;
+            return I30_VIDEO_PUSH_ERROR(video);
         if (result == H264BSD_PIC_RDY) {
             int frame = paint(video, target);
             if (frame < 0)
-                return -1;
+                return I30_VIDEO_PUSH_ERROR(video);
             pictures += frame;
             ++video->picture;
         }

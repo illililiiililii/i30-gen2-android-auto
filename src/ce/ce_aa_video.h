@@ -22,6 +22,14 @@ typedef struct I30VideoTarget {
 #endif
 } I30VideoTarget;
 
+#ifdef I30_VIDEO_DDRAW_EXPERIMENT
+struct I30UyvyOverlay;
+/* Explicit per-stream opt-in. The caller owns the overlay until deselection
+ * or stream close. Yield immediately from any explicit loss-of-focus event. */
+void i30_video_set_overlay(I30Video *video, struct I30UyvyOverlay *overlay);
+void i30_video_yield_overlay(I30Video *video);
+#endif
+
 I30Video *i30_video_open(void);
 void i30_video_close(I30Video *video);
 

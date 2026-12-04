@@ -19,10 +19,19 @@
 - **복원과 설치 전 조건:** 같은 HW 리비전·부품 번호·순정 버전과 공식 복원 세트를 대조한다. .061 순정 APP 헤더/압축 볼륨 및 매니페스트를 오프라인 보관한다. 실제 설치 판단에는 APP 이외 영역 미기록, 독립적인 공식 USB/SD 복구(순정 APP 부팅 불가 포함), 설정·지도 백업/복원 및 전원 중단 복구, 별도 사용자 승인에 대한 근거가 필요하다. 모두 실기 미확인이다. [복원 안전 조건](docs/safety/PHASE6_BRICK_RISK_ASSESSMENT.md)
 - **다음 P0:** 최종 후보의 `replug`을 새 출력 경로에서 재현한다. `final-replug/virtual-phone.json`의 `cycles[0].touches`에서 첫 드래그 중 (550,350) 이동점 전에 (250,170)에서 UP→DOWN이 들어온 지점부터 입력 큐·ACK 타임라인을 단일 `integration`과 대조한다. 원인은 미확인이다. 통합 회귀 후 공식 복구 조건 및 보호 영역 근거를 검토한다. 실폰 인증·앱 종료·장시간 음성·실차 카메라 우선권은 승인된 후속 시험으로 남긴다.
 
-## P1 하드웨어 가속 준비
+## P1 하드웨어 가속
 
-- P0 우선. 순정 DMB 연구에서 DSP H.264 및 DirectDraw UYVY 계약을 확인했다. 기존 ARM 시험은 UYVY 메모리 스테이징과 BGRA 폴백을 대조했다. 실제 DSP·오버레이 동작과 800×480 30 FPS는 미확인이다.
-- 기존 `ce_aa_projection.c`는 H.264를 `i30_video_push`로 전달하고, `ce_aa_video.c`는 h264bsd 및 GDI 출력을 사용한다. `ce_aa_video_probe.c`의 UYVY 스테이징은 메모리 대상이다. 독립 DSP와 DirectDraw 진단 구현은 보류했다. P0 이후 기존 ARM 표본과 Antigravity DSP/DirectDraw 호출 계약으로 두 진단을 준비하고 APP 배치에서 제외한다. 표준 고정 입력으로 초기화·실패·종료 자원 회수, UYVY 색상·피치·표면 복구 및 카메라 선점을 확인한 뒤 해상도와 속도를 올린다. 실기 검증 전 기본 비활성화 상태와 소프트웨어 폴백·순정 기능을 유지한다. [Antigravity 인계](docs/Antigravity-search/hardware-acceleration/06_CODEX_HANDOFF.md) · [기존 가속 인계](docs/hardware/hardware-acceleration/FINAL_HANDOFF.md)
+- 고정 ARM 실험은 `src/ce/experiments/`에 있다. `ce_dsp_h264_probe.c`는 DSP 요청 크기, 슬롯, 입력 범위, 오류별 정리 순서를 모의 실행한다. `ce_ddraw_uyvy_probe.c`는 UYVY 화소, 피치·용량 거부, 표면 손실 복구, 반환 및 점유 전환을 모의 실행한다. 진단 PE에는 실기 `VID1:`·DirectDraw 호출이 없다.
+- 영상 코어는 실험 매크로와 스트림별 `i30_video_set_overlay` 호출을 모두 사용한 경우에 UYVY 출력을 선택한다. 기존 h264bsd가 디코딩하고, 모의 오버레이 불가 시 같은 프레임을 BGRA/GDI로 출력한다. 점유가 없으면 표시를 거부하며 입력 중 표시권 상실, 디코드 오류, 명시적 반환과 종료에서 표면을 해제한다. 실험 빌드는 기존 AA 배포 또는 APP 빌드에 연결하지 않았다. [순정 가속 연구](docs/Antigravity-search/hardware-acceleration/06_CODEX_HANDOFF.md) · [가속 인계](docs/hardware/hardware-acceleration/FINAL_HANDOFF.md)
+- 2026-12-04 ARM/Unicorn 검증에서 DSP 32개 수명주기·2개 입력 경계, DirectDraw 36개 수명주기 시험을 통과했고 추적 자원 잔류는 0이었다. 320×240, 480×272, 640×360, 800×480 합성 30fps 입력을 해상도별 30프레임씩 BGRA·모의 UYVY·강제 GDI 경로에 공급해 프레임 수, 픽셀 및 UYVY 패딩을 대조했다. 전체 Python 단위 시험 150개 통과·1개 건너뜀. 실험 옵션을 끈 ARM BGRA 프로브는 동일 빌드 조건에서 이전 커밋과 바이트 단위로 일치했다. 실행 파일, `report.json`과 `baseline-parity.txt`는 로컬 `build/p1-accel-20261204-final/`에 있다.
+- 다음 재개 지점은 승인된 시험에서 DSP 출력 버퍼의 소유권·완료·동기화 및 실제 CE DirectDraw 표면 수명과 지도·DMB·후방카메라 우선권을 확인하는 것이다. 실기 제공자 구현과 DSP 디코더 전환은 이 계약이 확인된 뒤 진행한다. 800×480 30 FPS 실측과 CPU 절감은 미확인이다.
+
+재현은 프로젝트 루트에서 실행한다. 출력 경로는 매 실행 새 디렉터리를 지정한다.
+
+```powershell
+$cc = "$env:LOCALAPPDATA/i30-phase5-tools/arm-gnu-14.2/bin/arm-none-eabi-gcc.exe"
+python tools/verify_gd13my_accel.py --compiler $cc --h264-source build/ce-video-dependency/h264bsd --output build/p1-accel-replay --frames 30
+```
 
 ## 필요한 파일만 열기
 

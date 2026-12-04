@@ -2,6 +2,9 @@
 
 #ifdef I30_VIDEO_UYVY_STAGING
 #include "ce_aa_uyvy.h"
+#ifdef I30_VIDEO_DDRAW_EXPERIMENT
+#include "experiments/ce_aa_overlay_mock.h"
+#endif
 #endif
 
 CE_HANDLE GetDC(CE_HANDLE window);
@@ -19,7 +22,7 @@ static void end_paint(void *context, CE_HANDLE dc)
     ReleaseDC(0, dc);
 }
 
-#ifdef I30_VIDEO_UYVY_STAGING
+#if defined(I30_VIDEO_UYVY_STAGING) && !defined(I30_VIDEO_DDRAW_EXPERIMENT)
 enum { UYVY_PITCH = I30_VIDEO_WIDTH * 2 + 32, UYVY_BYTES = UYVY_PITCH * I30_VIDEO_HEIGHT };
 
 typedef struct UyvyStage {
@@ -51,7 +54,19 @@ void i30_ce_entry(void)
             ReadFile(file, &trailing, 1, &surplus, 0) && !surplus) {
             I30Video *video = i30_video_open();
             if (video) {
-#ifdef I30_VIDEO_UYVY_STAGING
+#ifdef I30_VIDEO_DDRAW_EXPERIMENT
+                I30OverlayMock mock = {0};
+                I30UyvyOverlay overlay = {&i30_overlay_mock_ops, &mock, 0, 0};
+                const I30VideoTarget target = {0, begin_paint, end_paint, 0};
+                i30_video_set_overlay(video, &overlay);
+                painted = i30_video_push(video, &target, bytes, length) > 0;
+                const uint8_t drain[] = {0, 0, 1, 9, 0xf0};
+                for (unsigned i = 0; i < sizeof(drain); ++i)
+                    bytes[i] = drain[i];
+                i30_video_push(video, 0, bytes, sizeof(drain));
+                painted = painted && !mock.pixels && !mock.errors && mock.opens == mock.closes;
+                i30_video_set_overlay(video, 0);
+#elif defined(I30_VIDEO_UYVY_STAGING)
                 UyvyStage stage = {HeapAlloc(heap, 0, UYVY_BYTES), 0};
                 const I30VideoTarget target = {&stage, begin_paint, end_paint, stage_uyvy};
                 painted = i30_video_push(video, &target, bytes, length) > 0;
