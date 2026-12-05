@@ -168,7 +168,7 @@ def bridge_timeout_case(pe):
         machine.reg_write(UC_ARM_REG_R0, result)
         machine.reg_write(UC_ARM_REG_PC, machine.reg_read(UC_ARM_REG_LR))
 
-    cpu.hook_add(UC_HOOK_CODE, hook)
+    timeout_hook = cpu.hook_add(UC_HOOK_CODE, hook)
     for opcode, expected in ((0x0803, ['submit', 'wait_timeout']),
                              (0x0803, []),
                              (0x0A00, ['submit', 'wait_timeout'])):
@@ -183,7 +183,43 @@ def bridge_timeout_case(pe):
         assert (cpu.reg_read(UC_ARM_REG_PC), cpu.reg_read(UC_ARM_REG_R0)) == (FRAME + 0x100, 0)
         assert (word(gate), word(context + 0x548), word(written)) == (1, 0, 0)
         assert trace == expected, (opcode, trace)
-    return ['decode_wait_timeout', 'next_decode_blocked', 'version_query_reaches_transport']
+    cpu.hook_del(timeout_hook)
+    return {
+        'timeout': ['decode_wait_timeout', 'next_decode_blocked', 'version_query_reaches_transport'],
+        'reload': [bridge_reload_case(cpu, result) for result in (0, 2)],
+    }
+
+
+def bridge_reload_case(cpu, successful_attempt):
+    steps = {
+        0x1025784C: 'reset', 0x10257530: 'load', 0x10257200: 'mmu',
+        0x10256E68: 'configure', 0x102575E8: 'boot_handshake',
+    }
+    trace = []
+
+    def hook(machine, address, size, _):
+        result = 0
+        if address in steps:
+            trace.append(steps[address])
+            if address == 0x102575E8:
+                result = int(trace.count('boot_handshake') == successful_attempt)
+        elif address != 0x10258B40:
+            return
+        machine.reg_write(UC_ARM_REG_R0, result)
+        machine.reg_write(UC_ARM_REG_PC, machine.reg_read(UC_ARM_REG_LR))
+
+    cpu.reg_write(UC_ARM_REG_R0, 0x10254410)
+    cpu.reg_write(UC_ARM_REG_SP, FRAME)
+    cpu.reg_write(UC_ARM_REG_LR, FRAME + 0x100)
+    handle = cpu.hook_add(UC_HOOK_CODE, hook)
+    cpu.emu_start(0x102578F4, FRAME + 0x100, count=500)
+    cpu.hook_del(handle)
+    result = cpu.reg_read(UC_ARM_REG_R0)
+    assert cpu.reg_read(UC_ARM_REG_PC) == FRAME + 0x100
+    assert result == int(successful_attempt != 0)
+    assert trace == list(steps.values()) * (successful_attempt or 3), trace
+    return {'simulated_success_on': successful_attempt or None,
+            'attempts': trace.count('boot_handshake'), 'result': result}
 
 
 def main():
