@@ -536,12 +536,44 @@ class GearheadStartupPhone(StreamingPhone):
                 self.send(self.SETUP, b'\x08\x01', channel=self.MIC)
 
 
+PROJECTION_SAMPLE_POINTS = ((400, 240), (200, 120), (600, 360))
+
+
+def sample_uyvy_overlay(display, read_ram, contains_ram):
+    """Sample the unscaled, full-screen OMAP3 UYVY plane used by this test."""
+    size = ((480 - 1) << 16) | (800 - 1)
+    for plane in (0x14c, 0xbc):  # VID2 and VID1, relative to DISPC.
+        base, position, output, attributes, row_inc, pixel_inc, picture = (
+            display.reg(plane + off) for off in (0, 8, 12, 16, 28, 32, 40))
+        if (attributes & 0x1f != 0x17 or position or output != size or picture != size or
+                pixel_inc != 1 or not 1 <= row_inc <= 16384):
+            continue
+        stride = 1600 + row_inc - 1
+        if not base or not contains_ram(base, stride * 479 + 1600):
+            continue
+        colors = []
+        for x, y in PROJECTION_SAMPLE_POINTS:
+            u, luma, v, _ = read_ram(base + y * stride + x * 2, 4)
+            c, d, e = luma - 16, u - 128, v - 128
+            colors.append([max(0, min(255, (value + 128) >> 8)) for value in
+                           (298 * c + 409 * e, 298 * c - 100 * d - 208 * e, 298 * c + 516 * d)])
+        return {'plane': hex(plane), 'base': hex(base), 'stride': stride, 'rgb': colors}
+    return None
+
+
 class GuestVideoRun(WindowedRun):
     pixels = None
     reference_rgb = None
     lcd_mean_error = None
+    capture_ddraw = False
+    ddraw_sample = None
 
     def projection_pixels(self):
+        if self.capture_ddraw:
+            sample = sample_uyvy_overlay(self.display, self.cpu.mem_read, self.contains_ram)
+            if sample is not None:
+                self.ddraw_sample = sample
+                return sample['rgb']
         layout, _ = self.display.layout(self.display.active, self.contains_ram)
         if layout is None:
             return None
@@ -549,7 +581,7 @@ class GuestVideoRun(WindowedRun):
         if (width, height) != (800, 480):
             return None
         colors = []
-        for x, y in ((400, 240), (200, 120), (600, 360)):
+        for x, y in PROJECTION_SAMPLE_POINTS:
             address = base + y * stride + x * 2
             color, = struct.unpack('<H', self.cpu.mem_read(address, 2))
             colors.append(list(RGB565[color]))
@@ -1095,6 +1127,17 @@ def verify(args):
         print(json.dumps({'stage': 'harness-started', 'host_monotonic': monotonic()}), file=log)
     manifest = json.loads(args.manifest.read_text(encoding='utf-8-sig'))
     candidate = load_ce_candidate(args.ce_build) if args.ce_build else {}
+    if args.ce_ddraw_provider:
+        from build_ce_sdk_probes import audit
+        from inspect_ce_pe import ROM_EVIDENCE
+
+        provider = args.ce_ddraw_provider / 'i30ddraw.dll'
+        manifest_provider = json.loads((args.ce_ddraw_provider / 'abi.json').read_text(encoding='utf-8'))
+        audited = audit(provider, 'ddraw-output', ROM_EVIDENCE)
+        data = provider.read_bytes()
+        if audited != manifest_provider['ddraw-output'] or sha256(data).hexdigest() != audited['sha256']:
+            raise ValueError('DirectDraw provider differs from the ROM-audited SDK build')
+        candidate[provider.name] = data
     image = read_lcd_image(str(args.frame_image)) if args.frame_image else None
     kernel.VIRTUAL_CPU_UNITS_PER_SECOND = round(args.boot_clock_mhz * 1_000_000)
     with (TemporaryDirectory(prefix='gd13my-virtual-phone-', dir=args.output.parent) as staging,
@@ -1111,7 +1154,8 @@ def verify(args):
                 files.writebytes('/Application/uComH_New.exe', startup)
             navi = '/Application/NAVI/'
             for name, data in candidate.items():
-                files.remove(navi + name)
+                if name != 'i30ddraw.dll' or files.exists(navi + name):
+                    files.remove(navi + name)
                 files.writebytes(navi + name, data)
             # The virtual phone owns a short-lived test CA. Populate the AARE
             # credential names in this disposable image copy so its client
@@ -1175,6 +1219,7 @@ def verify(args):
                             if args.stream_frames else {}),
                          **({'display_mode': 2, 'assist_navi_start': True, 'assist_touch_calibration': True}
                             if native_navigation else {}))
+            run.capture_ddraw = bool(args.ce_ddraw_provider)
             if args.host_filetime:
                 from gd13my_guest_clock import install_test_filetime
                 utc_calls = install_test_filetime(run)
@@ -1206,6 +1251,9 @@ def verify(args):
             ui_phone = getattr(run, 'phone_port', phone)
             if candidate:
                 status['ce_candidate_sha256'] = {name: sha256(data).hexdigest() for name, data in candidate.items()}
+            if args.ce_ddraw_provider:
+                status['ddraw_overlay_sample'] = run.ddraw_sample
+                status['ddraw_presented'] = b'i30 CE DirectDraw UYVY output presented.' in run.uart.output
             if args.host_filetime:
                 status['host_filetime_api_hit'] = bool(utc_calls)
             if args.expect_night_sensor:
@@ -1346,6 +1394,7 @@ def main():
     parser.add_argument('--image', type=Path, required=True)
     parser.add_argument('--manifest', type=Path, required=True)
     parser.add_argument('--ce-build', type=Path, help='Overlay a ROM-audited build on the disposable test copy')
+    parser.add_argument('--ce-ddraw-provider', type=Path, help='Add the audited SDK provider to the disposable image')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--rom', type=Path, default=kernel.ROM_PATH)
     parser.add_argument('--compiler', type=Path, required=True)
@@ -1400,6 +1449,8 @@ def main():
                         help='Provide host UTC through the emulated FILETIME API without modifying APP members')
     parser.add_argument('--boot-clock-mhz', type=float, default=4.5)
     args = parser.parse_args()
+    if args.ce_ddraw_provider and (not args.ce_build or not (args.native_menu or args.native_auto)):
+        parser.error('--ce-ddraw-provider requires an audited CE build and native projection window')
     if args.peer_video_stop and (not args.native_menu or args.stream_frames or args.startup_fault or
                                  args.drop_after_discovery or args.replug_after_frame or args.stall_bulk_out):
         parser.error('--peer-video-stop requires standalone --native-menu')

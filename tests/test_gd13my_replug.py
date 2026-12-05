@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from verify_gd13my_virtual_phone import (
     DISPLAY_RELEASED, GUEST_TICKS_PER_SECOND, NativeIntegrationRun, NativeMenuVideoRun, load_ce_candidate,
+    sample_uyvy_overlay,
 )
 
 
@@ -45,6 +46,18 @@ class ReplugTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'failed hash'):
                     load_ce_candidate(folder)
                 inspect.assert_not_called()
+
+    def test_ddraw_sample_uses_the_padded_uyvy_plane(self):
+        base, stride = 0x81000000, 1632
+        size = 479 << 16 | 799
+        registers = {0x14c: base, 0x158: size, 0x15c: 0x217, 0x168: 33, 0x16c: 1, 0x174: size}
+        display = SimpleNamespace(reg=lambda offset: registers.get(offset, 0))
+        read = Mock(return_value=bytes((90, 81, 240, 81)))
+        result = sample_uyvy_overlay(display, read, lambda address, span: address == base and span < 800_000)
+        self.assertEqual(result['stride'], stride)
+        self.assertEqual(result['rgb'], [[255, 0, 0]] * 3)
+        read.assert_any_call(base + 240 * stride + 400 * 2, 4)
+        self.assertIsNone(sample_uyvy_overlay(display, read, lambda *_: False))
 
     def test_touch_order_detects_a_split_drag(self):
         stream = [
