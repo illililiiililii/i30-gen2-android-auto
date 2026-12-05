@@ -503,6 +503,26 @@ class KernelRun:
                 'most_read_registers': [[hx(address), count] for address, count in read_counts.most_common(5)]}
 
 
+def trace_oal_attribute_callback(cpu):
+    """Capture .061's OAL callback registration before the guest stores it."""
+    registration = 0x8400BE98
+    trace = {}
+
+    def capture(machine, address, _size, _data):
+        code = translate(machine, address)
+        if not code or code.physical is None or word(machine, code.physical) != 0xE5830000:
+            return
+        table = machine.reg_read(UC_ARM_REG_R0)
+        slot = translate(machine, table + 0x4C)
+        target = word(machine, slot.physical) if slot and slot.physical is not None else None
+        trace.update(pc=hx(address), ttbr0=hx(cp15(machine, 2)), table=hx(table),
+                     slot=slot.report() if slot else None, target=hx(target) if target is not None else None)
+        machine.emu_stop()
+
+    cpu.hook_add(UC_HOOK_CODE, capture, begin=registration, end=registration)
+    return trace
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', type=Path, default=ROM_PATH)
@@ -519,6 +539,8 @@ def main():
     parser.add_argument('--virtual-timer', action='store_true', help='Advance GPTIMER1 with a deterministic CPU block clock')
     parser.add_argument('--timer-irq', action='store_true', help='Deliver modeled GPTIMER1 and I2C interrupts through INTC')
     parser.add_argument('--boot-trace', action='store_true', help='Trace ROM-verified Device Manager and startup API calls')
+    parser.add_argument('--trace-oal-attributes', action='store_true',
+                        help='Observe the .061 OAL memory-attributes callback pointer during early boot')
     parser.add_argument('--instructions', type=int, default=3_500_000)
     parser.add_argument('--seconds', type=int, default=6)
     args = parser.parse_args()
@@ -542,7 +564,11 @@ def main():
                         empty_mmc=args.empty_mmc, virtual_timer=args.virtual_timer, card=card, slot=args.mmc_slot,
                         display=args.frame is not None, timer_irq=args.timer_irq, boot_trace=args.boot_trace,
                         omap_public_rom=args.omap_public_rom.read_bytes() if args.omap_public_rom else None)
+        if args.trace_oal_attributes:
+            attributes = trace_oal_attribute_callback(run.cpu)
         report = run.run(instructions=args.instructions, seconds=args.seconds)
+        if args.trace_oal_attributes:
+            report['oal_attributes'] = attributes or None
         if args.frame:
             report['frame'] = run.capture_frame(args.frame)
     print(json.dumps(report, indent=2))
