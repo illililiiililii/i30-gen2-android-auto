@@ -12,9 +12,9 @@ $manifest = Get-Content -LiteralPath (Join-Path $reference 'image.json') -Raw | 
 $images = @(Get-ChildItem -LiteralPath $reference -Filter '*.img' -File)
 if ($images.Count -ne 1) { throw 'Expected one recovered physical-phone reference image.' }
 $image = $images[0].FullName
-$disk = Join-Path $env:LOCALAPPDATA 'i30-gd13my/codex-auth-map-cache/gd13my-media-v2.img'
+$disk = Join-Path $recovery 'media/gd13my-media-v2.img'
 if (!(Test-Path -LiteralPath $disk -PathType Leaf)) {
-    $disk = Join-Path $recovery 'media/gd13my-media-v2.img'
+    $disk = Join-Path $env:LOCALAPPDATA 'i30-gd13my/codex-auth-map-cache/gd13my-media-v2.img'
 }
 $python = Join-Path $env:LOCALAPPDATA 'i30-phase2-venv/Scripts/python.exe'
 $libusb = Join-Path $env:LOCALAPPDATA 'i30-phase2-tools/libusb/MinGW64/dll/libusb-1.0.dll'
@@ -31,7 +31,7 @@ if ($manifest.image_sha256 -ne $expectedImage -or !$manifest.compact_diska -or
     (Get-FileHash -LiteralPath $disk).Hash -ne $expectedDisk) {
     throw 'The recovered reference or its DiskA configuration differs from the recorded bench set.'
 }
-& $python -c 'import ctypes, pyfatfs, tkinter, unicorn, usb; ctypes.WinDLL(__import__("sys").argv[1])' $libusb
+& $python -c 'import ctypes, pyfatfs, sys, tkinter, unicorn, usb; ctypes.WinDLL(sys.argv[1])' $libusb
 if ($LASTEXITCODE -ne 0) { throw 'Python and libusb preflight failed.' }
 Write-Output 'Recovered physical-phone emulator inputs verified.'
 if (!$Launch) { return }
