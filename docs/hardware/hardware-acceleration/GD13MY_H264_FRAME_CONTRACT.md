@@ -51,6 +51,10 @@
 
 `DisplayInit` RVA `0x38c0–0x38e0`은 호출자로부터 키 경로를 받으며, NULL이면 `System\GDI\Drivers`를 사용한다. 레지스트리 설정을 쓰는 출력 베이스는 RVA `0x3e978`이다. 테이블 첫 엔트리 `0x1230`은 `SurfaceMgr` DWORD를 오프셋 `+0x18`로 읽어 RVA `0x3e990`을 채우며, 엔트리의 기본값은 **1**이다. 따라서 ROM 슬롯의 초기 0과 레지스트리 로더의 기본값은 별개다. .061 ROM `default.hv`의 `0x223d2`에 `SurfaceMgr` UTF-16LE 이름과 4바이트 DWORD 값 **0**이 있다. 이 ROM 설정을 적용하면 `0x6ec8–0x6f1c`가 공급자 0을 생성한다. 실기 영속 하이브의 덮어쓰기 및 호출자가 넘긴 별도 키는 관측하지 않았다.
 
+#### `VirtualSetAttributes` 이후 PTE
+
+`COREDLL!VirtualSetAttributes` RVA `0x176e4`는 현재 프로세스 핸들 `0x42`로 PSL `0xf101f7f4`를 호출한다. .061 `kernel.dll`의 `PROC` API 레코드 RVA `0x1b70`과 메서드 테이블 `0x19f0`에서 슬롯 3은 `0x101e8`이다. `0x102c0`이 페이지 순회 도우미를 호출하고, 콜백 `0x101ac`은 `0x101cc–0x101d8`에서 각 PTE를 `(old & ~mask) | (flags & mask)`로 다시 쓴다. `ddi` 호출의 `flags=mask=8`은 ARM 작은 페이지 PTE의 **C 비트(bit 3)를 세우고 B 비트(bit 2)는 보존**한다. 따라서 공급자 0 풀의 매핑 변경이 성공하면 최종 PTE는 캐시 가능하다. B가 0이면 write-through, 1이면 write-back이다. 초기 `VirtualCopy`의 실제 B 비트와 DMB 프로세스가 받은 최종 표면 VA의 페이지 테이블은 아직 대조하지 않았다. [ARM926EJ-S MMU 및 캐시 레지스터](https://support.arm.com/documentation/ddi0198/e)
+
 ## P2. 독립 ARM 테스트 골격
 
 `src/ce/experiments/ce_dsp_frame_lease.*`는 요청 번호마다 응답, 입력 반환, DMA 픽셀 완료, CPU 가시성 및 출력 없음 통지를 받는다. 응답·픽셀 완료·CPU 가시성을 확인한 뒤 I420 치수와 바이트 수를 검사해 동기식 DirectDraw 콜백을 시도하고, 실패하면 GDI 콜백을 쓴다. 입력은 응답과 입력 반환이 확인되면 재사용할 수 있다. 타임아웃처럼 완료를 증명할 수 없는 요청은 격리하며 공급자가 해당 버퍼에 대한 모든 접근 종료를 증명해야 새 요청을 받을 수 있다. WinCE ARM PE 시험에서 조기 표시 차단, 이전 요청 번호 거부, 출력 없음, 오류 후 격리와 표시 폴백을 검증했다. 기존 Android Auto 및 DirectDraw 경로와의 링크는 없다.
