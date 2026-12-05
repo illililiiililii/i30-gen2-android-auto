@@ -11,6 +11,7 @@
 - [통합·실폰 시험 검증 기록](testing/INTEGRATED_REAL_PHONE_TEST_VERIFICATION.md) — P0~P4 근거와 PASS/FAIL/NOT RUN 분류
 - [통합·실폰 시험 체크리스트](testing/INTEGRATED_REAL_PHONE_TEST_CHECKLIST.md) — 재진입·승인 경계
 - [Google Android Auto 실폰 기준·후보 비교와 독립 진단](testing/GD13MY_PHYSICAL_INTEGRATION_AA35886.md)
+- [CE DirectDraw UYVY 출력과 네 영상 경로](hardware/hardware-acceleration/CE_DDRAW_OUTPUT.md)
 - [v8 실폰 USB 재연결 시험](testing/AARE_PHYSICAL_USB_RECOVERY.md)
 - [순정 지도 리소스·영상 출력 조사](testing/AARE_STOCK_RESOURCE_BASELINE.md)
 - [TLS 자격 증명 분리 Phase 1 상태와 Phase 2 인계](testing/TLS_CREDENTIAL_REFACTOR_STATUS.md)

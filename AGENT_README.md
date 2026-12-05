@@ -2,6 +2,13 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-05 D: CE DirectDraw UYVY 출력
+
+- 실험 옵션 `--directdraw-output`은 h264bsd의 I420을 CE 네이티브 투사 창으로 보낸다. CE SDK로 링크한 `i30ddraw.dll`이 UYVY 비디오 메모리 표면을 관리한다. 기본 h264bsd + GDI와 기존 선택형 NEON은 유지했다. 표면·표시권 확보가 실패하면 GDI로 이어간다. 코드 기준은 `ded0d6d`다.
+- 실제 ARM PE는 `build/ddraw-integration-ce-r2/`, SDK 출력 DLL 및 9개 ARM 호출 대역 검증은 `build/ddraw-sdk-provider-final/`에 있다. 가속 OFF 빌드 `build/ddraw-baseline-ce/`의 세 바이너리는 `build/integration-ce/`와 해시가 일치했다.
+- WinCE 가상폰 시험 `build/ddraw-win-ce-scanout/virtual-phone.json`은 직접 UYVY VID2 면의 적색·녹색, 영상 ACK 14, 터치 순서, 모의 후방카메라 선점·복귀 및 순정 메뉴 반환을 통과했다(`2c4df37`). DLL을 뺀 GDI 폴백은 기존 12 MHz 게스트 USB 클록으로 동일 항목을 통과했다(`build/ddraw-win-ce-fallback-12mhz/virtual-phone.json`). 64 MHz 폴백 시험의 중앙 탭 중복은 별도 기록에 남겼다. Python 92개가 통과했다. 실제 차량 색상·FPS·CPU·후방카메라 연동은 미검증이다.
+- 실기 단계는 독립 320×240 DirectDraw 진단과 DSP 장치 등록 조회부터 시작한다. DSP H.264 동작, 버퍼 소유권·완료, 캐시 및 오류 뒤 정리 규약이 확인되기 전에는 DSP 두 출력 조합을 활성화하지 않는다. 실폰과 인증 이슈는 아래 인계에 남긴다. [구성·재현·실기 독립 진단](docs/hardware/hardware-acceleration/CE_DDRAW_OUTPUT.md)
+
 ## 2026-12-05 D: 실폰 비교 및 독립 진단 준비
 
 - `aa35886`의 WinCE 빌드를 `build/phone-candidate-aa35886/candidate.img`로 분리했다(`d54e0d7`). 이미지 전체 SHA-256과 FAT 129개 파일을 대조해 CE 바이너리 세 개만 교체했음을 확인했다. `tools/prepare_gd13my_phone_retest.ps1`는 기본값으로 기존 실폰 기준 이미지를, `-Candidate build/phone-candidate-aa35886`에서 후보를 열며 각 실행은 새 상태 DB를 사용한다.
