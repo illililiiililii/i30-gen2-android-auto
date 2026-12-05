@@ -40,6 +40,8 @@
 - `videodev` `0x1000b1fc–0x1000b214`는 `Lock`에서 받은 목적지 VA(`+0x2c`)와 입력 VA(`+0x20`)를 각각 `0x1000a8f8`로 전달한다. `0x1000a92c → 0x1000e164 → IAT 0x1000f040`은 순정 COREDLL ordinal 1161 `LockPages`다. 도우미는 전역 페이지 크기와 옵션 `2`를 전달하고, 첫 PFN을 전역 시프트 값만큼 옮겨 VA의 페이지 내 오프셋을 더한다. 호출 성공값이나 표면 전체의 물리 연속성을 이 도우미에서 검사하는 경로는 보이지 않는다. `0x10009af8`이 변환 결과를 DSP 전송 버퍼 `+0x04`(출력), `+0x0c`(입력)에 기록한다.
 - 순정 COREDLL export와 대조한 `GDDTDMB.exe`, `videodev.dll`, `dsp_bridge.dll`의 직접 import에는 `CacheRangeFlush`(1765) 및 `CacheSync`(577)가 없다. 표면 매핑 정책과 DirectDraw HAL 내부 또는 동적·간접 호출 여부는 별도 확인이 필요하다.
 - `videodev!0x1000d7a0`의 별도 버퍼 할당은 페이지 경계로 정렬한 물리 주소로 `VirtualCopyEx`를 호출한다. `0x1000d884–0x1000d8a4 → 0x1000e1c4 → IAT 0x1000f058`에서 물리 주소를 8비트 우측 시프트하고 보호 플래그 `0x604`를 넘긴다. 로컬 CE6 SDK `winnt.h`에서 이는 `PAGE_READWRITE | PAGE_NOCACHE | PAGE_PHYSICAL`이다. 위 DMB 표면 주소 변환은 `LockPages` 경로이므로 이 할당의 보호 플래그를 DirectDraw 표면에 적용할 근거는 아직 없다. [CE 물리 주소와 VirtualCopy 플래그](https://learn.microsoft.com/en-us/previous-versions/windows/embedded/ms891349%28v%3Dmsdn.10%29)
+- .061 ROM `ddi.dll`(base `0xc08e0000`)에도 비캐시 물리 매핑이 있다. RVA `0xfcdc → 0x2d0f8 → IAT 0x310c0`에서 `VirtualCopy`에 물리 주소 `>>8`과 `0x604`를 전달한다. 같은 코드의 RVA `0xfd18 → 0x2d0e8 → IAT 0x310bc`는 조건부 `VirtualSetAttributes` 호출이다. 이 메모리 객체가 DMB의 overlay `lpSurface`와 같은지는 미확인이다.
+- `ddi.dll`의 `CacheRangeFlush` thunk는 RVA `0x2d1c8`, IAT는 `0x310f4`다. ARM 직접 호출의 쌍은 `0x243a4/0x243d8`, `0x24668/0x24698`, `0x246c4/0x246f4`, `0x24748/0x24778`, `0x25768/0x25798`이다. 각 쌍은 동일한 포인터에 길이 `0x1000`, 플래그 `2`와 `4`를 각각 넘긴다. 포인터의 용도와 DMB 표면과의 연결은 미확인이다. 재개 시 `ddi.dll`의 DirectDraw Lock/Unlock 콜백에서 이 호출자들과 `0xfcdc` 매핑 객체까지 연결한다. 현재 DMB에서 확인된 표시 인계 시점은 정상 응답 뒤 `Unlock`이며, CPU 픽셀 읽기와 실제 scanout 완료 시점은 미확인이다.
 
 ## P2. 독립 ARM 테스트 골격
 
