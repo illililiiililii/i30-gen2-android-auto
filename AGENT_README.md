@@ -2,6 +2,13 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-05 D: 실폰 비교 및 독립 진단 준비
+
+- `aa35886`의 WinCE 빌드를 `build/phone-candidate-aa35886/candidate.img`로 분리했다(`d54e0d7`). 이미지 전체 SHA-256과 FAT 129개 파일을 대조해 CE 바이너리 세 개만 교체했음을 확인했다. `tools/prepare_gd13my_phone_retest.ps1`는 기본값으로 기존 실폰 기준 이미지를, `-Candidate build/phone-candidate-aa35886`에서 후보를 열며 각 실행은 새 상태 DB를 사용한다.
+- 기존 실폰 기준의 두 번째 게스트 시작에서 USB AOA, AAP 1.7, TLS 1.2, 서비스 탐색과 첫 화면을 확인했다. 로그는 `build/phone-retest-20261205-104354-276/`의 `gd13my-window-20261205-104540-185036.*`이다. 케이블을 뺀 뒤 호스트 USB 핸들 반환을 확인하고 후보로 전환했다.
+- Google Android Auto의 최신 후보는 USB 재열거와 AAP 1.7에 성공했다. 현재 등록된 피어 핀과 다른 단말 인증서가 제시되어 TLS 오류 62에서 중단됐다. 후보 첫 프레임·앱 전환·30분 안정성은 여기서 막혔다. 기준 이미지는 별도의 기존 로컬 인증 진단 프로필을 사용했다. 후보 인증 정책은 유지한다. 후보 로그는 `build/phone-retest-candidate-20261205-104814-352/`다.
+- DirectDraw·DSP CE6 ARM 진단은 해시를 대조해 `build/phone-physical-diagnostics-aa35886/`에 분리했다. .061 공식 APP 배포 원본 및 검증된 무부팅 복구 절차는 미확보다. [실폰 절차 · 측정 범위 · 순정 단말 독립 진단](docs/testing/GD13MY_PHYSICAL_INTEGRATION_AA35886.md)
+
 ## 2026-12-05 D: 통합 개발 및 WinCE 시험
 
 - `4d36a5e`에서 시작했다. 기존 C: 캐시의 .061 ROM, 순정 GDdNavi, ROM export, 복구 APP 및 지도 이미지, 실폰 기준 이미지를 D:의 `firmware/extracted/GD13MY/`, `research/evidence/phase1-rom.json`, `build/recovery/`로 복사하고 각 SHA-256을 대조했다. 순정 디스크 첫 파티션 사본 `build/recovery/media/stock-diska.img`에서는 내비 실행 파일 해시가 순정 입력과 일치하며 AA 구성 요소 세 개가 없음을 확인했다. 기존 ARM GCC, Python, BearSSL, h264bsd, libusb는 C: 설치를 그대로 재사용하고 신규 대용량 자료와 임시 빌드 파일은 D:에 둔다.
