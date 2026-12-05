@@ -2,6 +2,12 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-05 순정 H.264 픽셀 완료와 버퍼 반환
+
+- `f2604fb`에서 순정 프레임 처리·소비량 반환, EDMA PaRAM 설정, 완료 비트와 추가 하드웨어 상태 폴링을 추적했다. 선정된 픽셀 전송 분기는 두 대기를 거친 뒤 DSP 응답을 보낸다. ARM CPU의 픽셀 가시성과 타임아웃 뒤 DMA 정지는 미확인이다.
+- 순정 DMB의 UYVY 표면 생성, pitch·입출력 주소 전달 및 입력 큐 반환을 연결했다. 순정 ARM 구간을 API 대역으로 실행해 정상 응답 뒤 `Unlock`, `0x80004001`에서 정상 `Unlock` 앞 오류 분기를 확인했다. 오류 뒤 해당 표면의 최종 수명은 미확인이다.
+- 독립 ARM 프레임 수명 시험은 조기 픽셀 접근 및 이전 요청 번호를 거부했고, 격리 뒤 접근 종료 확인과 DirectDraw→GDI 콜백 폴백을 검증했다. 기존 h264bsd 표시 회귀는 네 크기에서 각 3프레임을 통과했다. 재개 조건은 PaRAM 완료 모드, .061 ARM 매핑·캐시 동기화, 실패 뒤 남은 전송 및 DPB 정리다. [주소, 한계와 재현](docs/hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md)
+
 ## 2026-12-05 TI 코덱과 순정 H.264 대조
 
 - TI 설치 래퍼 8개를 정적으로 추출했다. Linux `.bin`은 i386 런처이며 실제 코덱은 TAR 내 C6000 COFF2 `.l64P`다. 운영체제별 TAR와 내부 파일 해시가 일치했다. 로컬 작업물은 `build/ti-codec-static/`에 보관한다.

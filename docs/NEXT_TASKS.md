@@ -1,6 +1,6 @@
 # 다음 작업
 
-2026-12-05 현재 DSP 시험 재개 지점은 [루트 인계](../AGENT_README.md#2026-12-05-ti-코덱과-순정-h264-대조)를 따른다. 실폰 인증·재연결·장시간 검증은 별도 과제로 유지한다.
+2026-12-05 현재 DSP 시험 재개 지점은 [루트 인계](../AGENT_README.md#2026-12-05-순정-h264-픽셀-완료와-버퍼-반환)를 따른다. 실폰 인증·재연결·장시간 검증은 별도 과제로 유지한다.
 
 **우선 순위 변경(2026-11-29 사용자 지시):** 아래 기존 로드맵(순정 지도 자원, UYVY/DSP)보다 먼저 연결 안정화와 티맵 화면을 다룬다. 완료된 빌드·인증서 연구·오류 16 조사·과거 환경 복원은 반복하지 않는다. [작업 카드](testing/AARE_CONNECT_STABILITY_TASK.md), [검증 기록](testing/AARE_CONNECT_STABILITY_VERIFICATION_20261129.md).
 
@@ -13,7 +13,7 @@
 
 1. 순정 WinCE에서 프로세스·스레드 CPU와 힙·핸들 계측을 확보한다. 같은 지도 상태에서 협력적 렌더링 일시 중지 후보를 찾은 뒤 A/B를 비교한다. 지도 종료 C는 독립 투사와 복구 계약이 확보되면 검토한다. [A 기준 및 의존성](testing/AARE_STOCK_RESOURCE_BASELINE.md)
 2. HAL이 UYVY를 광고한다. 800×480 표면의 Create·Lock 결과와 Flip 완료, 후방카메라의 점유 반환을 실제 드라이버에서 확인한 뒤 선택형 출력에 연결한다. CE6 호출 계약과 실패 처리는 별도 명세를 따른다. [출력 근거 및 ARM 비교](testing/AARE_STOCK_RESOURCE_BASELINE.md#hal과-arm-성능-대조), [UYVY 구현 명세](android-auto/aare/UYVY_DIRECTDRAW_IMPLEMENTATION_SPEC.md)
-3. DSP H.264는 실제 지원 판별 불가다. 순정 `videodev` RVA `0xda38`에서 버전 응답을 캡처하고 오프라인 도구로 해석한다. DSP 측 버전 생성, 타입 6 호출 및 출력 버퍼 수명이 확인되면 연결을 검토한다. 소프트웨어 디코더 대안은 DSP 미지원이 입증되면 진행한다. [DSP 펌웨어 판별](hardware/hardware-acceleration/GD13MY_DSP_PAYLOAD.md)
+3. 순정 H.264의 픽셀 전송에서 PaRAM 완료 모드, ARM 목적지 매핑·캐시 처리와 오류 뒤 DMA·DPB 접근 종료를 연결한다. 버퍼 수명이 확인되면 에뮬레이터에서 독립 호출을 검토한다. [프레임 완료와 버퍼 반환](hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md)
 4. 물리 USB에서는 새 폰의 AARE 및 등록 인증서 설정 후 첫 영상·터치·분리·재연결을 확인한다. 기존 AOA 상태로 시동할 때의 최초 타임아웃, 자동 실행 옵션 나머지 조합과 실기 카메라·비정상 종료 복구도 남아 있다. [기존 실폰 결과](testing/AARE_PHYSICAL_USB_RECOVERY.md)
 5. 실차 설치 전에는 보드 식별, 쓰기 범위, 원본 백업, 독립 복구, 업데이트 실패를 별도 검증한다. [안전](safety/PHASE6_BRICK_RISK_ASSESSMENT.md)
 6. AARE 1.6.0 설치는 완료됐다. 다음은 사용자가 스마트폰에서 앱을 열고 P12 가져오기와 수신기 지문 승인을 수행한 뒤 첫 영상·터치·분리·재연결을 확인하는 것이다. ADB 점유는 이미 해제했다. [설치 기록](android-auto/aare/AARE_APK_INSTALL_ATTEMPT.md)

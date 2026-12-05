@@ -13,6 +13,7 @@
 - [Google Android Auto 실폰 기준·후보 비교와 독립 진단](testing/GD13MY_PHYSICAL_INTEGRATION_AA35886.md)
 - [CE DirectDraw UYVY 출력과 네 영상 경로](hardware/hardware-acceleration/CE_DDRAW_OUTPUT.md)
 - [DSP H.264 실행 조건과 독립 CE 진단](hardware/hardware-acceleration/DSP_H264_ADMISSION.md)
+- [순정 H.264 픽셀 DMA 완료와 DMB 버퍼 반환](hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md)
 - [v8 실폰 USB 재연결 시험](testing/AARE_PHYSICAL_USB_RECOVERY.md)
 - [순정 지도 리소스·영상 출력 조사](testing/AARE_STOCK_RESOURCE_BASELINE.md)
 - [TLS 자격 증명 분리 Phase 1 상태와 Phase 2 인계](testing/TLS_CREDENTIAL_REFACTOR_STATUS.md)
