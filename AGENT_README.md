@@ -2,6 +2,13 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-05 TI 코덱과 순정 H.264 대조
+
+- TI 설치 래퍼 8개를 정적으로 추출했다. Linux `.bin`은 i386 런처이며 실제 코덱은 TAR 내 C6000 COFF2 `.l64P`다. 운영체제별 TAR와 내부 파일 해시가 일치했다. 로컬 작업물은 `build/ti-codec-static/`에 보관한다.
+- GNU tic6x로 순정 `0x0802/0x0803` 디스패치, 알고리즘 테이블 `0x83d3509c`와 처리 진입 `0x83e28e60`을 연결했다. `0x0a00`의 정적 기능값 `0x0003a1f9`는 타입 6 게이트와 비트 0이 겹친다. `0x3c`는 응답 버퍼 길이다. 순정 테이블과 TI IVIDDEC2의 호출 ABI는 다르며 TI 2.01.007과의 코드 동일성은 미확인이다.
+- 실폰 로그에 원본 H.264 스트림이 없어 SPS/PPS 수치는 미확인이다. 현재 AAP 설정은 Baseline 800×480/30을 광고한다. 해당 코딩 크기의 30fps는 Level 3.0의 MaxMBPS를 넘는다. TI의 WVGA 30fps 환산은 EVM의 개별 샘플 계측이다. PC 기존 디코더는 TI QCIF 참조 30프레임과 바이트가 일치했다.
+- DSP 응답 버퍼 캐시 처리와 영상 픽셀의 DMA 완료·재사용을 구분한다. 재개 지점은 확인된 순정 알고리즘의 출력 및 타임아웃 뒤 반환 경로다. [정적 근거와 재현](docs/hardware/hardware-acceleration/TI_GD13MY_CODEC_COMPARISON.md)
+
 ## 2026-12-05 D: DSP H.264 실행 조건
 
 - `c9fe165`에서 이어서 DMB 순정 APP과 .061 ROM의 좁은 종료·완료 구간을 대조했다. `0x220810`은 `+0x74`의 디코더 슬롯을 정리하고 `0x22081c`는 `+0x18c`의 별도 슬롯 경로다. Bridge의 완료 응답 처리와 픽셀 DMA 반환은 구분한다. 실제 H.264 기능 응답, 픽셀 완료, 캐시 일관성, 부분 실패나 타임아웃 후 안전한 반환은 미확인이다.

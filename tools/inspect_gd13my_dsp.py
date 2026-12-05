@@ -38,7 +38,7 @@ def inventory(image):
 
 
 def version_response(packet):
-    """Parse the 64-byte prefix at videodev!0x1000da38 (r0) after command 0x3c."""
+    """Parse the 64-byte prefix at videodev!0x1000da38 (r0) after command 0x0a00."""
     if len(packet) != 64:
         raise ValueError('capture exactly 64 bytes at r0 on entry to the OEM version parser')
     major, minor, point = struct.unpack_from('<HBB', packet, 0x0c)

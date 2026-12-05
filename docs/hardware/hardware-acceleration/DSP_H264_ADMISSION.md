@@ -2,6 +2,8 @@
 
 기준은 `c9fe165`와 GD13MY .061이다. 기존 연구의 [DMB 호출 규약](../../Antigravity-search/hardware-acceleration/03_DRIVER_CALL_CONTRACT.md), [ABI 상태](DSP_IOCTL_ABI.md), [DSP 펌웨어 판별](GD13MY_DSP_PAYLOAD.md)에서 미해결인 완료와 종료 구간을 좁혀 확인했다.
 
+[후속 정적 대조](TI_GD13MY_CODEC_COMPARISON.md)에서 순정 `0x0a00`의 기능 비트 생성과 `0x0802/0x0803`의 H.264 알고리즘 경로를 확인했다. 아래 준비는 런타임 버퍼 계약 검증 전 상태를 기록한다.
+
 ## 정적 근거와 실행 제한
 
 | 단계 | 원본에서 확인 | 미확인 |
@@ -33,4 +35,4 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 
 - 빌드 기본 `--video-decoder h264bsd`는 기존 수신 경로다. `--video-decoder dsp`는 자원 계약이 확인될 때까지 산출물 생성 전에 차단한다.
 - 향후 소유권이 반환돼 CPU가 읽을 수 있는 프레임만 `I30VideoGeometry`와 함께 `ce_aa_video.c`의 기존 출력 경로에 전달한다. 촘촘한 I420은 Y·Cb·Cr 순서이며 크롭을 명시한다. GDI는 기존 변환 경로, DirectDraw는 기존 동기 `present_yuv` 경계로 전달한다. SDK Surface의 Lock 메모리를 DSP에 빌려주는 방식은 별도의 소유권과 완료 근거가 필요하다. 폴백 전환 시 새 h264bsd 상태에 SPS/PPS 및 IDR부터 공급한다.
-- 재개 지점은 순정 지원 영상의 자연스러운 초기화에서 `videodev!0x1000da38`에 도달한 `0x3c` 응답 64바이트와 정상 슬롯 종료를 수동 관측하는 것이다. [기존 응답 수집과 해석 절차](GD13MY_DSP_PAYLOAD.md)를 재사용한다. 입력·출력 소유권 및 타임아웃 뒤 DMA 정지를 증명한 다음 독립 H.264 디코딩을 구현하고, 위 표준 벡터의 프레임 비교, 오류·종료, 소프트웨어 폴백 및 두 출력 연결 순으로 검증한다.
+- 재개 지점은 순정 지원 영상의 자연스러운 초기화에서 `videodev!0x1000da38`에 도달한 `0x0a00` 응답 객체의 앞 64바이트와 정상 슬롯 종료를 수동 관측하는 것이다. [기존 응답 수집과 해석 절차](GD13MY_DSP_PAYLOAD.md)를 재사용한다. 입력·출력 소유권 및 타임아웃 뒤 DMA 정지를 증명한 다음 독립 H.264 디코딩을 구현하고, 위 표준 벡터의 프레임 비교, 오류·종료, 소프트웨어 폴백 및 두 출력 연결 순으로 검증한다.
