@@ -30,6 +30,9 @@ PIXELS = SCRATCH + 0x1000
 INPUT = SCRATCH + 0x2000
 FRAME = SCRATCH + 0x5000
 INPUT_BYTES = 137
+ERROR_STATE = SCRATCH + 0x40
+RECOVERY_QUEUE = SCRATCH + 0x44
+E_FAIL = 0x80004005
 
 
 def frame_case(pe, reply):
@@ -54,6 +57,8 @@ def frame_case(pe, reply):
     put(0x00272710, 6)
     put(FRAME - 0xF8, INPUT)
     put(FRAME - 0xF0, INPUT_BYTES)
+    put(FRAME - 0x10C, ERROR_STATE)
+    put(0x0010158C, RECOVERY_QUEUE)
     cpu.mem_write(0x000E7348, struct.pack('<B3xH', 61, 6))
     for reg, value in ((UC_ARM_REG_R5, SCRATCH + 0x10), (UC_ARM_REG_R7, SURFACE_DESC),
                        (UC_ARM_REG_FP, FRAME), (UC_ARM_REG_SP, FRAME - 0x200)):
@@ -79,15 +84,27 @@ def frame_case(pe, reply):
             assert [word(r2 + x) for x in (0x1C, 0x20, 0x28, 0x2C)] == [
                 704, INPUT, INPUT_BYTES, PIXELS
             ]
-            put(word(machine.reg_read(UC_ARM_REG_SP)), reply)
-            trace.append('decode_call_return')
-            machine.reg_write(UC_ARM_REG_R0, 1)
+            status = word(machine.reg_read(UC_ARM_REG_SP))
+            if reply == E_FAIL:
+                assert word(status) == E_FAIL
+                trace.append('decode_transport_failure')
+            else:
+                put(status, reply)
+                trace.append('decode_call_return')
+            machine.reg_write(UC_ARM_REG_R0, int(reply != E_FAIL))
             machine.reg_write(UC_ARM_REG_PC, machine.reg_read(UC_ARM_REG_LR))
             return
         elif address == UNLOCK:
             assert (r0, r1) == (SURFACE, 0)
             trace.append('unlock')
-        elif address in (0x5BA48, 0x5C0EC):
+        elif address == 0x46200:
+            assert (r0, r2, r3) == (RECOVERY_QUEUE, 8, 0xFFFFFFFF)
+            assert word(r1) & 0xFFFF == 0x8003
+            assert word(ERROR_STATE) == 4
+            trace.append('recovery_message')
+        elif address in (0x460D0, 0x45FA0):
+            pass
+        elif address in (0x5BA48, 0x5C3E4):
             trace.append('normal_tail' if address == 0x5BA48 else 'error_tail')
             machine.emu_stop()
             return
@@ -98,8 +115,12 @@ def frame_case(pe, reply):
 
     cpu.hook_add(UC_HOOK_CODE, hook)
     cpu.emu_start(0x5B8B8, 0, count=1000)
-    expected = ['lock', 'enter', 'decode_call_return', 'leave']
-    expected += ['error_tail'] if reply else ['unlock', 'normal_tail']
+    if reply == E_FAIL:
+        expected = ['lock', 'enter', 'decode_transport_failure', 'enter', 'leave', 'leave']
+    else:
+        expected = ['lock', 'enter', 'decode_call_return', 'leave']
+    expected += (['enter', 'leave', 'recovery_message', 'error_tail'] if reply
+                 else ['unlock', 'normal_tail'])
     assert trace == expected, trace
     return trace
 
@@ -117,7 +138,7 @@ def main():
     pe = pefile.PE(data=dmb)
     report = {'scope': 'Unicorn ARM, mocked OS and display calls',
               'dmb_cases': {f'{status:#010x}': frame_case(pe, status)
-                            for status in (0, 0x80004001)}}
+                            for status in (0, 0x80004001, E_FAIL)}}
     output = args.output.resolve()
     if not output.is_relative_to(ROOT / 'build') or output == ROOT / 'build':
         parser.error('--output must be below build/')
