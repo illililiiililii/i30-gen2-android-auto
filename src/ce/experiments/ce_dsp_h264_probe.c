@@ -1,5 +1,5 @@
-/* ARM diagnostic with an in-process double. The layout hypotheses below are
- * confined to this executable. It has no VID1 or DeviceIoControl entry point. */
+/* ARM diagnostic with an in-process double. Its DEINIT slot rule is a mock
+ * hypothesis; the stock CLEANUP and 0x22081c handlers use different tables. */
 #include "../ce_minimal.h"
 #include <stddef.h>
 #include <string.h>

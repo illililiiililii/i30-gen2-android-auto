@@ -14,7 +14,12 @@ from inspect_ce_pe import ROM_EVIDENCE, ROOT
 PROBES = {
     'ddraw': ('ce_ddraw_sdk_probe.cpp', {'coredll.dll': {'CreateWindowExW', 'OutputDebugStringW'},
                                         'ddraw.dll': {'DirectDrawCreate'}}),
-    'dsp': ('ce_dsp_sdk_probe.cpp', {'coredll.dll': {'FindFirstDevice', 'FindClose', 'OutputDebugStringW'}}),
+    'dsp': ('ce_dsp_sdk_probe.cpp', {'coredll.dll': {'FindFirstDevice', 'FindClose', 'GetLastError',
+                                                   'OutputDebugStringW'}}),
+}
+DSP_DISCOVERY_IMPORTS = PROBES['dsp'][1]['coredll.dll'] | {
+    'DeleteCriticalSection', 'InterlockedExchange', 'TerminateProcess', '_XcptFilter',
+    '__C_specific_handler', '__security_gen_cookie2', 'free', 'lstrcmpW', 'memset', 'wsprintfW',
 }
 OUTPUT_PROVIDER = ('ce_ddraw_sdk_output.cpp', {'coredll.dll': {'GetClientRect', 'ClientToScreen',
                                                              'OutputDebugStringW'},
@@ -57,9 +62,10 @@ def audit(exe, probe, evidence):
     for dll, symbols in required.items():
         if symbols - set(loaded.get(dll, ())):
             raise ValueError(f'Missing {probe} imports from {dll}')
-    if probe == 'dsp' and set(loaded['coredll.dll']) & {
-            'CreateFileW', 'DeviceIoControl', 'ActivateDevice', 'ActivateDeviceEx', 'LoadLibraryW', 'GetProcAddressW'}:
-        raise ValueError('DSP discovery probe unexpectedly imports a driver access API')
+    if probe == 'dsp':
+        unexpected = set(loaded['coredll.dll']) - DSP_DISCOVERY_IMPORTS
+        if unexpected:
+            raise ValueError(f'DSP discovery probe has unexpected imports: {sorted(unexpected)}')
     result = {'file': exe.name, 'sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'machine': '0x01c2',
               'ce_subsystem': '6.0', 'entry_rva': hex(opt.AddressOfEntryPoint), 'imports': loaded}
     if provider:
@@ -84,10 +90,16 @@ def build(args):
     corelibc = sdk_lib / 'corelibc.lib'
     if not corelibc.is_file():
         corelibc = ce_lib / 'corelibc.lib'
-    for header in ('windows.h', 'ddraw.h'):
+    targets = (dict(dsp=PROBES['dsp']) if args.dsp_only else
+               {'ddraw-output': OUTPUT_PROVIDER} if args.ddraw_output else PROBES)
+    uses_ddraw = any('ddraw.dll' in required for _, required in targets.values())
+    for header in ('windows.h', 'ddraw.h') if uses_ddraw else ('windows.h',):
         if not any((directory / header).is_file() for directory in (sdk_include, common_include)):
             raise ValueError(f'Missing CE SDK header {header} under {common_include}')
-    for path in (sdk_lib / 'ddraw.lib', sdk_lib / 'coredll.lib', corelibc):
+    libraries = [sdk_lib / 'coredll.lib', corelibc]
+    if uses_ddraw:
+        libraries.append(sdk_lib / 'ddraw.lib')
+    for path in libraries:
         if not path.is_file():
             raise ValueError(f'Missing CE SDK input {path}')
     output = args.output.resolve()
@@ -97,7 +109,6 @@ def build(args):
     output.mkdir(parents=True, exist_ok=False)
 
     results = {}
-    targets = {'ddraw-output': OUTPUT_PROVIDER} if args.ddraw_output else PROBES
     for probe, (filename, _) in targets.items():
         source = ROOT / 'src/ce/experiments' / filename
         obj = output / f'{probe}.obj'
@@ -112,8 +123,9 @@ def build(args):
         if probe == 'ddraw' or provider:
             libs.append(sdk_lib / 'ddraw.lib')
         entry = ['/DLL', '/ENTRY:DllMain'] if provider else ['/ENTRY:WinMainCRTStartup']
+        map_file = [f'/MAP:{output / "dsp.map"}'] if probe == 'dsp' else []
         subprocess.run([linker, '/nologo', '/SUBSYSTEM:WINDOWSCE,6.00', *entry,
-                        '/BASE:0x10000', '/INCREMENTAL:NO', '/NODEFAULTLIB', f'/OUT:{exe}', obj, *libs],
+                        '/BASE:0x10000', '/INCREMENTAL:NO', '/NODEFAULTLIB', *map_file, f'/OUT:{exe}', obj, *libs],
                        check=True, cwd=output)
         results[probe] = audit(exe, probe, args.rom_evidence)
     (output / 'abi.json').write_text(json.dumps(results, indent=2) + '\n', encoding='utf-8')
@@ -128,7 +140,9 @@ def main():
     compile_mode.add_argument('--sdk', type=Path, required=True)
     compile_mode.add_argument('--ce-tools', type=Path, required=True, help='Legacy Visual Studio VC/ce directory')
     compile_mode.add_argument('--output', type=Path, required=True)
-    compile_mode.add_argument('--ddraw-output', action='store_true', help='Build only the experimental provider DLL')
+    target = compile_mode.add_mutually_exclusive_group()
+    target.add_argument('--ddraw-output', action='store_true', help='Build only the experimental provider DLL')
+    target.add_argument('--dsp-only', action='store_true', help='Build only the read-only DSP admission probe')
     inspect_mode = modes.add_parser('inspect')
     inspect_mode.add_argument('probe', choices=(*PROBES, 'ddraw-output'))
     inspect_mode.add_argument('exe', type=Path)

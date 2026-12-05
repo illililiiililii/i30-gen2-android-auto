@@ -461,6 +461,8 @@ def main():
     parser.add_argument('--virtual-lcd-bench', action='store_true', help='Use the LCD in an isolated virtual-phone test image')
     parser.add_argument('--directdraw-output', action='store_true',
                         help='Opt in to CE SDK DirectDraw through the native projection window')
+    parser.add_argument('--video-decoder', choices=('h264bsd', 'dsp'), default='h264bsd',
+                        help='Request a video decoder. DSP is gated until its driver contract is verified.')
     parser.add_argument('--neon-bgra', action='store_true',
                         help='Use the Cortex-A8 NEON BGRA converter in the isolated LCD bench')
     parser.add_argument('--video-format', choices=('bgra', 'rgb565'), default='bgra',
@@ -504,6 +506,8 @@ def main():
                         help='Advertise a WaveIn microphone that opens on a projected voice request')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
+    if args.video_decoder == 'dsp':
+        parser.error('DSP H.264 unavailable: decoder teardown and DMA buffer ownership are unverified')
     if args.custom_peer_validation and not args.local_mtls_test:
         parser.error('--custom-peer-validation requires --local-mtls-test')
     if args.local_mtls_test:
