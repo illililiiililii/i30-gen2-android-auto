@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path
 import struct
+from tempfile import TemporaryDirectory
 
 from unicorn.arm_const import UC_ARM_REG_R1
 
@@ -172,5 +173,17 @@ def verify(path):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('provider', type=Path)
-    verify(parser.parse_args().provider)
+    parser.add_argument('--staging-compiler', type=Path, help='Also exercise the ARM WM_COPYDATA sender')
+    args = parser.parse_args()
+    verify(args.provider)
     print('CE ARM provider: 9 DirectDraw lifecycle scenarios passed')
+    if args.staging_compiler:
+        from verify_gd13my_accel import AccelProbe, EXIT_API, ROOT, build, rom_exports
+
+        with TemporaryDirectory(dir=ROOT / 'build') as folder:
+            work = Path(folder)
+            target, _ = build(args.staging_compiler.resolve(strict=True), work, work, rom_exports(),
+                              'i30-ddraw-staging', EXIT_API, (ROOT / 'tests/test_ce_ddraw_staging.c',),
+                              flags=('-Werror', '-fno-zero-initialized-in-bss'))
+            AccelProbe(target).verify()
+        print('CE ARM sender: staging reuse, allocation failure, growth and permanent fallback passed')

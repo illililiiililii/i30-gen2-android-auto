@@ -31,6 +31,7 @@
 
 ## 2026-12-05 D: CE DirectDraw UYVY 출력
 
+- DSP 가속 보류 후 스칼라 h264bsd + 선택형 DirectDraw 후보를 `build/ddraw-software-closeout/`에 빌드했다. `WM_COPYDATA` 버퍼는 실제 페이로드 크기로 캐시하며 영구 GDI 전환에서 반환한다. ARM 송신 재사용·할당 실패·성장·폴백과 기존 공급자 9개 대역 시험을 통과했다. 기존 NEON은 격리 벤치에서 출력이 일치했고 움직이는 800×480의 디코드 명령 수가 2.42% 감소했다. [비용과 재현](docs/hardware/hardware-acceleration/CE_DDRAW_OUTPUT.md#dsp-없이-쓸-소프트웨어-후보)
 - 실험 옵션 `--directdraw-output`은 h264bsd의 I420을 CE 네이티브 투사 창으로 보낸다. CE SDK로 링크한 `i30ddraw.dll`이 UYVY 비디오 메모리 표면을 관리한다. 기본 h264bsd + GDI와 기존 선택형 NEON은 유지했다. 표면·표시권 확보가 실패하면 GDI로 이어간다. 코드 기준은 `ded0d6d`다.
 - 실제 ARM PE는 `build/ddraw-integration-ce-r2/`, SDK 출력 DLL 및 9개 ARM 호출 대역 검증은 `build/ddraw-sdk-provider-final/`에 있다. 가속 OFF 빌드 `build/ddraw-baseline-ce/`의 세 바이너리는 `build/integration-ce/`와 해시가 일치했다.
 - WinCE 가상폰 시험 `build/ddraw-win-ce-scanout/virtual-phone.json`은 직접 UYVY VID2 면의 적색·녹색, 영상 ACK 14, 터치 순서, 모의 후방카메라 선점·복귀 및 순정 메뉴 반환을 통과했다(`2c4df37`). DLL을 뺀 GDI 폴백은 기존 12 MHz 게스트 USB 클록으로 동일 항목을 통과했다(`build/ddraw-win-ce-fallback-12mhz/virtual-phone.json`). 64 MHz 폴백 시험의 중앙 탭 중복은 별도 기록에 남겼다. Python 92개가 통과했다. 실제 차량 색상·FPS·CPU·후방카메라 연동은 미검증이다.

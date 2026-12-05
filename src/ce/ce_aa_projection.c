@@ -66,6 +66,7 @@ typedef struct Projection {
     I30Video *decoder;
 #ifdef I30_CE_DDRAW_OUTPUT
     uint8_t *ddraw_frame;
+    unsigned ddraw_capacity;
     int ddraw_attempted, ddraw_disabled;
 #endif
     enum VideoState state;
@@ -274,15 +275,21 @@ static void yield_ddraw(Projection *video)
         video->ddraw_attempted = 0;
     }
 }
+
+static void free_ddraw_frame(Projection *video)
+{
+    if (video->ddraw_frame)
+        LocalFree(video->ddraw_frame);
+    video->ddraw_frame = 0;
+    video->ddraw_capacity = 0;
+}
 #endif
 
 static void reset_video(Projection *video)
 {
 #ifdef I30_CE_DDRAW_OUTPUT
     yield_ddraw(video);
-    if (video->ddraw_frame)
-        LocalFree(video->ddraw_frame);
-    video->ddraw_frame = 0;
+    free_ddraw_frame(video);
     video->ddraw_disabled = 0;
 #endif
     i30_video_close(video->decoder);
@@ -355,18 +362,27 @@ static int present_i420(void *context, const I30VideoGeometry *geometry, const u
         if (!SendMessageTimeout(window, I30_FIRST_PICTURE_MESSAGE, 0, 0, 0, 100, &visible) || !visible)
             return 0;
     }
-    if (!video->ddraw_frame)
-        video->ddraw_frame = LocalAlloc(0, sizeof(*geometry) + I30_DDRAW_I420_MAX);
-    if (!video->ddraw_frame)
-        return 0;
+    const unsigned packet_size = sizeof(*geometry) + size;
+    if (packet_size > video->ddraw_capacity) {
+        uint8_t *larger = LocalAlloc(0, packet_size);
+        if (!larger) {
+            yield_ddraw(video);
+            return 0;
+        }
+        free_ddraw_frame(video);
+        video->ddraw_frame = larger;
+        video->ddraw_capacity = packet_size;
+    }
     __builtin_memcpy(video->ddraw_frame, geometry, sizeof(*geometry));
     __builtin_memcpy(video->ddraw_frame + sizeof(*geometry), pixels, size);
-    const I30DdrawCopy copy = {I30_DDRAW_FRAME_TAG, sizeof(*geometry) + size, video->ddraw_frame};
+    const I30DdrawCopy copy = {I30_DDRAW_FRAME_TAG, packet_size, video->ddraw_frame};
     const int result = SendMessageW(window, I30_DDRAW_COPY_MESSAGE, 0, (int32_t)(uintptr_t)&copy);
     if (result != 1)
         yield_ddraw(video);
     video->ddraw_attempted = result == 1;
     video->ddraw_disabled = result == -1;
+    if (video->ddraw_disabled)
+        free_ddraw_frame(video);
     return result == 1;
 }
 #endif

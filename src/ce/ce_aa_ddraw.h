@@ -6,8 +6,7 @@
 /* WM_COPYDATA marshals the bounded, pointer-free payload between CE processes. */
 enum {
     I30_DDRAW_COPY_MESSAGE = 0x004a, I30_DDRAW_YIELD_MESSAGE = 0x8004,
-    I30_DDRAW_FRAME_TAG = 0x49335531,
-    I30_DDRAW_I420_MAX = I30_VIDEO_WIDTH * I30_VIDEO_HEIGHT * 3 / 2
+    I30_DDRAW_FRAME_TAG = 0x49335531
 };
 
 typedef struct I30DdrawCopy {
