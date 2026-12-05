@@ -37,7 +37,7 @@ class CeSdkAuditTests(unittest.TestCase):
         modules = {}
         for dll, exports in {
             'coredll.dll': {1: 'FindFirstDevice', 2: 'FindClose', 3: 'OutputDebugStringW',
-                            4: 'DeviceIoControl', 5: 'CreateWindowExW'},
+                            4: 'DeviceIoControl', 5: 'CreateWindowExW', 6: 'GetLastError'},
             'ddraw.dll': {1: 'DirectDrawCreate'},
         }.items():
             modules[dll] = {'exports': [{'ordinal': ordinal, 'name': name, 'rva': '0x100'}
@@ -52,9 +52,9 @@ class CeSdkAuditTests(unittest.TestCase):
         self.assertEqual(result['entry_rva'], '0x1001')
 
     def test_rejects_driver_access_and_armnt(self):
-        imports = {'coredll.dll': [1, 2, 3, 4]}
+        imports = {'coredll.dll': [1, 2, 3, 4, 6]}
         with patch('build_ce_sdk_probes.pefile.PE', return_value=fake_pe(imports)):
-            with self.assertRaisesRegex(ValueError, 'driver access'):
+            with self.assertRaisesRegex(ValueError, 'unexpected imports.*DeviceIoControl'):
                 audit(self.exe, 'dsp', self.evidence)
         with patch('build_ce_sdk_probes.pefile.PE', return_value=fake_pe(imports, machine=0x1c4)):
             with self.assertRaisesRegex(ValueError, '0x01c2'):

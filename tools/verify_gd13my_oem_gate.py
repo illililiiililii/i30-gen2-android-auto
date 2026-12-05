@@ -1,4 +1,5 @@
 """Exercise the stock installer CRC and phase dispatch in RAM."""
+import argparse
 from hashlib import md5, sha256
 import json
 from pathlib import Path
@@ -11,8 +12,12 @@ from unicorn.arm_const import (UC_ARM_REG_FP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_A
                                UC_ARM_REG_R7, UC_ARM_REG_SP)
 
 repo = Path(__file__).resolve().parents[1]
-installer = (repo / 'firmware/original/install.exe').read_bytes()
-manifest = (repo / 'firmware/original/GD13MY/install.crc').read_bytes()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--source', type=Path, default=repo / 'firmware/original')
+parser.add_argument('--candidate', type=Path, help='Optional APP archive to check in RAM')
+args = parser.parse_args()
+installer = (args.source / 'install.exe').read_bytes()
+manifest = (args.source / 'GD13MY/install.crc').read_bytes()
 assert sha256(installer).hexdigest() == 'cfe2ea0e84f2bc4fce518315e7e432a89321e2935bc413b0bcaef6774735272a'
 pe = pefile.PE(data=installer)
 base = pe.OPTIONAL_HEADER.ImageBase
@@ -69,6 +74,25 @@ def manifest_crc(data):
     cpu.emu_start(0x1dce4, 0x1dd84, count=200000)
     assert verdict
     return verdict
+
+
+def stock_crc32(data):
+    """Run the installer CRC function with a rolling CRC over bounded RAM chunks."""
+    cpu = machine()
+    address, limit = scratch + 0x10000, 0x100000
+    cpu.mem_map(address, limit)
+    exit_pc = scratch + 0xF000
+    checksum = 0
+    for offset in range(0, len(data), limit):
+        block = bytes(data[offset:offset + limit])
+        cpu.mem_write(address, block)
+        for reg, value in ((UC_ARM_REG_R0, checksum), (UC_ARM_REG_R1, address),
+                           (UC_ARM_REG_R2, len(block)), (UC_ARM_REG_LR, exit_pc)):
+            cpu.reg_write(reg, value)
+        cpu.emu_start(0x3F074, exit_pc, count=32 * len(block) + 1000)
+        assert cpu.reg_read(UC_ARM_REG_PC) == exit_pc
+        checksum = cpu.reg_read(UC_ARM_REG_R0)
+    return f'{checksum:08x}'
 
 
 def dispatch(mode, checksum_ok):
@@ -297,7 +321,7 @@ formats = {'normal_fmt_off': app_format_branch(0, 0), 'normal_fmt_on': app_forma
            'mode_1_fmt_off': app_format_branch(1, 0)}
 assert [row['reached'] for row in formats.values()] == ['0x14404', '0x144ac', '0x143e8']
 assert formats['normal_fmt_on']['ini'] == {'-0x54': 'format', '-0x58': 'app'}
-stock_header = (repo / 'firmware/original/GD13MY/APP.hdr').read_bytes()
+stock_header = (args.source / 'GD13MY/APP.hdr').read_bytes()
 changed_header = bytearray(stock_header)
 changed_header[512] ^= 1
 headers = {kind: app_header_gate(data) for kind, data in (
@@ -311,11 +335,29 @@ assert stages == {'app_flag_only': ['APP'], 'all_flags': ['BSP', 'APP', 'ACC', '
 protection = {case: write_protection_prep(enabled) for case, enabled in [('map_off', 0), ('map_on', 1)]}
 assert protection == {'map_off': ['/DiskA'], 'map_on': ['/DiskA', '/DiskA2']}
 marker = install_flag_open()
-print(json.dumps({'stock_install_crc': stock_crc, 'changed_install_crc': corrupt_crc,
+report = {'stock_install_crc': stock_crc, 'changed_install_crc': corrupt_crc,
                   'verification_phase_success': good, 'verification_phase_failure': bad,
                   'mode_1_dispatch': apply, 'app_format_branches': formats,
                   'app_header_md5_branches': headers, 'component_after_header_check': dispatches,
                   'component_dispatch_with_injected_flags': stages,
                   'write_protection_targets': protection, 'install_flag_createfile': marker,
-                  'scope': 'original CRC and ARM branches; storage not attached'},
-                 indent=2))
+                  'scope': 'original CRC and ARM branches; storage not attached'}
+if args.candidate:
+    from zlib import crc32
+
+    candidate_header = (args.candidate / 'APP.hdr').read_bytes()
+    stock_payload = (args.source / 'GD13MY/APP.spd.000').read_bytes()
+    candidate_payload = (args.candidate / 'APP.spd.000').read_bytes()
+    damaged_payload = bytearray(candidate_payload)
+    damaged_payload[len(damaged_payload) // 2] ^= 1
+    report['app_payload_stock_arm_crc32'] = checksums = {
+        name: stock_crc32(data) for name, data in (
+            ('stock', stock_payload), ('candidate', candidate_payload), ('damaged_candidate', damaged_payload))
+    }
+    assert checksums['stock'] == 'f10d17ac'
+    assert checksums['candidate'] == f'{crc32(candidate_payload):08x}'
+    assert checksums['damaged_candidate'] != checksums['candidate']
+    actual = app_header_gate(candidate_header)
+    assert actual == '0x17c10'
+    report['app_header_md5_branches']['candidate'] = actual
+print(json.dumps(report, indent=2))

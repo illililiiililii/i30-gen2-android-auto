@@ -2,6 +2,12 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-06 소프트웨어 출력과 OEM APP 검증
+
+- 순정 `D:/i30_2013` 재확보. 기존 복구 DiskA의 119개와 새 APP의 경로·크기·SHA-256이 전부 일치했다. MAP 전체 CRC 3개와 블록 CRC 76개를 검증했고 무변경 APP 재구성은 순정 헤더·압축 볼륨과 바이트 단위로 동일하다. 원본 `.ver`는 `171|1`이며 설치 영향은 미확인이다.
+- 직렬 WinCE 가상폰에서 선택형 DirectDraw와 공급자 생략 GDI 폴백이 각각 ACK 14, 색상 변화, 모의 카메라 선점·복귀, 순정 지도 복귀를 통과했다. NEON BGRA·크로마는 함께 켠 격리 CE ARM 빌드와 기존 바이트 비교를 통과했다. 설치 준비 후보의 디코더는 스칼라 h264bsd이며 DSP와 NEON 실험은 기본 비활성이다. [가상폰과 ARM 검증](docs/hardware/hardware-acceleration/CE_DDRAW_OUTPUT.md#dsp-없이-쓸-소프트웨어-후보)
+- APP 후보는 `build/oem-app-candidate-20261206/app-only/`, 순정 APP 복원 쌍은 `stock-app-restore/`다. 후보는 기존 4개 교체, `i30ddraw.dll`을 포함한 4개 추가로 123개다. 후속은 P4의 동일 버전 수용, 실제 쓰기 범위와 무부팅 복구 근거다. 새 검증 환경에서는 먼저 `oem-arm-gates.json`의 CRC 계산과 주입 분기를 구분하고 쓰기·복구를 계측한다. 기존 ARM 대역 결과로 실기 설치를 승인하지 않는다. [후보와 남은 검증](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-재입수-원본과-app-후보-판정)
+
 ## 2026-12-05 순정 H.264 픽셀 완료와 버퍼 반환
 
 - `866b2b6` 이후 .061 순정 ROM의 OAL 등록을 기존 에뮬레이터에서 관측했다. `nk.exe!0x0b008` 콜백 `+0x4c`는 `kernel.dll!0x05ef0`이며 `0x05f1c`에서 현재 VM `KData+0x8c`를 받는다. `--trace-oal-attributes`로 재현한다. 다음 증거는 DMB Lock VA에 대한 `0x05f1c`의 실제 VM과 전후 PTE다. EDMA·L3·D-cache 실동작은 현재 모델의 범위 밖이므로 같은 정적 경로를 재조사하지 않고 새 캡처나 모델이 들어올 때 재개한다. [실행 근거](docs/hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md#gwes-호출-모드와-dmb-표면-가시성)

@@ -21,6 +21,8 @@ UI는 순정 표시권, 지도 위 Z-order와 잘리지 않은 투사 영역을 
 - 송신 버퍼는 첫 페이로드 크기로 할당한 뒤 더 큰 크기에서만 늘린다. 320×240이면 115,224바이트를 사용하고 800×480에서는 576,024바이트까지 사용한다. 성장 할당에 실패하면 기존 메모리를 보존하고 overlay를 양보해 그 프레임을 GDI에 넘긴다. 정상 스트림 종료와 영구 DirectDraw 거부는 송신 버퍼를 반환한다. 일시적 표시권 이탈에는 버퍼를 재사용할 수 있다.
 - `tools/verify_ce_ddraw_output.py <provider> --staging-compiler <arm-none-eabi-gcc.exe>`는 ARM 공급자 9개 시나리오와 송신 버퍼 재사용, 성장 중 할당 실패·재시도, 영구 폴백 및 실제 전송 페이로드 바이트를 검증한다. ARM 대역은 WinCE 송신 코드와 SDK vtable 레이아웃을 실행한다. 실제 DirectDraw 드라이버와 장치 성능은 별도다.
 - 기존 NEON BGRA 바이트 비교가 통과했다. `verify_h264_neon_chroma.py --frames 3 --timing-rounds 1`의 세 입력에서 출력 I420 해시와 최대 힙이 스칼라와 동일했고 종료 후 살아 있는 힙 할당은 0이었다. ARM 디코드 명령 수 변화는 정지 320×240 0%, 동작 320×240 −2.14%, 동작 800×480 −2.42%였다. 호스트 Unicorn 시각과 명령 수는 단말 성능값으로 사용하지 않는다. NEON 옵션은 격리 LCD 벤치 전용이며 후보는 스칼라 h264bsd와 선택형 DirectDraw 및 기본 GDI 폴백의 조합이다. 로컬 결과는 `build/neon-chroma-closeout/report.json`에 있다.
+- 2026-12-06 격리 LCD에서 두 NEON 옵션을 함께 켠 구성이 CE 6.0 ARM/Thumb PE와 ROM import 감사를 통과했다. 로컬 `build/neon-ce-20261206-neon-bgra-bench-neon-chroma-bench/abi.json`을 참조한다. 배포 후보에는 두 NEON 실험을 넣지 않았다.
+- 직렬 WinCE 재시험은 모두 종료 코드 0이었다. 공급자 포함 `build/ddraw-software-closeout-overlay-single/virtual-phone.json`은 148.915초에 VID2 UYVY, 피치 1600, 적색→녹색을 확인했다. 공급자를 생략한 `build/ddraw-software-closeout-gdi-single/virtual-phone.json`은 USB 가상 클록 12 MHz에서 143.637초에 GDI 전환 로그와 적색→녹색을 확인했다. 양쪽 모두 영상 ACK 14, 모의 후방카메라 선점 중 입력 차단, 투사 복귀와 순정 지도 반환을 통과했다. 초기 동시 실행은 시간 초과였고 직렬로 각각 재실행했다. 두 실행의 호스트 시간은 다른 USB 클록을 사용했으므로 출력 경로 성능 비교에 쓰지 않는다.
 
 ## 빌드와 PC 검증
 
