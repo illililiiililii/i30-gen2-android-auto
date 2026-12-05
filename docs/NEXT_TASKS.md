@@ -1,6 +1,6 @@
 # 다음 작업
 
-2026-12-05 현재 재개 순서는 [루트 인계](../AGENT_README.md#2026-12-05-d-h264bsd-디코더-실험)를 따른다.
+2026-12-05 현재 재개 순서는 [루트 인계](../AGENT_README.md#2026-12-05-d-통합-개발-및-wince-시험)를 따른다.
 
 **우선 순위 변경(2026-11-29 사용자 지시):** 아래 기존 로드맵(순정 지도 자원, UYVY/DSP)보다 먼저 연결 안정화와 티맵 화면을 다룬다. 완료된 빌드·인증서 연구·오류 16 조사·과거 환경 복원은 반복하지 않는다. [작업 카드](testing/AARE_CONNECT_STABILITY_TASK.md), [검증 기록](testing/AARE_CONNECT_STABILITY_VERIFICATION_20261129.md).
 
