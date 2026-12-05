@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 import pefile
 from pyfatfs.PyFatFS import PyFatFS
-from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, Uc
+from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_MODE_ARM, Uc
 from unicorn.arm_const import (
     UC_ARM_REG_FP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1,
     UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
@@ -298,6 +298,7 @@ def bridge_timeout_case(pe):
     return {
         'timeout': ['decode_wait_timeout', 'next_decode_blocked', 'version_query_reaches_transport'],
         'reload': [bridge_reload_case(cpu, result) for result in (0, 2)],
+        'reset_arm_mmio': bridge_reset_case(cpu),
     }
 
 
@@ -333,6 +334,57 @@ def bridge_reload_case(cpu, successful_attempt):
             'attempts': trace.count('boot_handshake'), 'result': result}
 
 
+def bridge_reset_case(cpu):
+    prm, cm, shared = 0x48306000, 0x48004000, SCRATCH + 0x2000
+    cpu.mem_map(prm, 0x1000)
+    cpu.mem_map(cm, 0x1000)
+
+    def put(address, value):
+        cpu.mem_write(address, struct.pack('<I', value))
+
+    put(0x1025A174, prm)
+    put(0x1025A170, cm)
+    put(0x1025A2F8, shared)
+    put(prm + 0x34, 3)
+    writes, events = [], []
+
+    def record_write(machine, access, address, size, value, _):
+        writes.append([f'{address:#010x}', value])
+
+    def hook(machine, address, size, _):
+        if address == 0x10257698:
+            events.append('reset_status_timed_out')
+        elif address == 0x102576C4:
+            # Respond to the stock boot request without setting PRM status.
+            assert bytes(machine.mem_read(shared + 0x800, 4)) == struct.pack('<I', 0xABCD5678)
+            put(shared + 0x804, 0x5A5A7C7C)
+            events.append('simulated_boot_reply')
+        elif address in (0x10258A50, 0x10258B40):
+            machine.reg_write(UC_ARM_REG_PC, machine.reg_read(UC_ARM_REG_LR))
+
+    def run(entry):
+        cpu.reg_write(UC_ARM_REG_SP, FRAME)
+        cpu.reg_write(UC_ARM_REG_LR, FRAME + 0x100)
+        cpu.emu_start(entry, FRAME + 0x100, count=6000)
+        assert cpu.reg_read(UC_ARM_REG_PC) == FRAME + 0x100
+
+    for address in (prm, cm):
+        cpu.hook_add(UC_HOOK_MEM_WRITE, record_write, begin=address, end=address + 0xFFF)
+    cpu.hook_add(UC_HOOK_CODE, hook)
+    run(0x1025784C)
+    expected = [[f'{address:#010x}', value] for address, value in (
+        (prm + 0x58, 0x700), (prm + 0x50, 4), (prm + 0x34, 0),
+        (cm + 4, 1), (prm + 0x50, 7), (cm + 4, 7), (prm + 0x50, 5),
+    )]
+    assert writes == expected, writes
+    put(prm + 0x58, 0)  # Hardware W1C effect and no reset-complete indication.
+    run(0x102575E8)
+    assert writes[len(expected):] == [[f'{prm + 0x50:#010x}', value] for value in (4, 4, 0)]
+    assert events == ['reset_status_timed_out', 'simulated_boot_reply'], events
+    assert cpu.reg_read(UC_ARM_REG_R0) == 1
+    return {'register_writes': writes, 'boot_events': events, 'boot_result': 1}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
@@ -346,7 +398,7 @@ def main():
     if hashlib.sha256(dmb).hexdigest() != DMB_SHA256:
         parser.error('Expected GD13MY .061 stock GDDTDMB.exe')
     pe = pefile.PE(data=dmb)
-    report = {'scope': 'Unicorn ARM, mocked OS and display calls',
+    report = {'scope': 'Unicorn ARM with mocked OS, display calls, and registers',
               'dmb_cases': {f'{status:#010x}': frame_case(pe, status)
                             for status in (0, 0x80004001, E_FAIL)}}
     report['maf_stop'] = {

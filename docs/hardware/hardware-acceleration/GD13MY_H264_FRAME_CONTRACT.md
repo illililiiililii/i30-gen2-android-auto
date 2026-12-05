@@ -92,9 +92,19 @@
 - 전체 재시작에서 `0x10257588`은 `0x102564a4–0x102564d8`이 매핑한 DSP 공유 메모리 `0x83c00000`부터 4 MiB를 지운다. H.264의 기존 핸들 배열 `0x83d213c0`(`0x83f09464–0x83f09470`)이 이 안에 있으므로 이전 DSP 핸들을 유지하는 재시작은 아니다. DMB ARM 출력 풀 `0x84000000`은 이 범위 밖에 있다. 여기에 접근하는 DMA의 정지는 별도로 검증해야 한다.
 - `--stock-bridge`는 순정 ARM 재로드 루프도 실행한다. reset, 이미지 로드, MMU, 설정, handshake 호출을 대역으로 실행해 handshake가 계속 실패하면 3회 후 0을, 두 번째에 성공하면 2회 후 1을 반환함을 확인했다. 대역은 실제 하드웨어 초기화 결과를 보장하지 않는다. 보고서는 `build/dsp-frame-contract/reload-recovery/report.json`이다.
 
+##### 타임아웃 뒤 STOP과 리셋 상태
+
+- **VERIFIED — BSI에서 MAF로 정지 인계.** BSI의 공통 종료 `0x4c7d0`은 `0x4c840–0x4c860`에서 2바이트 STOP `2`를 쓰기 핸들 `0x00101574`로 보낸다. `0x51b70–0x51bb0`은 이 핸들을 읽기 핸들 `0x00101554`에서 연다. BSI의 `0x4c8c4–0x4c964`는 열린 BSI 객체의 핸들·메모리를 정리하고 `0x4c97c–0x4c9a8`에서 `0x00101534` 큐를 비운다. 이 구간은 BSI 자원 반환의 근거다. 프레임 디코더의 DSP 입력·출력·DPB 접근 종료 시점은 여기서 관측할 수 없다.
+- **VERIFIED — 화면 자원 해제 조건.** MAF가 상태 4에서 STOP `2`를 읽으면 `0x5af8c → 0x5ac1c`가 선택적 재로드 뒤 0을 반환한다. 바깥 루프 `0x5cf2c` 또는 `0x5d014`에서 이 0은 `0x5d050 → 0x5916c → 0x5cf44`를 탄다. `0x5916c`는 정지 알림과 큐 소진을 처리한다. `0x5cf44–0x5cf54`에서 `[0x00272714] != 0`이고 상태 비트 `0x20`이 꺼져 있으면 `0x56e40`을 부른다. 상태 4에서는 후자가 충족된다. `0x56e40`은 Lock에 쓰인 포인터 슬롯 `0x00b12010`을 지우고 overlay를 숨긴 뒤 overlay·primary·DirectDraw의 `Release`를 호출한다. 이 함수에는 Lock 대상으로의 `Unlock` 호출이 없으며 COM 반환 참조 수도 사용하지 않는다. 이후 `[0x00272714]` 값이 10–14 밖이면 `0x5d4e4 → 0x55a64`의 `0x220810` 정리가 이어진다. 10–14는 `0x5950c → 0x55ed0`의 `0x220868` 경로다.
+- **VERIFIED — 순정 ARM STOP 대역.** `0x5cf28`에서 상태 4를 주고 STOP `2`를 전달했다. 화면 상태 0과 1을 재로드 플래그 0과 1에 각각 조합했다. 네 경우 모두 순정 STOP 핸들러와 MAF 정지 꼬리를 실행했다. 화면 상태 0은 `0x56e40`을 건너뛰고, 상태 1은 hide 뒤 COM `Release` 세 번과 네 포인터 슬롯의 초기화를 수행했다. `Release` 대역은 참조가 남도록 1을 반환했다. 시험 결과는 DMB의 호출 순서와 슬롯 상태를 입증하며 실제 DirectDraw 객체 수명은 **UNKNOWN**이다.
+- **VERIFIED — 리셋 상태와 부트 결과.** `0x1025784c`는 `RM_RSTST_IVA2`에 W1C 마스크 `0x700`을 쓰고 `RM_RSTCTRL_IVA2` bit 2를 세운다. 이어 제어값 `7`을 쓰고 bit 1을 내린다. `0x102575e8`은 나머지 리셋 비트를 해제하고 `0x10257684`에서 bit 8(`IVA2_SW_RST1`)을 검사한다. bit 8은 DSP 리셋 해제 상태다. 순정 ARM 코드를 모의 MMIO에서 실행해 이 쓰기 순서를 확인했다. bit 8을 끝까지 0으로 유지했을 때 `0x10257698`은 시간 초과를 기록한 뒤 계속 실행했다. 부트 공유 메모리에 `0x5a5a7c7c`를 주입하자 결과는 1이었다. [TI SPRUF98Y §4.5.9.4, 표 4-289 및 4-291](https://www.ti.com/lit/ug/spruf98y/spruf98y.pdf?ts=1732241181555#page=282)
+- **UNKNOWN — 기존 입력·출력·DPB의 접근 종료.** IVA2.2의 리셋 범위에는 DSP, 비동기 브리지 일부, MMU 및 비디오 시퀀서가 포함된다. TI는 정상 소프트웨어 리셋 전에 시퀀서와 DSP를 idle 상태에 두는 순서를 제시한다. 분석한 bridge는 `0x1025784c`에서 IVA2 리셋을 직접 요청하며 영상 EDMA 채널 정지·대기나 L3에 이미 제출된 접근의 소진은 관측하지 않는다. 새 근거가 생기면 PID에 따라 선택된 CC의 `CCSTAT`(OMAP35x `0x01c00640`)과 대상 전송의 완료, 마지막 메모리 접근 및 화면 DMA의 표면 참조를 확인해야 한다. 리셋 후 `CCSTAT`의 초기값만으로 리셋 전에 발행된 외부 쓰기를 판정할 수 없다. 핸들 배열의 초기화는 기존 DPB 핸들의 무효화를 보여 주며 이전 DPB 메모리의 반환 시점과 접근 종료는 여전히 미확인이다. [TI SPRUF98Y 표 4-11, §4.5.9.4 및 표 14-327](https://www.ti.com/lit/ug/spruf98y/spruf98y.pdf?ts=1732241181555#page=1990)
+
 ## P2. 독립 ARM 테스트 골격
 
 현재 독립 백엔드의 실행 조건은 충족되지 않았다. 공급자 0의 물리 버퍼와 DMB 별칭은 준비 경로가 확인되었으나, 완료 후 CPU 가시성과 실패 이후 DMA/DPB 접근 종료를 동시에 보장하는 순정 호출이 필요하다. 그 전에는 기존 `ce_dsp_frame_lease`의 이벤트 대역과 h264bsd 표시만 실행한다.
+
+**VERIFIED — 구현 준비 판정.** 기존 `ce_dsp_frame_lease`는 응답, 입력 반환, 픽셀 완료, CPU 가시성, 격리 해제를 독립 이벤트로 받을 수 있다. 향후 공급자가 각 이벤트의 근거를 제공하면 이 구조를 확장할 수 있다. 이번에 확인한 STOP·COM `Release`·재시작 성공으로는 `i30_dsp_frame_quiesced`의 조건을 만족시킬 수 없다. 실제 독립 백엔드 구현은 보류했다. DSP UYVY를 연결하려면 검증된 stride·크롭·표면 수명과 함께 기존 I420 크기 검사를 우회하지 않는 명시적 출력 형식 계약이 필요하다.
 
 `src/ce/experiments/ce_dsp_frame_lease.*`는 요청 번호마다 응답, 입력 반환, DMA 픽셀 완료, CPU 가시성 및 출력 없음 통지를 받는다. 응답·픽셀 완료·CPU 가시성을 확인한 뒤 I420 치수와 바이트 수를 검사해 동기식 DirectDraw 콜백을 시도하고, 실패하면 GDI 콜백을 쓴다. 입력은 응답과 입력 반환이 확인되면 재사용할 수 있다. 타임아웃처럼 완료를 증명할 수 없는 요청은 격리하며 공급자가 해당 버퍼에 대한 모든 접근 종료를 증명해야 새 요청을 받을 수 있다. WinCE ARM PE 시험에서 조기 표시 차단, 이전 요청 번호 거부, 출력 없음, 오류 후 격리와 표시 폴백을 검증했다. 기존 Android Auto 및 DirectDraw 경로와의 링크는 없다.
 
@@ -109,6 +119,9 @@
   --compiler "$env:LOCALAPPDATA/i30-phase5-tools/arm-gnu-14.2/bin/arm-none-eabi-gcc.exe" `
   --stock-disk build/recovery/media/stock-diska.img `
   --stock-bridge build/ti-codec-static/rom/dsp_bridge.dll `
-  --output build/dsp-frame-contract/lease-rerun
+  --stock-kernel-text build/dsp-frame-contract/kernel.dll.1000.bin `
+  --output build/dsp-frame-contract/cache-stop-reset-rerun
 python -m unittest discover -s tests -p test_dsp_h264_vectors.py
 ```
+
+이번 순정 ARM과 기존 lease 시험의 로컬 결과는 `build/dsp-frame-contract/cache-stop-reset/report.json`에 있다. MMIO·OS·COM의 대역과 실제 DSP·EDMA·DSS의 범위를 구분한다.

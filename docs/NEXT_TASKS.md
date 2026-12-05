@@ -13,7 +13,7 @@
 
 1. 순정 WinCE에서 프로세스·스레드 CPU와 힙·핸들 계측을 확보한다. 같은 지도 상태에서 협력적 렌더링 일시 중지 후보를 찾은 뒤 A/B를 비교한다. 지도 종료 C는 독립 투사와 복구 계약이 확보되면 검토한다. [A 기준 및 의존성](testing/AARE_STOCK_RESOURCE_BASELINE.md)
 2. HAL이 UYVY를 광고한다. 800×480 표면의 Create·Lock 결과와 Flip 완료, 후방카메라의 점유 반환을 실제 드라이버에서 확인한 뒤 선택형 출력에 연결한다. CE6 호출 계약과 실패 처리는 별도 명세를 따른다. [출력 근거 및 ARM 비교](testing/AARE_STOCK_RESOURCE_BASELINE.md#hal과-arm-성능-대조), [UYVY 구현 명세](android-auto/aare/UYVY_DIRECTDRAW_IMPLEMENTATION_SPEC.md)
-3. 순정 H.264의 픽셀 전송에서 PaRAM 완료 모드, ARM 목적지 매핑·캐시 처리와 오류 뒤 DMA·DPB 접근 종료를 연결한다. 버퍼 수명이 확인되면 에뮬레이터에서 독립 호출을 검토한다. [프레임 완료와 버퍼 반환](hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md)
+3. 순정 H.264의 새 캡처 또는 모델이 확보되면 최종 DMB PTE, ARM 픽셀 가시성 및 타임아웃 뒤 DMA·DPB의 접근 종료를 확인한다. 이 조건이 충족되면 `ce_dsp_frame_lease`에 순정 이벤트를 연결하는 작업을 재개한다. [프레임 완료와 버퍼 반환](hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md)
 4. 물리 USB에서는 새 폰의 AARE 및 등록 인증서 설정 후 첫 영상·터치·분리·재연결을 확인한다. 기존 AOA 상태로 시동할 때의 최초 타임아웃, 자동 실행 옵션 나머지 조합과 실기 카메라·비정상 종료 복구도 남아 있다. [기존 실폰 결과](testing/AARE_PHYSICAL_USB_RECOVERY.md)
 5. 실차 설치 전에는 보드 식별, 쓰기 범위, 원본 백업, 독립 복구, 업데이트 실패를 별도 검증한다. [안전](safety/PHASE6_BRICK_RISK_ASSESSMENT.md)
 6. AARE 1.6.0 설치는 완료됐다. 다음은 사용자가 스마트폰에서 앱을 열고 P12 가져오기와 수신기 지문 승인을 수행한 뒤 첫 영상·터치·분리·재연결을 확인하는 것이다. ADB 점유는 이미 해제했다. [설치 기록](android-auto/aare/AARE_APK_INSTALL_ATTEMPT.md)
