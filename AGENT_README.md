@@ -2,6 +2,12 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-05 D: DSP H.264 실행 조건
+
+- `c9fe165`에서 이어서 DMB 순정 APP과 .061 ROM의 좁은 종료·완료 구간을 대조했다. `0x220810`은 `+0x74`의 디코더 슬롯을 정리하고 `0x22081c`는 `+0x18c`의 별도 슬롯 경로다. Bridge의 완료 응답 처리와 픽셀 DMA 반환은 구분한다. 실제 H.264 기능 응답, 픽셀 완료, 캐시 일관성, 부분 실패나 타임아웃 후 안전한 반환은 미확인이다.
+- `c13fc16`의 독립 CE SDK 진단은 `build/dsp-admission-ce/`에 있다. `--admission`은 `VID1:`, `DSP1:` 등록 조회와 검색 핸들 반환만 한다. 실제 CE ARM PE의 API 대역 7개 및 프레임 비교 단위 시험 2개가 통과했다. `--video-decoder dsp` 빌드는 산출물 생성 전에 차단된다. `build/dsp-baseline-ce/`의 기존 h264bsd 빌드 세 파일은 기준과 해시가 일치했다.
+- `build/dsp-contract-c9fe165/`에 정적 근거, 네 크기의 Annex B 입력·기준 I420 및 검증 보고서를 보관한다. 소프트웨어 I420 16프레임과 패딩 포함 UYVY 16프레임의 검증, 잘못된 순서와 길이 거부를 확인했다. 이어서 순정 코드가 자연스럽게 수행한 버전 응답과 디코더 슬롯 정상 반환을 관측한다. DMA 중단·버퍼 반환이 검증된 경우에만 독립 디코딩과 기존 GDI/DirectDraw 출력 연결을 진행한다. [DSP 실행 조건과 재현](docs/hardware/hardware-acceleration/DSP_H264_ADMISSION.md)
+
 ## 2026-12-05 D: CE DirectDraw UYVY 출력
 
 - 실험 옵션 `--directdraw-output`은 h264bsd의 I420을 CE 네이티브 투사 창으로 보낸다. CE SDK로 링크한 `i30ddraw.dll`이 UYVY 비디오 메모리 표면을 관리한다. 기본 h264bsd + GDI와 기존 선택형 NEON은 유지했다. 표면·표시권 확보가 실패하면 GDI로 이어간다. 코드 기준은 `ded0d6d`다.
