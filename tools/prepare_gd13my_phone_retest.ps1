@@ -1,6 +1,7 @@
 param(
     [switch]$Launch,
     [ValidatePattern('^\d+-\d+(\.\d+)*$')][string]$UsbPort,
+    [string]$Candidate,
     [ValidateRange(180, 14400)][int]$Seconds = 1800
 )
 
@@ -34,11 +35,25 @@ if ($manifest.image_sha256 -ne $expectedImage -or !$manifest.compact_diska -or
 & $python -c 'import ctypes, pyfatfs, sys, tkinter, unicorn, usb; ctypes.WinDLL(sys.argv[1])' $libusb
 if ($LASTEXITCODE -ne 0) { throw 'Python and libusb preflight failed.' }
 Write-Output 'Recovered physical-phone emulator inputs verified.'
+$label = 'reference'
+if ($Candidate) {
+    $candidateDir = (Resolve-Path -LiteralPath $Candidate).Path
+    $candidateImage = Join-Path $candidateDir 'candidate.img'
+    $candidateManifest = Get-Content -LiteralPath (Join-Path $candidateDir 'image.json') -Raw | ConvertFrom-Json
+    if ($candidateManifest.reference_sha256 -ne $expectedImage -or
+        (Get-FileHash -LiteralPath $candidateImage).Hash -ne $candidateManifest.image_sha256) {
+        throw 'The separate physical-phone candidate does not match its recorded image.'
+    }
+    $image = $candidateImage
+    $label = 'candidate'
+    Write-Output 'Separate physical-phone candidate image verified.'
+}
 if (!$Launch) { return }
 if (!$UsbPort) { throw 'Specify the confirmed phone BUS-PORT when launching the test.' }
 
-$run = Join-Path $root ("build/phone-retest-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+$run = Join-Path $root ("build/phone-retest-$label-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Path $run | Out-Null
+Write-Output "Physical-phone $label logs: $run"
 & $python (Join-Path $PSScriptRoot 'view_gd13my.py') --image $rom --disk $disk --app-volume $image `
     --host-utc-offset $manifest.emulator_utc_offset --output-dir $run --save-state (Join-Path $run 'guest.sqlite3') `
     --micom-display navi --assist-navi-start --assist-touch-calibration --auto-calibrate --software-gl-app $navi `
