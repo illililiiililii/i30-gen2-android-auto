@@ -3,6 +3,10 @@
 
 #include "ce_aa_video.h"
 #include "ce_aa_native_win.h"
+#ifdef I30_CE_DDRAW_OUTPUT
+#include "ce_aa_ddraw.h"
+int32_t SendMessageW(CE_HANDLE, uint32_t, uint32_t, int32_t);
+#endif
 #ifdef I30_CE_WAVE_NATIVE
 #include "ce_wave.h"
 #endif
@@ -60,6 +64,10 @@ typedef struct Projection {
     CE_HANDLE window;
     CE_HANDLE video_stopped;
     I30Video *decoder;
+#ifdef I30_CE_DDRAW_OUTPUT
+    uint8_t *ddraw_frame;
+    int ddraw_attempted, ddraw_disabled;
+#endif
     enum VideoState state;
     uint32_t session;
     unsigned requested_focus, granted_focus;
@@ -257,8 +265,26 @@ static int fields(const uint8_t *bytes, unsigned size, uint32_t *field1, uint32_
     return (int)seen;
 }
 
+#ifdef I30_CE_DDRAW_OUTPUT
+static void yield_ddraw(Projection *video)
+{
+    if (video->ddraw_attempted) {
+        uint32_t ignored;
+        SendMessageTimeout(video->window, I30_DDRAW_YIELD_MESSAGE, 0, 0, 0, 100, &ignored);
+        video->ddraw_attempted = 0;
+    }
+}
+#endif
+
 static void reset_video(Projection *video)
 {
+#ifdef I30_CE_DDRAW_OUTPUT
+    yield_ddraw(video);
+    if (video->ddraw_frame)
+        LocalFree(video->ddraw_frame);
+    video->ddraw_frame = 0;
+    video->ddraw_disabled = 0;
+#endif
     i30_video_close(video->decoder);
     video->decoder = 0;
     video->requested_focus = 0;
@@ -303,6 +329,48 @@ static void end_paint(void *window, CE_HANDLE dc)
 #endif
 }
 
+#ifdef I30_CE_DDRAW_OUTPUT
+static CE_HANDLE begin_ddraw_fallback(void *context)
+{
+    return begin_paint(((Projection *)context)->window);
+}
+
+static void end_ddraw_fallback(void *context, CE_HANDLE dc)
+{
+    end_paint(((Projection *)context)->window, dc);
+}
+
+static int present_i420(void *context, const I30VideoGeometry *geometry, const uint8_t *pixels)
+{
+    Projection *video = context;
+    const CE_HANDLE window = video->window;
+    const unsigned size = i30_ddraw_payload_size(geometry);
+    if (video->ddraw_disabled || !size || window != FindWindowW(I30_NAVIGATION_PROJECTION_CLASS, 0) ||
+        i30_projection_surface() != window) {
+        yield_ddraw(video);
+        return 0;
+    }
+    if (!IsWindowVisible(window)) {
+        uint32_t visible = 0;
+        if (!SendMessageTimeout(window, I30_FIRST_PICTURE_MESSAGE, 0, 0, 0, 100, &visible) || !visible)
+            return 0;
+    }
+    if (!video->ddraw_frame)
+        video->ddraw_frame = LocalAlloc(0, sizeof(*geometry) + I30_DDRAW_I420_MAX);
+    if (!video->ddraw_frame)
+        return 0;
+    __builtin_memcpy(video->ddraw_frame, geometry, sizeof(*geometry));
+    __builtin_memcpy(video->ddraw_frame + sizeof(*geometry), pixels, size);
+    const I30DdrawCopy copy = {I30_DDRAW_FRAME_TAG, sizeof(*geometry) + size, video->ddraw_frame};
+    const int result = SendMessageW(window, I30_DDRAW_COPY_MESSAGE, 0, (int32_t)(uintptr_t)&copy);
+    if (result != 1)
+        yield_ddraw(video);
+    video->ddraw_attempted = result == 1;
+    video->ddraw_disabled = result == -1;
+    return result == 1;
+}
+#endif
+
 static int update_focus(const I30SecureChannel *wire, Projection *video, unsigned unsolicited)
 {
     if (!video->requested_focus)
@@ -310,6 +378,10 @@ static int update_focus(const I30SecureChannel *wire, Projection *video, unsigne
     unsigned focus = i30_projection_surface() == video->window ? video->requested_focus : NATIVE;
     if (unsolicited && focus == video->granted_focus)
         return 1;
+#ifdef I30_CE_DDRAW_OUTPUT
+    if (focus == NATIVE)
+        yield_ddraw(video);
+#endif
     const uint8_t reply[] = {0x80, 8, 8, (uint8_t)focus, 16, (uint8_t)unsolicited};
     if (!wire->send(wire->context, VIDEO_CHANNEL, 0, reply, sizeof(reply)))
         return 0;
@@ -800,7 +872,11 @@ static int paint_packet(const I30SecureChannel *wire, Projection *video, unsigne
     uint32_t session = video->session;
     if (video->state != STREAMING || length <= prefix)
         return 0;
+#ifdef I30_CE_DDRAW_OUTPUT
+    const I30VideoTarget target = {video, begin_ddraw_fallback, end_ddraw_fallback, present_i420};
+#else
     const I30VideoTarget target = {video->window, begin_paint, end_paint};
+#endif
     int can_paint = video->granted_focus != NATIVE && i30_projection_surface() == video->window;
     int rendered = i30_video_push(video->decoder, can_paint ? &target : 0, message + prefix, length - prefix);
     if (rendered < 0)

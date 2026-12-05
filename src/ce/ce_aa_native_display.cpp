@@ -6,6 +6,9 @@ extern "C" {
 }
 #include "ce_aa_usb_session.h"
 #include "ce_startup_pref.h"
+#ifdef I30_CE_DDRAW_OUTPUT
+#include "ce_aa_ddraw.h"
+#endif
 
 namespace {
 
@@ -59,6 +62,12 @@ int ScreenToClient(CE_HANDLE, CePoint *);
 CE_HANDLE WindowFromPoint(CePoint);
 int DeleteFileW(const CE_WCHAR *);
 uint32_t GetTickCount(void);
+#ifdef I30_CE_DDRAW_OUTPUT
+CE_HANDLE LoadLibraryW(const CE_WCHAR *);
+void (*GetProcAddressW(CE_HANDLE, const CE_WCHAR *))(void);
+int FreeLibrary(CE_HANDLE);
+int GetClipBox(CE_HANDLE, CeRect *);
+#endif
 }
 
 constexpr uint32_t ws_child = 0x40000000, ws_popup = 0x80000000;
@@ -131,6 +140,12 @@ struct Projection {
     unsigned touch_head, touch_count;
     uint32_t touch_position;
     uint32_t touches[32];
+#ifdef I30_CE_DDRAW_OUTPUT
+    CE_HANDLE ddraw_module;
+    int (*ddraw_present)(CE_HANDLE, const I30VideoGeometry *, const uint8_t *, int (*)(void *), void *);
+    void (*ddraw_yield)(CE_HANDLE);
+    bool ddraw_active, ddraw_rejected;
+#endif
 };
 
 CE_HANDLE module = reinterpret_cast<CE_HANDLE>(-1);
@@ -150,6 +165,82 @@ Projection *state_for(CE_HANDLE window)
 {
     return reinterpret_cast<Projection *>(static_cast<uint32_t>(GetWindowLongW(window, CE_GWL_USERDATA)));
 }
+
+#ifdef I30_CE_DDRAW_OUTPUT
+void yield_ddraw(CE_HANDLE window, Projection *state)
+{
+    if (state && state->ddraw_active) {
+        state->ddraw_yield(window);
+        state->ddraw_active = false;
+    }
+}
+
+struct OverlayOwner { CE_HANDLE window; Projection *state; };
+
+int ddraw_display_safe(void *argument)
+{
+    auto *owner = static_cast<OverlayOwner *>(argument);
+    const CE_HANDLE window = owner->window;
+    auto *state = owner->state;
+    if (state->closing || !IsWindowVisible(window) ||
+        InterlockedCompareExchange(&state->status, 0, 0) != I30_USB_MEDIA ||
+        !i30_projection_above_map(window, state->map) || !i30_stock_display_safe())
+        return 0;
+    constexpr uint32_t dcx_cache = 2, dcx_clipsiblings = 0x10;
+    CE_HANDLE dc = GetDCEx(window, nullptr, dcx_cache | dcx_clipsiblings);
+    if (!dc)
+        return 0;
+    CeRect box{};
+    const int region = GetClipBox(dc, &box);
+    ReleaseDC(window, dc);
+    return region == 2 && box.left == 0 && box.top == 0 &&
+           box.right == I30_VIDEO_WIDTH && box.bottom == I30_VIDEO_HEIGHT;
+}
+
+int ddraw_frame(CE_HANDLE window, Projection *state, const I30DdrawCopy *copy)
+{
+    if (!copy || copy->tag != I30_DDRAW_FRAME_TAG)
+        return 0;
+    if (state->ddraw_rejected)
+        return -1;
+    OverlayOwner owner{window, state};
+    if (!copy->data || copy->size < sizeof(I30VideoGeometry) || !ddraw_display_safe(&owner)) {
+        yield_ddraw(window, state);
+        return 0;
+    }
+    I30VideoGeometry geometry;
+    __builtin_memcpy(&geometry, copy->data, sizeof(geometry));
+    const unsigned size = i30_ddraw_payload_size(&geometry);
+    if (!size || copy->size != sizeof(geometry) + size) {
+        yield_ddraw(window, state);
+        return 0;
+    }
+    if (!state->ddraw_module) {
+        state->ddraw_module = LoadLibraryW(L"\\DiskA\\Application\\NAVI\\i30ddraw.dll");
+        if (state->ddraw_module) {
+            state->ddraw_present = reinterpret_cast<decltype(state->ddraw_present)>(
+                GetProcAddressW(state->ddraw_module, L"I30DdrawPresent"));
+            state->ddraw_yield = reinterpret_cast<decltype(state->ddraw_yield)>(
+                GetProcAddressW(state->ddraw_module, L"I30DdrawYield"));
+        }
+        if (!state->ddraw_present || !state->ddraw_yield) {
+            state->ddraw_rejected = true;
+            OutputDebugStringW(L"i30 CE DirectDraw provider unavailable; using GDI.\r\n");
+            return -1;
+        }
+    }
+    const bool was_active = state->ddraw_active;
+    state->ddraw_active = state->ddraw_present(window, &geometry,
+        static_cast<const uint8_t *>(copy->data) + sizeof(geometry), ddraw_display_safe, &owner) == 1;
+    if (!state->ddraw_active) {
+        /* A driver or format rejection is persistent for this projection window. */
+        state->ddraw_rejected = ddraw_display_safe(&owner);
+    } else if (!was_active) {
+        OutputDebugStringW(L"i30 CE DirectDraw UYVY output presented.\r\n");
+    }
+    return state->ddraw_rejected ? -1 : state->ddraw_active;
+}
+#endif
 
 void release(Projection *state)
 {
@@ -212,6 +303,9 @@ uint32_t run_usb(void *argument)
 
 bool hide(CE_HANDLE window)
 {
+#ifdef I30_CE_DDRAW_OUTPUT
+    yield_ddraw(window, state_for(window));
+#endif
     return !IsWindowVisible(window) ||
            SetWindowPos(window, nullptr, 0, 0, 0, 0, visibility_flags | swp_hide);
 }
@@ -550,6 +644,11 @@ void refresh(CE_HANDLE window, Projection *state)
         hide(window);
         return;
     }
+#ifdef I30_CE_DDRAW_OUTPUT
+    OverlayOwner owner{window, state};
+    if (state->ddraw_active && !ddraw_display_safe(&owner))
+        yield_ddraw(window, state);
+#endif
     if (!i30_projection_above_map(window, state->map) && !hide(window))
         return;
     if (!place(window, state->map)) {
@@ -633,6 +732,14 @@ int32_t window_proc(CE_HANDLE window, uint32_t message, uint32_t param, int32_t 
 {
     Projection *state = state_for(window);
     if (state) {
+#ifdef I30_CE_DDRAW_OUTPUT
+        if (message == I30_DDRAW_COPY_MESSAGE)
+            return ddraw_frame(window, state, reinterpret_cast<const I30DdrawCopy *>(detail));
+        if (message == I30_DDRAW_YIELD_MESSAGE) {
+            yield_ddraw(window, state);
+            return 1;
+        }
+#endif
         if (message == I30_TOUCH_MESSAGE)
             return read_touch(window, state, param);
         if (message == I30_FIRST_PICTURE_MESSAGE) {
@@ -669,6 +776,11 @@ int32_t window_proc(CE_HANDLE window, uint32_t message, uint32_t param, int32_t 
             return 0;
         }
         if (message == wm_destroy) {
+#ifdef I30_CE_DDRAW_OUTPUT
+            yield_ddraw(window, state);
+            if (state->ddraw_module)
+                FreeLibrary(state->ddraw_module);
+#endif
             SetWindowLongW(window, CE_GWL_USERDATA, 0);
             KillTimer(window, display_timer);
             SetEvent(state->cancel);

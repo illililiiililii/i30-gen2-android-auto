@@ -241,11 +241,13 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           ui_config_margins=None, ui_config_content=None, ui_config_stable=None,
           local_mtls_test=False, custom_peer_validation=None, custom_key_type='all', aa_diagnostics=False,
           night_sensor=False, audio_playback=False, audio_capture=False, neon_bgra=False,
-          h264_neon_chroma=False):
+          h264_neon_chroma=False, directdraw_output=False):
     if neon_bgra and (not virtual_lcd_bench or not h264_source or not bearssl_source):
         raise ValueError('The NEON converter requires the isolated virtual LCD bench with native video')
     if h264_neon_chroma and (not virtual_lcd_bench or not h264_source or not bearssl_source):
         raise ValueError('The NEON chroma experiment requires the isolated virtual LCD bench with native video')
+    if directdraw_output and (virtual_lcd_bench or not h264_source or not bearssl_source):
+        raise ValueError('DirectDraw output requires a native-window build with h264bsd and BearSSL')
     source = ROOT / 'src/ce'
     exports = rom_exports()
     target_flags, decoder_flags = CODEGEN_FLAGS[codegen]
@@ -298,6 +300,10 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                     api = (*api, *WAVE_PLAYBACK_API)
                 if audio_capture:
                     api = (*api, *WAVE_CAPTURE_API)
+                if directdraw_output:
+                    api = (*api, 'SendMessageW')
+            if directdraw_output and target == NAVIGATION_MODULE:
+                api = (*api, 'LoadLibraryW', 'GetProcAddressW', 'FreeLibrary', 'GetClipBox')
             asm = work / 'imports.S'
             asm.write_text(import_assembly(exports, api), encoding='ascii')
             elf = work / (target + '.elf')
@@ -310,7 +316,9 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 units.append(source / 'ce_aa_usb_session.c')
                 if target == NAVIGATION_MODULE:
                     native = work / 'navigation.o'
-                    run_tool([compiler, *options, '-fno-exceptions', '-fno-rtti', '-c', source / unit, '-o', native])
+                    native_flags = ('-DI30_CE_DDRAW_OUTPUT',) if directdraw_output else ()
+                    run_tool([compiler, *options, *native_flags, '-fno-exceptions', '-fno-rtti',
+                              '-c', source / unit, '-o', native])
                     units.extend((native, *link_libs[:1]))
                 else:
                     units.append(source / unit)
@@ -329,6 +337,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 if video:
                     units.extend(('-DI30_NATIVE_VIDEO', f'-I{h264_source / "src"}', source / 'ce_aa_video.c',
                                   source / 'ce_aa_projection.c', decoder))
+                    if directdraw_output:
+                        units.extend(('-DI30_CE_DDRAW_OUTPUT', '-DI30_VIDEO_UYVY_STAGING'))
                     if neon_bgra:
                         units.extend(('-DI30_VIDEO_NEON_BGRA',
                                       compile_neon(source / 'ce_aa_bgra_neon.c', 'bgra-neon.o')))
@@ -379,6 +389,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 report[target]['local_mtls_test'] = True
             if target == DRIVER:
                 report[target]['aa_diagnostics'] = bool(aa_diagnostics)
+            if directdraw_output and target in (DRIVER, NAVIGATION_MODULE):
+                report[target]['directdraw_output'] = True
             if custom_peer_validation:
                 report[target]['custom_peer_validation'] = custom_peer_validation
                 report[target]['custom_key_type'] = custom_key_type
@@ -447,6 +459,8 @@ def main():
     parser.add_argument('--bearssl-source', type=Path, help='Include the native TLS stage from an extracted BearSSL release')
     parser.add_argument('--h264-source', type=Path, help='Include the guest video channel and decoder for an authorized surface')
     parser.add_argument('--virtual-lcd-bench', action='store_true', help='Use the LCD in an isolated virtual-phone test image')
+    parser.add_argument('--directdraw-output', action='store_true',
+                        help='Opt in to CE SDK DirectDraw through the native projection window')
     parser.add_argument('--neon-bgra', action='store_true',
                         help='Use the Cortex-A8 NEON BGRA converter in the isolated LCD bench')
     parser.add_argument('--video-format', choices=('bgra', 'rgb565'), default='bgra',
@@ -548,7 +562,7 @@ def main():
                    custom_key_type=args.custom_key_type, aa_diagnostics=args.aa_diagnostics,
                    night_sensor=args.night_sensor, audio_playback=args.audio_playback,
                    audio_capture=args.audio_capture, neon_bgra=args.neon_bgra,
-                   h264_neon_chroma=args.h264_neon_chroma)
+                   h264_neon_chroma=args.h264_neon_chroma, directdraw_output=args.directdraw_output)
     print(json.dumps(report, indent=2))
 
 

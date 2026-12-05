@@ -16,6 +16,10 @@ PROBES = {
                                         'ddraw.dll': {'DirectDrawCreate'}}),
     'dsp': ('ce_dsp_sdk_probe.cpp', {'coredll.dll': {'FindFirstDevice', 'FindClose', 'OutputDebugStringW'}}),
 }
+OUTPUT_PROVIDER = ('ce_ddraw_sdk_output.cpp', {'coredll.dll': {'GetClientRect', 'ClientToScreen',
+                                                             'OutputDebugStringW'},
+                                              'ddraw.dll': {'DirectDrawCreate'}})
+OUTPUT_EXPORTS = {'I30DdrawPresent', 'I30DdrawYield'}
 
 
 def audit(exe, probe, evidence):
@@ -24,8 +28,9 @@ def audit(exe, probe, evidence):
     if (pe.FILE_HEADER.Machine, opt.Magic, opt.Subsystem,
             opt.MajorSubsystemVersion, opt.MinorSubsystemVersion) != (0x1c2, 0x10b, 9, 6, 0):
         raise ValueError('Expected GD13MY-compatible PE32 0x01c2 with Windows CE subsystem 6.0')
-    if pe.is_dll():
-        raise ValueError('Expected a standalone executable')
+    provider = probe == 'ddraw-output'
+    if pe.is_dll() != provider:
+        raise ValueError('Unexpected CE image kind')
     entry = opt.AddressOfEntryPoint & ~1
     section = pe.get_section_by_rva(entry)
     if section is None or not section.IMAGE_SCN_MEM_EXECUTE:
@@ -34,7 +39,7 @@ def audit(exe, probe, evidence):
         raise ValueError('Unexpected delay-loaded module')
 
     modules = json.loads(evidence.read_text(encoding='utf-8'))['modules']
-    required = PROBES[probe][1]
+    required = (OUTPUT_PROVIDER if provider else PROBES[probe])[1]
     loaded = {}
     for row in getattr(pe, 'DIRECTORY_ENTRY_IMPORT', []):
         dll = row.dll.decode('ascii').lower()
@@ -55,8 +60,16 @@ def audit(exe, probe, evidence):
     if probe == 'dsp' and set(loaded['coredll.dll']) & {
             'CreateFileW', 'DeviceIoControl', 'ActivateDevice', 'ActivateDeviceEx', 'LoadLibraryW', 'GetProcAddressW'}:
         raise ValueError('DSP discovery probe unexpectedly imports a driver access API')
-    return {'file': exe.name, 'sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'machine': '0x01c2',
-            'ce_subsystem': '6.0', 'entry_rva': hex(opt.AddressOfEntryPoint), 'imports': loaded}
+    result = {'file': exe.name, 'sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'machine': '0x01c2',
+              'ce_subsystem': '6.0', 'entry_rva': hex(opt.AddressOfEntryPoint), 'imports': loaded}
+    if provider:
+        exports = getattr(pe, 'DIRECTORY_ENTRY_EXPORT', None)
+        symbols = exports.symbols if exports else ()
+        if (len(symbols) != len(OUTPUT_EXPORTS) or any(s.name is None or s.forwarder for s in symbols) or
+                {s.name.decode('ascii') for s in symbols} != OUTPUT_EXPORTS):
+            raise ValueError('Unexpected DirectDraw provider exports')
+        result['exports'] = sorted(OUTPUT_EXPORTS)
+    return result
 
 
 def build(args):
@@ -84,19 +97,22 @@ def build(args):
     output.mkdir(parents=True, exist_ok=False)
 
     results = {}
-    for probe, (filename, _) in PROBES.items():
+    targets = {'ddraw-output': OUTPUT_PROVIDER} if args.ddraw_output else PROBES
+    for probe, (filename, _) in targets.items():
         source = ROOT / 'src/ce/experiments' / filename
         obj = output / f'{probe}.obj'
-        exe = output / f'i30-{probe}-sdk-probe.exe'
+        provider = probe == 'ddraw-output'
+        exe = output / ('i30ddraw.dll' if provider else f'i30-{probe}-sdk-probe.exe')
         subprocess.run([compiler, '/nologo', '/c', '/O2', '/MT', '/GS-', '/GR-', '/QRarch4T',
                         '/QRinterwork-return', '/D_WIN32_WCE=0x600', '/DUNDER_CE=600',
                         '/DARMV4I', '/D_ARM_', '/DARM', '/DTHUMBSUPPORT', '/DUNICODE', '/D_UNICODE',
                         f'/I{sdk_include}', f'/I{common_include}', f'/I{ce / "include"}',
                         f'/Fo{obj}', source], check=True, cwd=output)
         libs = [sdk_lib / 'coredll.lib', corelibc]
-        if probe == 'ddraw':
+        if probe == 'ddraw' or provider:
             libs.append(sdk_lib / 'ddraw.lib')
-        subprocess.run([linker, '/nologo', '/SUBSYSTEM:WINDOWSCE,6.00', '/ENTRY:WinMainCRTStartup',
+        entry = ['/DLL', '/ENTRY:DllMain'] if provider else ['/ENTRY:WinMainCRTStartup']
+        subprocess.run([linker, '/nologo', '/SUBSYSTEM:WINDOWSCE,6.00', *entry,
                         '/BASE:0x10000', '/INCREMENTAL:NO', '/NODEFAULTLIB', f'/OUT:{exe}', obj, *libs],
                        check=True, cwd=output)
         results[probe] = audit(exe, probe, args.rom_evidence)
@@ -112,8 +128,9 @@ def main():
     compile_mode.add_argument('--sdk', type=Path, required=True)
     compile_mode.add_argument('--ce-tools', type=Path, required=True, help='Legacy Visual Studio VC/ce directory')
     compile_mode.add_argument('--output', type=Path, required=True)
+    compile_mode.add_argument('--ddraw-output', action='store_true', help='Build only the experimental provider DLL')
     inspect_mode = modes.add_parser('inspect')
-    inspect_mode.add_argument('probe', choices=PROBES)
+    inspect_mode.add_argument('probe', choices=(*PROBES, 'ddraw-output'))
     inspect_mode.add_argument('exe', type=Path)
     args = parser.parse_args()
     try:

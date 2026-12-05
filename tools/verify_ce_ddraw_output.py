@@ -1,0 +1,176 @@
+"""Exercise the compiled CE6 DirectDraw provider with SDK-layout COM doubles."""
+
+import argparse
+from pathlib import Path
+import struct
+
+from unicorn.arm_const import UC_ARM_REG_R1
+
+from emulate_ce_usb import Machine, RAM
+
+
+WINDOW = 11
+DRAW, PRIMARY, OVERLAY = (RAM + offset for offset in (0x100, 0x200, 0x300))
+GEOMETRY, I420, SURFACE = (RAM + offset for offset in (0x1000, 0x1100, 0x1200))
+SURFACE_LOST = 0x887601C2
+FAILED = 0x80004005
+
+
+class DirectDraw(Machine):
+    def __init__(self, path):
+        super().__init__(path)
+        imports = next(item for item in self.pe.DIRECTORY_ENTRY_IMPORT if item.dll.lower() == b'ddraw.dll')
+        create, = imports.imports
+        self.put(create.address, self.hook('create_draw'))
+        # Slots and descriptor fields come from the CE 6.0 ARMv4I ddraw.h.
+        self.com(DRAW, {2: 'release', 5: 'create_surface', 17: 'cooperative'})
+        self.com(PRIMARY, {2: 'release'})
+        self.com(OVERLAY, {2: 'release', 19: 'lock', 26: 'unlock', 27: 'update'})
+        self.exports = {symbol.name.decode(): symbol.address for symbol in self.pe.DIRECTORY_ENTRY_EXPORT.symbols}
+        self.safety = self.hook('safe')
+        self.safe_to_present = True
+        self.lose_surface = self.bad_pitch = self.bad_unlock = self.reject_show = self.preempt = False
+        self.short_surface = self.reject_overlay = False
+        self.objects = set()
+        self.lifecycle = []
+        self.cpu.mem_write(GEOMETRY, struct.pack('<6I', 4, 2, 0, 0, 4, 2))
+        self.cpu.mem_write(I420, bytes(range(8)) + b'\x10\x11\x20\x21')
+        self.cpu.mem_write(SURFACE, b'\xa5' * 24)
+        setattr(self, '__rt_udiv', self.divide)
+
+    def com(self, instance, methods):
+        table = instance + 0x10
+        self.put(instance, table)
+        for index, name in methods.items():
+            self.put(table + index * 4, self.hook(name))
+
+    def present(self):
+        return self.run(self.exports['I30DdrawPresent'], (WINDOW, GEOMETRY, I420, self.safety, 0))
+
+    def yield_output(self):
+        self.run(self.exports['I30DdrawYield'], (WINDOW,))
+        assert not self.objects
+
+    def create_draw(self, adapter, out, outer, *_):
+        assert not (adapter or outer) and DRAW not in self.objects
+        self.objects.add(DRAW)
+        self.put(out, DRAW)
+        return 0
+
+    def cooperative(self, draw, window, flags, *_):
+        assert (draw, window, flags) == (DRAW, WINDOW, 0)
+        return 0
+
+    def create_surface(self, draw, desc, out, outer, *_):
+        assert draw == DRAW and not outer
+        caps = self.word(desc + 100)
+        if caps == 0x40:
+            surface = PRIMARY
+        else:
+            assert caps == 0x110 and PRIMARY in self.objects
+            assert self.word(desc + 76) == int.from_bytes(b'UYVY', 'little')
+            if self.reject_overlay:
+                return FAILED
+            surface = OVERLAY
+        assert surface not in self.objects
+        self.objects.add(surface)
+        self.put(out, surface)
+        return 0
+
+    def release(self, instance, *_):
+        self.lifecycle.append(instance)
+        self.objects.remove(instance)
+        return 0
+
+    def GetClientRect(self, window, rect, *_):
+        assert window == WINDOW
+        self.cpu.mem_write(rect, struct.pack('<4i', 0, 0, 800, 480))
+        return 1
+
+    def ClientToScreen(self, window, _point, *_):
+        assert window == WINDOW
+        return 1
+
+    def lock(self, instance, rect, desc, flags, event, *_):
+        assert instance == OVERLAY and not (rect or event) and flags == 2
+        if self.lose_surface:
+            self.lose_surface = False
+            return SURFACE_LOST
+        layout = 14 | (0x80000 if self.short_surface else 0)
+        self.cpu.mem_write(desc + 4, struct.pack('<5I', layout, 2, 4, 4 if self.bad_pitch else 12, 0))
+        self.put(desc + 32, SURFACE)
+        if self.short_surface:
+            self.put(desc + 104, 19)
+        return 0
+
+    def unlock(self, instance, rect, *_):
+        assert instance == OVERLAY and not rect
+        if self.preempt:
+            self.safe_to_present = False
+        return FAILED if self.bad_unlock else 0
+
+    def update(self, instance, src, primary, dst, flags, effects, *_):
+        assert instance == OVERLAY and primary == PRIMARY and not effects
+        if flags == 0x20:
+            assert not (src or dst)
+            self.lifecycle.append('hide')
+            return 0
+        assert flags == 0x400
+        assert struct.unpack('<4i', self.cpu.mem_read(src, 16)) == (0, 0, 4, 2)
+        assert struct.unpack('<4i', self.cpu.mem_read(dst, 16)) == (0, 0, 800, 480)
+        return FAILED if self.reject_show else 0
+
+    def safe(self, *_):
+        return int(self.safe_to_present)
+
+    def memset(self, address, byte, size, *_):
+        self.cpu.mem_write(address, bytes([byte]) * size)
+        return address
+
+    def divide(self, divisor, dividend, *_):
+        quotient, remainder = divmod(dividend, divisor)
+        self.cpu.reg_write(UC_ARM_REG_R1, remainder)
+        return quotient
+
+    def wsprintfW(self, *_):
+        return 0
+
+    def OutputDebugStringW(self, *_):
+        return 0
+
+
+def verify(path):
+    expected = b'\x10\x00\x20\x01\x11\x02\x21\x03' + b'\xa5' * 4
+    expected += b'\x10\x04\x20\x05\x11\x06\x21\x07' + b'\xa5' * 4
+    normal = DirectDraw(path)
+    assert normal.present() == 1
+    assert normal.cpu.mem_read(SURFACE, len(expected)) == expected
+    assert normal.present() == 1 and normal.calls['create_draw'] == 1
+    normal.yield_output()
+    assert normal.lifecycle == ['hide', OVERLAY, PRIMARY, DRAW]
+    lost = DirectDraw(path)
+    lost.lose_surface = True
+    assert lost.present() == 1 and lost.calls['create_draw'] == 2
+    lost.yield_output()
+    for fault in ('bad_pitch', 'short_surface', 'bad_unlock', 'reject_show', 'preempt'):
+        test = DirectDraw(path)
+        setattr(test, fault, True)
+        assert test.present() == 0 and not test.objects, fault
+        assert test.calls['unlock'] == 1, fault
+        assert test.calls['update'] == (fault == 'reject_show'), fault
+        if fault in ('bad_pitch', 'short_surface'):
+            assert test.cpu.mem_read(SURFACE, 24) == b'\xa5' * 24
+    partial = DirectDraw(path)
+    partial.reject_overlay = True
+    assert partial.present() == 0 and not partial.objects
+    assert partial.lifecycle == [PRIMARY, DRAW]
+    denied = DirectDraw(path)
+    denied.safe_to_present = False
+    assert denied.present() == 0 and not denied.calls['create_draw']
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('provider', type=Path)
+    verify(parser.parse_args().provider)
+    print('CE ARM provider: 9 DirectDraw lifecycle scenarios passed')
