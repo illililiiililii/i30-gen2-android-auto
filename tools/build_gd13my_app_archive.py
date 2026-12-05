@@ -16,6 +16,7 @@ from patch_gd13my_display import DISPLAY_HASHES, verify_stock_display
 from patch_gd13my_startup import verify_stock_startup
 
 ARCHIVE_NAMES = ('APP.hdr', 'APP.spd.000')
+DDRAW_PATH = NAVI_PATH + 'i30ddraw.dll'
 PROTECTED_PACKAGE_ROLES = ('X-Loader', 'EBOOT', 'CE kernel/BSP', 'MICOM', 'MBR/partition table',
                            'MAP', 'ACC', 'stock recovery area')
 ARCHIVE_HASHES = (
@@ -39,19 +40,27 @@ def display_pe_identity(data):
             data[header + 72:header + 76], data[header + 92:header + 94])
 
 
-def repack(header, payload, patch_dir, launcher, *, usb_client=None, startup_patch=None,
-           native_projection=None, stock_display=None):
+def stock_members(header, payload):
     if tuple(sha256(data).hexdigest() for data in (header, payload)) != ARCHIVE_HASHES:
         raise ValueError('Expected the original GD13MY Korean .061 APP archive')
+    return dict(app_files(header, payload))
+
+
+def repack(header, payload, patch_dir, launcher, *, usb_client=None, startup_patch=None,
+           native_projection=None, stock_display=None, ddraw_provider=None):
+    stock_files = stock_members(header, payload)
     if (native_projection is None) != (stock_display is None) or native_projection is not None and usb_client is None:
         raise ValueError('Native projection requires both the USB driver and the OEM display patches')
+    if ddraw_provider is not None and native_projection is None:
+        raise ValueError('The DirectDraw provider requires the native projection build')
     patches = {NAVI_PATH + name: (patch_dir / name).read_bytes() for name in STOCK_HASHES}
     additions = {NATIVE_SETTINGS_PATH: launcher}
     if usb_client is not None:
         additions[NATIVE_USB_PATH] = usb_client
     if native_projection is not None:
         additions[NATIVE_PROJECTION_PATH] = native_projection
-    stock_files = dict(app_files(header, payload))
+    if ddraw_provider is not None:
+        additions[DDRAW_PATH] = ddraw_provider
     for name in STOCK_HASHES:
         verify_stock(name, stock_files['/Application/NAVI/' + name])
     if startup_patch is not None:
@@ -67,6 +76,12 @@ def repack(header, payload, patch_dir, launcher, *, usb_client=None, startup_pat
             if display_pe_identity(patch) != display_pe_identity(stock_files[path]):
                 raise ValueError(f'Patched display module changed the OEM PE identity: {name}')
             patches[path] = patch
+    return assemble(header, payload, stock_files, patches, additions)
+
+
+def assemble(header, payload, stock_files, patches, additions):
+    if patches.keys() - stock_files.keys() or additions.keys() & stock_files.keys():
+        raise ValueError('APP changes do not match the original member paths')
     new_header = bytearray(header)
     new_payload = bytearray()
     directory_size, directory_entries_size, count = struct.unpack_from('<3I', header, NAVI_DIR)
@@ -144,15 +159,24 @@ def main():
     parser.add_argument('--startup-patch', type=Path)
     parser.add_argument('--native-projection', type=Path)
     parser.add_argument('--stock-display', type=Path)
+    parser.add_argument('--stock', type=Path, default=SOURCE, help='Directory holding the audited .061 APP pair')
+    parser.add_argument('--ddraw-provider', type=Path, help='Audited CE6 DirectDraw output DLL')
     args = parser.parse_args()
     output = validate_output_scope(args.output)
-    header, payload = ((SOURCE / name).read_bytes() for name in ARCHIVE_NAMES)
+    header, payload = ((args.stock / name).read_bytes() for name in ARCHIVE_NAMES)
     driver = read_ce_app(args.usb_client, dll=True) if args.usb_client else None
     startup = args.startup_patch.read_bytes() if args.startup_patch else None
+    provider = None
+    if args.ddraw_provider:
+        from build_ce_sdk_probes import ROM_EVIDENCE, audit
+
+        provider = read_ce_app(args.ddraw_provider, dll=True)
+        if sha256(provider).hexdigest() != audit(args.ddraw_provider, 'ddraw-output', ROM_EVIDENCE)['sha256']:
+            raise ValueError('DirectDraw provider changed during the ROM import audit')
     rebuilt = repack(header, payload, args.patch_dir, read_ce_app(args.launcher), usb_client=driver,
                      startup_patch=startup,
                      native_projection=read_ce_app(args.native_projection, dll=True) if args.native_projection else None,
-                     stock_display=args.stock_display)
+                     stock_display=args.stock_display, ddraw_provider=provider)
     output.mkdir(parents=True, exist_ok=False)
     for name, content in zip(ARCHIVE_NAMES, rebuilt):
         (output / name).write_bytes(content)
@@ -170,6 +194,8 @@ def main():
     if args.native_projection is not None:
         report['native_projection'] = NATIVE_PROJECTION_PATH
         report['changed_stock_files'].extend(AV_PATH + name for name in DISPLAY_HASHES)
+    if args.ddraw_provider:
+        report['ddraw_provider'] = DDRAW_PATH
     (output / 'scope.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report, indent=2))
 
