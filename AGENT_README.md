@@ -4,6 +4,7 @@
 
 ## 2026-12-05 순정 H.264 픽셀 완료와 버퍼 반환
 
+- `df57a48` 이후 공급자 0 풀의 `0x604` 초기 PTE C/B=0과 후속 write-through(`C=1, B=0`)를 순정 ARM 코드 대역에서 검증했다. 출력 래퍼의 CPU/전송 분기 및 픽셀 전후 DSP L2 처리도 연결했다. DMB 프로세스의 표면 alias와 ARM DMA 가시성은 미확인이다. [PTE 및 출력 분기](docs/hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md#virtualsetattributes-이후-pte)
 - `20a3e26` 이후 `DisplayInit`의 `SurfaceMgr` DWORD 쓰기와 `VirtualSetAttributes`의 PTE 갱신을 확인했다. 로더 기본값은 1, .061 ROM `default.hv`의 설정값은 0이다. 공급자 0 풀이 속성 변경에 성공하면 `kernel.dll!0x101ac`가 ARM PTE C를 1로 설정하고 B를 보존한다. 다음은 `kernel.dll!0x0860c`의 `VirtualCopyEx`에서 `0x604`로 생성한 초기 B 비트와 실제 DMB 매핑을 대조하는 작업이다. 타임아웃 추적은 DMB `0x5c0ec` 및 `videodev!0x1000b274`에서 재개한다. [주소와 근거](docs/hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md#061-공급자-선택-초기화)
 - `d9a0d1a` 이후 .061 `ddi.dll`의 HAL Lock `0x2fe28`, Unlock `0x2fe44` 및 UYVY 할당 `0x2fbac → 0x7e04`를 연결했다. 공급자 0은 `0xfcdc`의 물리 연속 8 MiB 초기 비캐시 매핑에서 Lock 표면을 할당한다. 실제 공급자 확인은 `0x6ec8`이 읽는 RVA `0x3e990`의 초기화·쓰기 경로, 최종 캐시 속성은 `0xfd18`의 `VirtualSetAttributes(…, 8, 8, NULL)` 이후 PTE가 재개 지점이다. 공급자 1의 할당은 `0x10b44`다. 덤프는 `build/dsp-frame-contract/ddi.dll.rva.arm`에 있다. [표면 매핑 근거](docs/hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md#directdraw-표면-주소와-arm-캐시)
 - `08586de` 이후 DMB 잠금 표면 VA를 `videodev!0x1000a8f8`에서 COREDLL `LockPages`로 물리 주소화하는 경로와 별도 버퍼 할당 `0x1000d8a4`의 `VirtualCopyEx(..., 0x604)`를 확인했다.

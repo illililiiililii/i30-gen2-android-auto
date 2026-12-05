@@ -55,6 +55,14 @@
 
 `COREDLL!VirtualSetAttributes` RVA `0x176e4`는 현재 프로세스 핸들 `0x42`로 PSL `0xf101f7f4`를 호출한다. .061 `kernel.dll`의 `PROC` API 레코드 RVA `0x1b70`과 메서드 테이블 `0x19f0`에서 슬롯 3은 `0x101e8`이다. `0x102c0`이 페이지 순회 도우미를 호출하고, 콜백 `0x101ac`은 `0x101cc–0x101d8`에서 각 PTE를 `(old & ~mask) | (flags & mask)`로 다시 쓴다. `ddi` 호출의 `flags=mask=8`은 ARM 작은 페이지 PTE의 **C 비트(bit 3)를 세우고 B 비트(bit 2)는 보존**한다. 따라서 공급자 0 풀의 매핑 변경이 성공하면 최종 PTE는 캐시 가능하다. B가 0이면 write-through, 1이면 write-back이다. 초기 `VirtualCopy`의 실제 B 비트와 DMB 프로세스가 받은 최종 표면 VA의 페이지 테이블은 아직 대조하지 않았다. [ARM926EJ-S MMU 및 캐시 레지스터](https://support.arm.com/documentation/ddi0198/e)
 
+`df57a48` 이후 초기 B 비트를 확정했다. PROC 슬롯 14의 `0x0860c → 0x128d8`가 `PAGE_PHYSICAL`을 제거하고 `0x13684`에 `0x204`를 넘긴다. `0x1371c`의 `PAGE_NOCACHE` 검사로 OEM 캐시 비트 OR를 건너뛴다. 해당 읽기/쓰기 권한 템플릿(`0x4ccc` 초기화, `0x136f4–0x13718` 선택)에는 C/B 비트가 없다. `0x129e4 → 0xf4fc → 0xf4cc`는 매핑할 물리 페이지와 이 템플릿을 OR한다. Unicorn에서 순정 ARM 루틴 세 개를 실행한 ARMv5 예는 `0x84000ff2 → 0x84000ffa`였다. **공급자 0 풀은 최종 `C=1, B=0`, ARM926 write-through**다. 이 시험은 PTE 계산을 실행했으며 실제 WinCE 페이지 테이블이나 DMA는 관측하지 않았다. DMB `lpSurface`가 이 커널 매핑을 그대로 받는지 또는 별도 매핑을 받는지는 아직 남아 있다.
+
+#### 픽셀 출력 분기와 가시성
+
+- 출력 래퍼의 `0x83f08adc/0x83f08c64/0x83f08d2c/0x83f08ddc`는 같은 `0x83d9e640` 전송 도우미를 호출한다. `0x83f08a98/0x83f08b60/0x83f08c08`은 CPU 커널 `0x83d94820`, `0x83f08d84`는 CPU 커널 `0x83d94ad8`을 호출한다. CPU 경로도 공통 후처리 `0x83f08de0`으로 합류한다.
+- `0x83d9e640`은 전송 횟수 하위 3비트가 0인 분기(`0x83d9e7d0`)와 입력 비교 분기(`0x83d9e780`, 비교값 1920)에서 전송 시작 전 반환할 수 있다. 전송 루프의 선택적 대기 `0x83d9e870`과 공통 후반 대기 `0x83d9e998`를 구분한다. 전송 루프를 수행한 경우 후반 대기가 `0x01ccfd0c` 폴링 및 재반복 여부 검사보다 앞선다.
+- 출력 래퍼 `0x83f08a3c`와 `0x83f08fc0`의 캐시 도우미는 `A4=1`로 `0x83da8ee0 → 0x83d9b900 → 0x83d9b910`을 타고 DSP L2 전체 writeback/invalidate 레지스터 `0x01845004`를 사용한다. 이는 픽셀 출력 전후의 DSP 캐시 처리다. ARM write-through는 CPU의 기존 캐시 라인을 DMA가 갱신한다는 증거가 아니므로 독립 CPU 소비자에는 ARM 가시성 근거가 별도로 필요하다.
+
 ## P2. 독립 ARM 테스트 골격
 
 `src/ce/experiments/ce_dsp_frame_lease.*`는 요청 번호마다 응답, 입력 반환, DMA 픽셀 완료, CPU 가시성 및 출력 없음 통지를 받는다. 응답·픽셀 완료·CPU 가시성을 확인한 뒤 I420 치수와 바이트 수를 검사해 동기식 DirectDraw 콜백을 시도하고, 실패하면 GDI 콜백을 쓴다. 입력은 응답과 입력 반환이 확인되면 재사용할 수 있다. 타임아웃처럼 완료를 증명할 수 없는 요청은 격리하며 공급자가 해당 버퍼에 대한 모든 접근 종료를 증명해야 새 요청을 받을 수 있다. WinCE ARM PE 시험에서 조기 표시 차단, 이전 요청 번호 거부, 출력 없음, 오류 후 격리와 표시 폴백을 검증했다. 기존 Android Auto 및 DirectDraw 경로와의 링크는 없다.
