@@ -264,19 +264,32 @@ class UsbClient(Machine):
         return next(k for k, value in self.events.items() if value == label)
 
     def CreateEventW(self, attrs, manual, initial, name, *_):
-        assert not attrs and manual == 1 and not initial
         label = self.text(name).split('.')[-1]
+        assert not attrs and manual == (label != 'OutProgress') and not initial
+        if label == 'VideoStopped':
+            self.event_error = 0
+            self.video_stopped = False
+            return 23
         if label in ('Version', 'AuthRequired', 'Approval', 'AuthFailed', 'Media', 'MediaFailed',
-                     'VideoActive') and label not in self.events.values():
+                     'VideoActive', 'OutPending', 'OutProgress') and label not in self.events.values():
             self.event_error = 0  # The standalone driver fixture has no navigation listener.
             return 1
         self.event_error = 0 if label == 'Gate' and self.case == 'not-armed' else 183
-        return 3 if label == 'Gate' else next(handle for handle, event in self.events.items() if event == label)
+        if label == 'Gate':
+            return 3
+        handle = next((number for number, event in self.events.items() if event == label), None)
+        if handle is None:
+            raise ValueError(f'Unmodeled USB event: {label}')
+        return handle
 
     def GetLastError(self, *_):
         return self.event_error
 
     def EventModify(self, handle, operation, *_):
+        if handle == 23:
+            assert operation in (2, 3)
+            self.video_stopped = operation == 3
+            return 1
         assert operation == 3
         self.signaled.append(self.events[handle])
         return 1

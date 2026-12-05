@@ -1,12 +1,15 @@
 import sys
+from hashlib import sha256
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from verify_gd13my_virtual_phone import (
-    DISPLAY_RELEASED, GUEST_TICKS_PER_SECOND, NativeIntegrationRun, NativeMenuVideoRun,
+    DISPLAY_RELEASED, GUEST_TICKS_PER_SECOND, NativeIntegrationRun, NativeMenuVideoRun, load_ce_candidate,
 )
 
 
@@ -19,6 +22,29 @@ class ReplugTests(unittest.TestCase):
         self.run = NativeIntegrationRun.__new__(NativeIntegrationRun)
         self.run.uart = SimpleNamespace(output=b'')
         self.run.clock_ticks = Mock(return_value=90 * GUEST_TICKS_PER_SECOND)
+
+    def test_accepts_only_matching_candidate_hashes_and_rom_imports(self):
+        names = ('i30aa.exe', 'i30nav.dll', 'i30usb.dll')
+        imports = [{'ordinal': 1, 'name': 'Example'}]
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            data = {name: name.encode('ascii') for name in names}
+            for name, content in data.items():
+                (folder / name).write_bytes(content)
+            manifest = {name: {'sha256': sha256(content).hexdigest(), 'imports': imports}
+                        for name, content in data.items()}
+            (folder / 'abi.json').write_text(json.dumps(manifest), encoding='utf-8')
+            with (patch('verify_gd13my_virtual_phone.rom_exports'),
+                  patch('verify_gd13my_virtual_phone.inspect_ce_pe', return_value={'imports': imports}) as inspect):
+                self.assertEqual(load_ce_candidate(folder), data)
+                inspect.return_value = {'imports': []}
+                with self.assertRaisesRegex(ValueError, 'ROM import verification'):
+                    load_ce_candidate(folder)
+                inspect.reset_mock()
+                (folder / names[0]).write_bytes(b'wrong')
+                with self.assertRaisesRegex(ValueError, 'failed hash'):
+                    load_ce_candidate(folder)
+                inspect.assert_not_called()
 
     def test_touch_order_detects_a_split_drag(self):
         stream = [

@@ -27,7 +27,7 @@ from gd13my_display import RGB565
 from gd13my_mmio import ReadOnlyHsMmc
 from gd13my_musb import INTRTX, HostMusb, UsbTransferError, UsbTransferPending
 from gd13my_software_gl import GuestGL
-from inspect_ce_pe import rom_exports
+from inspect_ce_pe import inspect as inspect_ce_pe, rom_exports
 from view_gd13my import AppPartitionOverlay, DISK_START_LBA, NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET, WindowedRun
 
 sys.path.insert(0, str(kernel.ROOT / 'src'))
@@ -1072,12 +1072,29 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             self.stage = 'detached'
 
 
+def load_ce_candidate(folder):
+    """Accept only a current, ROM-audited CE build for the disposable test image."""
+    manifest = json.loads((folder / 'abi.json').read_text(encoding='utf-8'))
+    exports = rom_exports()
+    result = {}
+    for name in ('i30aa.exe', 'i30nav.dll', 'i30usb.dll'):
+        binary = folder / name
+        data = binary.read_bytes()
+        expected = manifest[name]
+        if (sha256(data).hexdigest() != expected['sha256'] or
+                inspect_ce_pe(binary, exports)['imports'] != expected['imports']):
+            raise ValueError(f'CE candidate failed hash or ROM import verification: {name}')
+        result[name] = data
+    return result
+
+
 def verify(args):
     args.output.mkdir(parents=True, exist_ok=True)
     progress_path = args.output / 'virtual-phone.progress.jsonl'
     with progress_path.open('a', encoding='utf-8') as log:
         print(json.dumps({'stage': 'harness-started', 'host_monotonic': monotonic()}), file=log)
     manifest = json.loads(args.manifest.read_text(encoding='utf-8-sig'))
+    candidate = load_ce_candidate(args.ce_build) if args.ce_build else {}
     image = read_lcd_image(str(args.frame_image)) if args.frame_image else None
     kernel.VIRTUAL_CPU_UNITS_PER_SECOND = round(args.boot_clock_mhz * 1_000_000)
     with (TemporaryDirectory(prefix='gd13my-virtual-phone-', dir=args.output.parent) as staging,
@@ -1093,6 +1110,9 @@ def verify(args):
                 files.remove('/Application/uComH_New.exe')
                 files.writebytes('/Application/uComH_New.exe', startup)
             navi = '/Application/NAVI/'
+            for name, data in candidate.items():
+                files.remove(navi + name)
+                files.writebytes(navi + name, data)
             # The virtual phone owns a short-lived test CA. Populate the AARE
             # credential names in this disposable image copy so its client
             # certificate matches the temporary server identity below. Remove
@@ -1184,6 +1204,8 @@ def verify(args):
                       'usb_clock_mhz': args.usb_clock_mhz,
                       'transfers': phone.transfers, 'wall_seconds': round(monotonic() - started, 3)}
             ui_phone = getattr(run, 'phone_port', phone)
+            if candidate:
+                status['ce_candidate_sha256'] = {name: sha256(data).hexdigest() for name, data in candidate.items()}
             if args.host_filetime:
                 status['host_filetime_api_hit'] = bool(utc_calls)
             if args.expect_night_sensor:
@@ -1323,6 +1345,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', type=Path, required=True)
     parser.add_argument('--manifest', type=Path, required=True)
+    parser.add_argument('--ce-build', type=Path, help='Overlay a ROM-audited build on the disposable test copy')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--rom', type=Path, default=kernel.ROM_PATH)
     parser.add_argument('--compiler', type=Path, required=True)
