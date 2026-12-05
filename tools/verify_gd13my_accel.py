@@ -26,7 +26,8 @@ VIDEO_API = (*EXIT_API, *HEAP_API, 'CreateFileW', 'ReadFile', 'CloseHandle',
 OVERLAY_SOURCES = (EXPERIMENTS / 'ce_aa_uyvy_overlay.c', EXPERIMENTS / 'ce_aa_overlay_mock.c')
 
 
-def build(compiler, scratch, output, exports, name, api, sources, flags=()):
+def build(compiler, scratch, output, exports, name, api, sources, flags=(), *,
+          symbols_to_keep=('present_surface',)):
     # The local import whitelist contains only the existing WinCE fixture APIs.
     assembly = scratch / 'ce_api.S'
     assembly.write_text(import_assembly(exports, api), encoding='ascii')
@@ -41,7 +42,7 @@ def build(compiler, scratch, output, exports, name, api, sources, flags=()):
     with elf.open('rb') as stream:
         symbols = ELFFile(stream).get_section_by_name('.symtab')
         rvas = {symbol.name: symbol['st_value'] - IMAGE_BASE for symbol in symbols.iter_symbols()
-                if symbol.name == 'present_surface'}
+                if symbol.name in symbols_to_keep}
     return target, rvas
 
 

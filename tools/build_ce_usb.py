@@ -162,6 +162,36 @@ def prepare_h264_fast_copy(source, work):
     return root
 
 
+def prepare_h264_neon_chroma(source, work):
+    """Add one interior-case dispatch to the local h264bsd build copy."""
+    root = work / 'h264_neon_source'
+    target = root / 'h264bsd_reconstruct.c'
+    relative = target.name
+    text = (source / relative).read_text(encoding='utf-8')
+    marker = 'void h264bsdInterpolateChromaHorVer('
+    split = text.split(marker)
+    if len(split) != 2:
+        raise ValueError('Unexpected h264bsd diagonal chroma function')
+    prelude, body = split
+    edge = '    if ((x0 < 0) || ((u32)x0+chromaPartWidth+1 > width) ||'
+    if body.split('static void PredictChroma(', 1)[0].count(edge) != 1:
+        raise ValueError('Unexpected h264bsd diagonal chroma bounds check')
+    dispatch = '''    if (chromaPartWidth == 8 && (chromaPartHeight == 4 || chromaPartHeight == 8) &&
+        xFrac && yFrac && x0 >= 0 && y0 >= 0 &&
+        (u32)x0 + 8 < width && (u32)y0 + chromaPartHeight < height)
+    {
+        i30_h264_chroma8_neon(ref + (u32)y0 * width + (u32)x0, predPartChroma, width,
+            width * height, chromaPartHeight, xFrac, yFrac);
+        return;
+    }
+
+'''
+    prototype = 'void i30_h264_chroma8_neon(const u8 *, u8 *, unsigned, unsigned, unsigned, unsigned, unsigned);\n\n'
+    shutil.copytree(source, root)
+    target.write_text(prelude + prototype + marker + body.replace(edge, dispatch + edge, 1), encoding='utf-8')
+    return root
+
+
 def build_library(compiler, source, work, options, name, extra, run_tool):
     units = sorted(source.rglob('*.c'))
     if not units:
@@ -210,9 +240,12 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           ui_config_experiment=False, ui_config_discovery=False,
           ui_config_margins=None, ui_config_content=None, ui_config_stable=None,
           local_mtls_test=False, custom_peer_validation=None, custom_key_type='all', aa_diagnostics=False,
-          night_sensor=False, audio_playback=False, audio_capture=False, neon_bgra=False):
+          night_sensor=False, audio_playback=False, audio_capture=False, neon_bgra=False,
+          h264_neon_chroma=False):
     if neon_bgra and (not virtual_lcd_bench or not h264_source or not bearssl_source):
         raise ValueError('The NEON converter requires the isolated virtual LCD bench with native video')
+    if h264_neon_chroma and (not virtual_lcd_bench or not h264_source or not bearssl_source):
+        raise ValueError('The NEON chroma experiment requires the isolated virtual LCD bench with native video')
     source = ROOT / 'src/ce'
     exports = rom_exports()
     target_flags, decoder_flags = CODEGEN_FLAGS[codegen]
@@ -234,10 +267,18 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
         def run_tool(command):
             subprocess.run(command, check=True, cwd=work, env=environment, timeout=45)
 
+        def compile_neon(source_file, object_file):
+            target = work / object_file
+            run_tool([compiler, *options, '-march=armv7-a', '-mtune=cortex-a8', '-mfpu=neon',
+                      '-mfloat-abi=softfp', '-fno-lto', '-O3', '-c', source_file, '-o', target])
+            return target
+
         tls_library = build_bearssl(compiler, bearssl_source, work, options, run_tool) if bearssl_source is not None else None
         decoder = None
         if h264_source is not None:
             decoder_source = prepare_h264_fast_copy(h264_source / 'src', work) if h264_fast_copy else h264_source / 'src'
+            if h264_neon_chroma:
+                decoder_source = prepare_h264_neon_chroma(decoder_source, work)
             decoder_flags_extra = ('-finstrument-functions',) if h264_profile else ()
             decoder = build_library(compiler, decoder_source, work, options, 'h264',
                                     (f'-I{decoder_source}', *decoder_flags, *decoder_flags_extra), run_tool)
@@ -289,11 +330,10 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                     units.extend(('-DI30_NATIVE_VIDEO', f'-I{h264_source / "src"}', source / 'ce_aa_video.c',
                                   source / 'ce_aa_projection.c', decoder))
                     if neon_bgra:
-                        neon = work / 'bgra-neon.o'
-                        run_tool([compiler, *options, '-march=armv7-a', '-mtune=cortex-a8', '-mfpu=neon',
-                                  '-mfloat-abi=softfp', '-fno-lto', '-O3', '-c', source / 'ce_aa_bgra_neon.c',
-                                  '-o', neon])
-                        units.extend(('-DI30_VIDEO_NEON_BGRA', neon))
+                        units.extend(('-DI30_VIDEO_NEON_BGRA',
+                                      compile_neon(source / 'ce_aa_bgra_neon.c', 'bgra-neon.o')))
+                    if h264_neon_chroma:
+                        units.append(compile_neon(source / 'experiments/h264_chroma_neon.c', 'chroma-neon.o'))
                     if night_sensor:
                         units.append('-DI30_PROJECTION_NIGHT_SENSOR=1')
                     if audio_playback:
@@ -356,6 +396,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 report[target]['ui_config_discovery'] = bool(ui_config_discovery)
                 if neon_bgra:
                     report[target]['neon_bgra_bench'] = True
+                if h264_neon_chroma:
+                    report[target]['h264_neon_chroma_bench'] = True
                 sample_symbols = {'h264bsdDecode', 'h264bsdNextOutputPictureBGRA', 'i30_yuv420_bgra_neon',
                                   'h264bsdConvertToBGRA', 'i30_yuv420_to_rgb565', 'i30_video_push',
                                   '__cyg_profile_func_enter', '__cyg_profile_func_exit'}
@@ -415,6 +457,8 @@ def main():
                         help='Instrument h264bsd with -finstrument-functions for ARM fixture profiling')
     parser.add_argument('--h264-fast-copy', action='store_true',
                         help='Opt-in inline aligned memcpy specialization for h264bsd reference rows')
+    parser.add_argument('--h264-neon-chroma', action='store_true',
+                        help='Use experimental 8-wide NEON chroma interpolation in the isolated LCD bench')
     parser.add_argument('--aoa-model', choices=('Android Auto', 'Android Open Automotive Protocol'),
                         default='Android Auto',
                         help='AOA model string; AARE v1.6.0 accepts both values; default preserves the stable identity')
@@ -460,6 +504,8 @@ def main():
         parser.error('--virtual-lcd-bench requires --h264-source')
     if args.neon_bgra and not args.virtual_lcd_bench:
         parser.error('--neon-bgra requires --virtual-lcd-bench')
+    if args.h264_neon_chroma and not args.virtual_lcd_bench:
+        parser.error('--h264-neon-chroma requires --virtual-lcd-bench')
     if args.aa_diagnostics and (not args.h264_source or not args.bearssl_source):
         parser.error('--aa-diagnostics requires both --bearssl-source and --h264-source')
     if args.night_sensor and not args.h264_source:
@@ -477,6 +523,8 @@ def main():
     output = args.output
     if args.neon_bgra:
         output = output.with_name(f'{output.name}-neon-bgra-bench')
+    if args.h264_neon_chroma:
+        output = output.with_name(f'{output.name}-neon-chroma-bench')
     if args.local_mtls_test:
         output = output.with_name(f'{output.name}-local-mtls-test')
     if args.custom_peer_validation:
@@ -499,7 +547,8 @@ def main():
                    custom_peer_validation=args.custom_peer_validation,
                    custom_key_type=args.custom_key_type, aa_diagnostics=args.aa_diagnostics,
                    night_sensor=args.night_sensor, audio_playback=args.audio_playback,
-                   audio_capture=args.audio_capture, neon_bgra=args.neon_bgra)
+                   audio_capture=args.audio_capture, neon_bgra=args.neon_bgra,
+                   h264_neon_chroma=args.h264_neon_chroma)
     print(json.dumps(report, indent=2))
 
 
