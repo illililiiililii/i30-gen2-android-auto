@@ -35,6 +35,12 @@
 
 순정 DMB ARM 명령을 Unicorn에서 실행하고 DirectDraw·WinCE 호출을 대역으로 교체했다. 요청의 pitch `704`, 입력 포인터·길이 및 출력 표면 포인터를 검증했다. 모의 성공 응답에서 `Lock → Enter → Decode 반환 → Leave → Unlock`을, `0x80004001`에서 `Lock → Enter → Decode 반환 → Leave → 오류 분기`를 관측했다. 대역 경계는 성공 `0x5ba48`, 오류 `0x5c0ec`다.
 
+### DirectDraw 표면 주소와 ARM 캐시
+
+- `videodev` `0x1000b1fc–0x1000b214`는 `Lock`에서 받은 목적지 VA(`+0x2c`)와 입력 VA(`+0x20`)를 각각 `0x1000a8f8`로 전달한다. `0x1000a92c → 0x1000e164 → IAT 0x1000f040`은 순정 COREDLL ordinal 1161 `LockPages`다. 도우미는 전역 페이지 크기와 옵션 `2`를 전달하고, 첫 PFN을 전역 시프트 값만큼 옮겨 VA의 페이지 내 오프셋을 더한다. 호출 성공값이나 표면 전체의 물리 연속성을 이 도우미에서 검사하는 경로는 보이지 않는다. `0x10009af8`이 변환 결과를 DSP 전송 버퍼 `+0x04`(출력), `+0x0c`(입력)에 기록한다.
+- 순정 COREDLL export와 대조한 `GDDTDMB.exe`, `videodev.dll`, `dsp_bridge.dll`의 직접 import에는 `CacheRangeFlush`(1765) 및 `CacheSync`(577)가 없다. 표면 매핑 정책과 DirectDraw HAL 내부 또는 동적·간접 호출 여부는 별도 확인이 필요하다.
+- `videodev!0x1000d7a0`의 별도 버퍼 할당은 페이지 경계로 정렬한 물리 주소로 `VirtualCopyEx`를 호출한다. `0x1000d884–0x1000d8a4 → 0x1000e1c4 → IAT 0x1000f058`에서 물리 주소를 8비트 우측 시프트하고 보호 플래그 `0x604`를 넘긴다. 로컬 CE6 SDK `winnt.h`에서 이는 `PAGE_READWRITE | PAGE_NOCACHE | PAGE_PHYSICAL`이다. 위 DMB 표면 주소 변환은 `LockPages` 경로이므로 이 할당의 보호 플래그를 DirectDraw 표면에 적용할 근거는 아직 없다. [CE 물리 주소와 VirtualCopy 플래그](https://learn.microsoft.com/en-us/previous-versions/windows/embedded/ms891349%28v%3Dmsdn.10%29)
+
 ## P2. 독립 ARM 테스트 골격
 
 `src/ce/experiments/ce_dsp_frame_lease.*`는 요청 번호마다 응답, 입력 반환, DMA 픽셀 완료, CPU 가시성 및 출력 없음 통지를 받는다. 응답·픽셀 완료·CPU 가시성을 확인한 뒤 I420 치수와 바이트 수를 검사해 동기식 DirectDraw 콜백을 시도하고, 실패하면 GDI 콜백을 쓴다. 입력은 응답과 입력 반환이 확인되면 재사용할 수 있다. 타임아웃처럼 완료를 증명할 수 없는 요청은 격리하며 공급자가 해당 버퍼에 대한 모든 접근 종료를 증명해야 새 요청을 받을 수 있다. WinCE ARM PE 시험에서 조기 표시 차단, 이전 요청 번호 거부, 출력 없음, 오류 후 격리와 표시 폴백을 검증했다. 기존 Android Auto 및 DirectDraw 경로와의 링크는 없다.
