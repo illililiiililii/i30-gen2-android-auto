@@ -149,3 +149,27 @@ python tools/emulate_ce_usb.py build/h264-fast-copy-tool --tls-openssl $ssl `
 ```
 
 원본 JSON·빌드 산출물은 `build/` 아래 로컬에만 있으며 커밋하지 않는다. 색상 경로 기본값 근거는 [RGB565 결과](RGB565_OPTIMIZATION_RESULTS.md), 전체 회귀 기준은 [AARE 성능 회귀](../../testing/AARE_PERFORMANCE_REGRESSION.md)를 참고한다.
+
+## 9. 2026-12-05 Cortex-A8 크로마 보간 실험
+
+기준 `f2341af`, 작업 경로 `D:\gd13my-h264-neon`. 기존 포함 시간 프로파일의 `h264bsdFillBlock`은 11,099.55ms, `PredictChroma`는 6,144.54ms였다. 이 값은 호출 관계가 겹치는 15프레임 계측이므로 합하지 않는다. 참조 행 복사에는 기존 스칼라 `--h264-fast-copy` 후보가 있다. 크로마 두 축 보간은 독립적인 바이트 단위 연산이라 폭 8일 때 한 행을 벡터로 계산할 수 있다. 루마 보간과 디블로킹은 모서리·클리핑·필터 경로가 넓어 이번 변경 범위에서 제외했다.
+
+`src/ce/experiments/h264_chroma_neon.c`는 각 행의 네 참조점에 H.264 1/8 샘플 가중치를 적용한 뒤 스칼라와 같은 단일 반올림을 한다. 원본 h264bsd 디렉터리를 바꾸지 않고, 빌드 임시 사본에서 폭 8, 높이 4/8, 두 축 분수 움직임, 화면 내부 조건을 만족할 때만 연결한다. 모서리 패딩과 작은 블록, 한 축 또는 정수 움직임은 원래 스칼라 경로를 사용한다. `--h264-neon-chroma`는 `--virtual-lcd-bench`에서만 사용할 수 있으며 스칼라 배포 빌드에서는 비활성이다.
+
+라이선스와 구현 범위를 대조했다. h264bsd의 AOSP 계열은 Apache-2.0이고 별도 래퍼는 MIT다. FFmpeg의 ARM 크로마 구현은 LGPL-2.1-or-later이며, OpenH264의 ARM 움직임 보상 구현은 BSD 2조건 고지를 포함한다. 두 프로젝트는 접근 방식 검토에 참고했다. 새 코드는 기존 h264bsd 보간 식과 공개 Arm 인트린식으로 작성했다. [h264bsd 라이선스](https://github.com/oneam/h264bsd/blob/master/LICENSE.md) · [FFmpeg ARM 크로마](https://github.com/FFmpeg/FFmpeg/blob/master/libavcodec/arm/h264cmc_neon.S) · [OpenH264 ARM 움직임 보상](https://github.com/cisco/openh264/blob/master/codec/common/arm/mc_neon.S) · [OpenH264 라이선스](https://github.com/cisco/openh264/blob/master/LICENSE) · [Arm NEON 인트린식](https://developer.arm.com/documentation/101028/0009/Advanced-SIMD--Neon--intrinsics)
+
+`tools/verify_h264_neon_chroma.py`는 로컬 ARM GCC와 h264bsd를 재사용해 Cortex-A8 Unicorn에서 스칼라 및 NEON 빌드를 비교한다. 실제 h264bsd 디코더 출력 I420 전체 프레임의 SHA-256을 비교하며, 모의 GDI에 전 화면이 전달되는지 검증한다. 훅으로 블록 내 명령 슬롯을 합산하고, 별도의 훅 없는 실행에서 스칼라와 NEON의 순서를 교대로 바꿔 벽시계를 잰다. 모의 ROM import를 사용한 PE는 시험 전용이다.
+
+| 합성 입력, 각 6프레임 | NEON 호출 / 양축 보간 호출 | 디코드 명령 슬롯 (스칼라 → NEON) | 벽시계 중앙값, 각 3회 (ms) | 피크 힙, 양쪽 동일 |
+| --- | ---: | ---: | ---: | ---: |
+| 320×240 정지 | 0 / 0 | 14,933,161 → 14,933,161 | 778.2 → 802.8 | 2,708,266 B |
+| 320×240 대각선 이동 | 1,094 / 2,254 | 45,015,427 → 43,833,248 (-2.63%) | 1,621.4 → 1,545.0 | 2,708,266 B |
+| 800×480 대각선 이동 | 6,050 / 11,184 | 218,397,485 → 211,884,992 (-2.98%) | 6,189.9 → 5,748.9 | 5,122,666 B |
+
+I420 18프레임과 할당 횟수(시나리오당 14회)가 모두 일치했다. 종료 때 추적된 힙 잔류는 0이었다. 800×480 전체 명령 슬롯은 322,117,519 → 315,605,026이었다. 스칼라 벽시계는 5.85–9.33초로 편차가 컸다. 모의 명령 수 감소는 반복 관측됐지만 이 벽시계로 실기 속도나 FPS를 추정할 수 없다. 정지 영상은 NEON을 사용하지 않았다. 최종 수치, 개별 반복값 및 프레임 해시는 D:의 `build/h264-chroma-report/report.json`에 있다.
+
+```powershell
+$cc = "$env:LOCALAPPDATA/i30-phase5-tools/arm-gnu-14.2/bin/arm-none-eabi-gcc.exe"
+$h264 = "$env:LOCALAPPDATA/i30-gd13my/aare-build/h264bsd"
+python tools/verify_h264_neon_chroma.py --compiler $cc --h264-source $h264 --output build/h264-chroma-recheck
+```

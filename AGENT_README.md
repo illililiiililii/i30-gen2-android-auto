@@ -2,6 +2,13 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 영구 작업 경로는 `G:\i30-gen2-android-auto`, 기준 브랜치는 `experiment/integrated-real-phone-test`다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-05 D: h264bsd 디코더 실험
+
+- 현재 임시 작업 폴더는 `D:\gd13my-h264-neon`이다. `experiment/internal-temp-stability`의 `f2341af`에서 로컬 얕은 복제로 이어갔다. 기존 C: 작업 폴더와 도구·h264bsd 캐시는 보존했다. SDK, 펌웨어 및 전체 에뮬레이터 이미지는 확보하거나 다시 생성하지 않았다.
+- `--h264-neon-chroma`는 가상 LCD 시험 전용이다. h264bsd 내부의 화면 경계에 닿지 않는 8×4 및 8×8 크로마 양축 분수 보간만 실험 대상이다. 스칼라 디코더, 경계 처리, BGRA 및 배포 기본값은 유지한다. 라이선스 검토와 계측 조건은 [h264bsd 최적화 결과](docs/android-auto/aare/H264_OPTIMIZATION_RESULTS.md#9-2026-12-05-cortex-a8-크로마-보간-실험)에 있다. 실제 GD13MY WinCE의 NEON 사용 가능 여부와 실기 FPS는 미확인이다.
+- `tools/verify_h264_neon_chroma.py`로 정지·이동 합성 스트림 18프레임의 I420 전체 해시를 대조했다. 800×480 이동 영상의 디코더 모의 명령 슬롯은 218,397,485 → 211,884,992 (-2.98%)였고, 피크 힙은 양쪽 5,122,666바이트였다. 계측 훅을 끈 3회 벽시계 중앙값은 6.19초 → 5.75초로, 스칼라 측 편차가 컸다. 결과와 시험 PE는 `D:\gd13my-h264-neon\build\h264-chroma-report\`에 저장했다. 정지 영상은 기존 경로만 실행했다.
+- 코드 커밋은 `561957b`다. GD13MY 및 기존 NEON BGRA Python 시험은 81개 통과·9개 건너뜀이었고, 가상 LCD 시험 플래그 없이 새 NEON 옵션을 켜면 빌드가 거부된다. 실기 검증 전에는 기본값을 바꾸지 않는다. 재개 시 같은 D: 폴더의 보고서와 기존 fast-copy 결과를 먼저 확인한다.
+
 ## 2026-12-05 오디오·영상·USB 소프트웨어 안정화
 
 - C: 임시 브랜치 `experiment/internal-temp-stability`의 `aa40b16`에서 이어갔다. 기존 Python/Unicorn·ARM GCC·MSVC·h264bsd/BearSSL을 재사용했다. 작업 폴더 약 35 MiB 중 빌드 산출물은 약 0.9 MiB이며 C: 여유 공간은 약 2.98 GiB다.
