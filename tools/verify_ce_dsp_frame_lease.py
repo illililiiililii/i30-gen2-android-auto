@@ -11,7 +11,8 @@ from pyfatfs.PyFatFS import PyFatFS
 from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, Uc
 from unicorn.arm_const import (
     UC_ARM_REG_FP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1,
-    UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R5, UC_ARM_REG_R7, UC_ARM_REG_SP,
+    UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+    UC_ARM_REG_R10, UC_ARM_REG_SP,
 )
 
 from build_gd13my_diska import PARTITION_OFFSET
@@ -20,6 +21,7 @@ from verify_gd13my_accel import AccelProbe, EXIT_API, EXPERIMENTS, ROOT, build, 
 
 DMB_SHA256 = 'ef49d83e77d0430510b85d38656550449b144383c1dfaca6faffeedb885d023f'
 BRIDGE_SHA256 = '4e70275cd88034a63710cf863b663fb29d863811bf717b35a9bd2e70b9f665ae'
+KERNEL_TEXT_SHA256 = '8e133775c22ad86d441a1223bac02fb1dbf7ad8236e7ed169a4b85622a85873f'
 REQUEST = 0x00B11C90
 SURFACE_DESC = 0x0079A848
 SCRATCH = 0x02000000
@@ -34,6 +36,115 @@ INPUT_BYTES = 137
 ERROR_STATE = SCRATCH + 0x40
 RECOVERY_QUEUE = SCRATCH + 0x44
 E_FAIL = 0x80004005
+
+
+def kernel_dispatch_case(kernel_text):
+    base = 0x8401C000
+    cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+    cpu.mem_map(base, 0x42000)
+    cpu.mem_write(base + 0x1000, kernel_text)
+    cpu.mem_map(SCRATCH, 0x6000)
+    stack = FRAME - 0x400
+    api = base + 0x2468
+    entries = {}
+    for caller, user_mode in (('privileged', 0), ('user', 1)):
+        # Context at the final table selector, with the stock Win32 descriptor.
+        cpu.mem_write(stack + 0x0C, struct.pack('<II', 40, api))
+        cpu.mem_write(stack + 0x5C, bytes(4))
+        cpu.mem_write(FRAME + 0x44, struct.pack('<I', user_mode))
+        for reg, value in ((UC_ARM_REG_SP, stack), (UC_ARM_REG_R6, FRAME),
+                           (UC_ARM_REG_R0, 0)):
+            cpu.reg_write(reg, value)
+        cpu.emu_start(base + 0x220F4, base + 0x22170, count=32)
+        assert cpu.reg_read(UC_ARM_REG_PC) == base + 0x22170
+        entries[caller] = f'{cpu.reg_read(UC_ARM_REG_R0) - base:#x}'
+    assert entries == {'privileged': '0x19de0', 'user': '0x19fe8'}, entries
+    return entries
+
+
+def maf_stop_case(pe, reload_requested, display_active):
+    cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+    base = pe.OPTIONAL_HEADER.ImageBase
+    cpu.mem_map(base, (pe.OPTIONAL_HEADER.SizeOfImage + 4095) & ~4095)
+    cpu.mem_write(base, pe.get_memory_mapped_image())
+    cpu.mem_map(SCRATCH, 0x6000)
+    read_queue = SCRATCH + 0x48
+    overlay, primary, ddraw, lock_target = (SURFACE + offset for offset in (0, 4, 8, 12))
+    hide, release = LOCK, LOCK + 8
+    display = 0x00B11F88
+    trace = []
+
+    def put(address, value):
+        cpu.mem_write(address, struct.pack('<I', value))
+
+    def word(address):
+        return struct.unpack('<I', cpu.mem_read(address, 4))[0]
+
+    for surface in (overlay, primary, ddraw):
+        put(surface, VTABLE)
+    put(VTABLE + 0x6C, hide)
+    put(VTABLE + 8, release)
+    for offset, value in ((0x7C, ddraw), (0x80, primary), (0x84, overlay), (0x88, lock_target)):
+        put(display + offset, value)
+    put(0x00101554, read_queue)
+    put(0x0077B3C0, reload_requested)
+    put(0x000A10F0, 1)  # Branch past optional follow-up window setup.
+    put(FRAME - 0x5C, 4)
+    put(0x00272714, display_active)
+    for reg, value in ((UC_ARM_REG_SP, FRAME - 0x200), (UC_ARM_REG_FP, FRAME),
+                       (UC_ARM_REG_R10, 0x00272710), (UC_ARM_REG_R5, 0x000A10F0)):
+        cpu.reg_write(reg, value)
+
+    def hook(machine, address, size, _):
+        r0, r1, r2, r3 = (machine.reg_read(reg) for reg in (
+            UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3
+        ))
+        result = 0
+        if address == 0x9B7F0:  # ReadMsgQueue delivers the two-byte STOP payload.
+            assert r0 == read_queue and r2 == 2
+            machine.mem_write(r1, b'\x02\x00')
+            put(r3, 2)
+            trace.append('stop_message')
+            result = 1
+        elif address == 0x554F8:
+            assert r0 == REQUEST
+            trace.append('reload_call')
+        elif address == 0x46470:
+            assert r1 == 5
+            if r0 == read_queue:
+                trace.append('stop_queue_checked')
+            result = 258  # The queues drained by 0x5916c are empty.
+        elif address == hide:
+            assert (r0, r1, r2, r3) == (overlay, 0, primary, 0)
+            assert word(machine.reg_read(UC_ARM_REG_SP)) == 0x20
+            trace.append('overlay_hide')
+        elif address == release:
+            trace.append({overlay: 'overlay_release', primary: 'primary_release',
+                          ddraw: 'ddraw_release'}[r0])
+            result = 1  # A surviving reference is sufficient for this test.
+        elif address in (0x5CF74, 0x5D4F8):
+            trace.append('display_teardown_tail' if address == 0x5CF74 else 'skip_teardown')
+            machine.emu_stop()
+            return
+        elif address not in (0x45FA0, 0x45F80, 0x46610):
+            return
+        machine.reg_write(UC_ARM_REG_R0, result)
+        machine.reg_write(UC_ARM_REG_PC, machine.reg_read(UC_ARM_REG_LR))
+
+    cpu.hook_add(UC_HOOK_CODE, hook)
+    cpu.emu_start(0x5CF28, 0, count=1000)
+    expected = ['stop_message'] + (['reload_call'] if reload_requested else []) + ['stop_queue_checked']
+    if display_active:
+        expected += ['overlay_hide', 'overlay_release', 'primary_release', 'ddraw_release',
+                     'display_teardown_tail']
+    else:
+        expected.append('skip_teardown')
+    assert trace == expected, trace
+    assert word(0x0077B3C0) == 0
+    assert [word(display + offset) for offset in (0x7C, 0x80, 0x84, 0x88)] == (
+        [0, 0, 0, 0] if display_active else [ddraw, primary, overlay, lock_target]
+    )
+    return trace
 
 
 def frame_case(pe, reply):
@@ -227,6 +338,7 @@ def main():
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--stock-disk', type=Path, required=True)
     parser.add_argument('--stock-bridge', type=Path, help='Optional extracted .061 dsp_bridge.dll')
+    parser.add_argument('--stock-kernel-text', type=Path, help='Optional .061 kernel.dll RVA 0x1000 section')
     parser.add_argument('--output', type=Path, required=True, help='New build directory')
     args = parser.parse_args()
     with PyFatFS(str(args.stock_disk), offset=PARTITION_OFFSET, read_only=True) as fs:
@@ -237,6 +349,15 @@ def main():
     report = {'scope': 'Unicorn ARM, mocked OS and display calls',
               'dmb_cases': {f'{status:#010x}': frame_case(pe, status)
                             for status in (0, 0x80004001, E_FAIL)}}
+    report['maf_stop'] = {
+        f'reload_{reload}_display_{display}': maf_stop_case(pe, reload, display)
+        for reload, display in ((0, 0), (1, 0), (0, 1), (1, 1))
+    }
+    if args.stock_kernel_text:
+        section = args.stock_kernel_text.read_bytes()
+        if hashlib.sha256(section).hexdigest() != KERNEL_TEXT_SHA256:
+            parser.error('Expected GD13MY .061 stock kernel.dll text section')
+        report['kernel_dispatch'] = kernel_dispatch_case(section)
     if args.stock_bridge:
         bridge = args.stock_bridge.read_bytes()
         if hashlib.sha256(bridge).hexdigest() != BRIDGE_SHA256:
