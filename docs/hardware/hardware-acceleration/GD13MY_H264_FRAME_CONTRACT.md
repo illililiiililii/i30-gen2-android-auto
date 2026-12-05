@@ -63,6 +63,11 @@
 - `0x83d9e640`은 전송 횟수 하위 3비트가 0인 분기(`0x83d9e7d0`)와 입력 비교 분기(`0x83d9e780`, 비교값 1920)에서 전송 시작 전 반환할 수 있다. 전송 루프의 선택적 대기 `0x83d9e870`과 공통 후반 대기 `0x83d9e998`를 구분한다. 전송 루프를 수행한 경우 후반 대기가 `0x01ccfd0c` 폴링 및 재반복 여부 검사보다 앞선다.
 - 출력 래퍼 `0x83f08a3c`와 `0x83f08fc0`의 캐시 도우미는 `A4=1`로 `0x83da8ee0 → 0x83d9b900 → 0x83d9b910`을 타고 DSP L2 전체 writeback/invalidate 레지스터 `0x01845004`를 사용한다. 이는 픽셀 출력 전후의 DSP 캐시 처리다. ARM write-through는 CPU의 기존 캐시 라인을 DMA가 갱신한다는 증거가 아니므로 독립 CPU 소비자에는 ARM 가시성 근거가 별도로 필요하다.
 
+#### DMB 프로세스의 표면 매핑
+
+- `ddraw.dll` 표면 vtable RVA `0x1198`의 Lock `0x4308`과 Unlock `0x437c`는 DirectDraw API 세트 `0x5b`의 메서드 22·23을 사용한다. .061 `gwes.dll`의 등록 코드 `0x44d8c/0x44d94`가 각각 `0x76ec0/0x76f8c`를 설치한다. GWES Unlock `0x76ddc`는 표면의 Lock 플래그와 사각형을 검사하고 HAL Unlock을 호출한다. 성공 시 `0x76e98`에서 자체 잠금 비트도 내린다.
+- GWES 표면 생성 `0x7144c → 0x6c120 → 0x6c054 → 0x6bd2c`에 별도 주소 매핑이 있다. `0x6bd88`은 `GetCallerProcess`의 결과를 대상으로, GWES 현재 프로세스의 원본 범위를 `VirtualAllocCopyEx(..., 0x204)`로 복사 매핑한다. `0x204`는 `PAGE_READWRITE | PAGE_NOCACHE`다. 성공 후 `0x6bdb8`에서 `KernelLibIoControl(1, 0xc, alias, size, NULL, 0x400, NULL)`도 호출한다. `0x76d5c → 0x6c0f0 → 0x6c08c`는 원본 포인터가 매핑 범위 안에 있을 때 호출자별 복사 매핑의 기준 주소 차이를 더하고 `0x76d70`에서 반환 디스크립터 `+0x20`에 쓴다. 따라서 GWES 원본 write-through PTE와 DMB 클라이언트 매핑을 구분할 근거가 있다. `KernelLibIoControl` 의미와 실제 호출자 PTE의 최종 비트는 후속 분석이 필요하다.
+
 #### 타임아웃과 자원 반환
 
 - `videodev` 프레임 전송 `0x1000a68c`의 bridge IOCTL `0x228080`은 `0x10255ef0 → 0x1025590c`에 연결된다. Bridge는 `0x10255a24`에서 `WaitForMultipleObjects(2, …, FALSE, 10000)`을 호출한다. 결과 1만 응답 파서로 가며, `WAIT_TIMEOUT`을 포함한 다른 값은 공통 실패 경로에서 로그를 기록하고 `0x1025a188`을 1로 세운 뒤 `+0x548`을 0으로 복구하고 임계 구역을 나온다. 그 경로에 DMA 정지 명령, 장치 reset 또는 완료 대기는 없다. 다음 일반 명령은 `0x10255964–0x102559f8`의 게이트에서 실패한다. `0x0a00`만 이벤트를 초기화하고 게이트를 내린 뒤 전송을 재시도할 수 있다. 이 소프트웨어 재시도 경로가 이전 DMA의 종료를 증명하지는 않는다.

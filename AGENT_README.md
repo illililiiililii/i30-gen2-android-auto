@@ -4,6 +4,7 @@
 
 ## 2026-12-05 순정 H.264 픽셀 완료와 버퍼 반환
 
+- `ddraw` 표면 vtable `0x1198`의 Lock/Unlock을 GWES `0x76ec0/0x76f8c`와 연결했다. GWES `0x6bd88`은 호출 프로세스용 별도 `PAGE_NOCACHE` 매핑을 요청한다. 최종 속성의 재개 지점은 `0x6bdb8`의 `KernelLibIoControl(1, 0xc, alias, size, NULL, 0x400, NULL)`이다. [DMB 표면 매핑](docs/hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md#dmb-프로세스의-표면-매핑)
 - Bridge `0x10255a24`의 10초 대기 실패는 전송 게이트만 잠근다. DMB 순정 ARM 실행에서 모의 전송 실패가 `0x80004005`를 거쳐 정상 Unlock 없이 상태 4와 큐 메시지 `0x8003`을 남기는 것을 확인했다. `0x220810`은 ARM PM 워커·핸들·공유 할당 슬롯을 정리한다. 다음은 `0x0010158c` 큐의 소비자에서 최종 표면 반환을 연결하고 DSP DPB 정리 및 DMA 접근 종료를 입증하는 것이다. [타임아웃 및 반환 근거](docs/hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md#타임아웃과-자원-반환)
 - `df57a48` 이후 공급자 0 풀의 `0x604` 초기 PTE C/B=0과 후속 write-through(`C=1, B=0`)를 순정 ARM 코드 대역에서 검증했다. 출력 래퍼의 CPU/전송 분기 및 픽셀 전후 DSP L2 처리도 연결했다. DMB 프로세스의 표면 alias와 ARM DMA 가시성은 미확인이다. [PTE 및 출력 분기](docs/hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md#virtualsetattributes-이후-pte)
 - `20a3e26` 이후 `DisplayInit`의 `SurfaceMgr` DWORD 쓰기와 `VirtualSetAttributes`의 PTE 갱신을 확인했다. 로더 기본값은 1, .061 ROM `default.hv`의 설정값은 0이다. 공급자 0 풀이 속성 변경에 성공하면 `kernel.dll!0x101ac`가 ARM PTE C를 1로 설정하고 B를 보존한다. 다음은 `kernel.dll!0x0860c`의 `VirtualCopyEx`에서 `0x604`로 생성한 초기 B 비트와 실제 DMB 매핑을 대조하는 작업이다. 타임아웃 추적은 DMB `0x5c0ec` 및 `videodev!0x1000b274`에서 재개한다. [주소와 근거](docs/hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md#061-공급자-선택-초기화)
