@@ -4,6 +4,7 @@
 
 ## 2026-12-05 순정 H.264 픽셀 완료와 버퍼 반환
 
+- `d9a0d1a` 이후 `ddi.dll`의 `0xfcdc`가 `0x84000000`부터 8 MiB를 매핑하고 `0xfd18`에서 속성을 추가로 설정하는 것을 확인했다. 캐시 호출의 엔트리 필드와 조건을 기록했다. `HALInit 0x1116c → 0x2f338` 및 `0xfc88`의 vtable RVA `0x43658`에서 실제 UYVY 표면을 연결하는 것이 재개 지점이다. [표면 매핑 근거](docs/hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md#directdraw-표면-주소와-arm-캐시)
 - `08586de` 이후 DMB 잠금 표면 VA를 `videodev!0x1000a8f8`에서 COREDLL `LockPages`로 물리 주소화하는 경로와 별도 버퍼 할당 `0x1000d8a4`의 `VirtualCopyEx(..., 0x604)`를 확인했다. 다음은 .061 `ddi.dll`의 DirectDraw Lock/Unlock 콜백을 `VirtualCopy` RVA `0xfcdc`의 매핑 객체와 `CacheRangeFlush` thunk RVA `0x2d1c8`의 호출자에 연결하는 것이다. [표면 매핑 근거](docs/hardware/hardware-acceleration/GD13MY_H264_FRAME_CONTRACT.md#directdraw-표면-주소와-arm-캐시)
 - `f2604fb`에서 순정 프레임 처리·소비량 반환, EDMA PaRAM 설정, 완료 비트와 추가 하드웨어 상태 폴링을 추적했다. 선정된 픽셀 전송 분기는 두 대기를 거친 뒤 DSP 응답을 보낸다. ARM CPU의 픽셀 가시성과 타임아웃 뒤 DMA 정지는 미확인이다.
 - 순정 DMB의 UYVY 표면 생성, pitch·입출력 주소 전달 및 입력 큐 반환을 연결했다. 순정 ARM 구간을 API 대역으로 실행해 정상 응답 뒤 `Unlock`, `0x80004001`에서 정상 `Unlock` 앞 오류 분기를 확인했다. 오류 뒤 해당 표면의 최종 수명은 미확인이다.
