@@ -68,10 +68,13 @@ def build(args):
     common_include = sdk / 'include'
     sdk_lib = sdk / 'lib/ARMV4I'
     ce_lib = ce / 'lib/ARMV4I'
+    corelibc = sdk_lib / 'corelibc.lib'
+    if not corelibc.is_file():
+        corelibc = ce_lib / 'corelibc.lib'
     for header in ('windows.h', 'ddraw.h'):
         if not any((directory / header).is_file() for directory in (sdk_include, common_include)):
             raise ValueError(f'Missing CE SDK header {header} under {common_include}')
-    for path in (sdk_lib / 'ddraw.lib', sdk_lib / 'coredll.lib', ce_lib / 'corelibc.lib'):
+    for path in (sdk_lib / 'ddraw.lib', sdk_lib / 'coredll.lib', corelibc):
         if not path.is_file():
             raise ValueError(f'Missing CE SDK input {path}')
     output = args.output.resolve()
@@ -90,7 +93,7 @@ def build(args):
                         '/DARMV4I', '/D_ARM_', '/DARM', '/DTHUMBSUPPORT', '/DUNICODE', '/D_UNICODE',
                         f'/I{sdk_include}', f'/I{common_include}', f'/I{ce / "include"}',
                         f'/Fo{obj}', source], check=True, cwd=output)
-        libs = [sdk_lib / 'coredll.lib', ce_lib / 'corelibc.lib']
+        libs = [sdk_lib / 'coredll.lib', corelibc]
         if probe == 'ddraw':
             libs.append(sdk_lib / 'ddraw.lib')
         subprocess.run([linker, '/nologo', '/SUBSYSTEM:WINDOWSCE,6.00', '/ENTRY:WinMainCRTStartup',
