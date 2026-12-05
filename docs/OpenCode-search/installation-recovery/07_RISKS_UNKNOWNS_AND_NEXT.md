@@ -119,6 +119,19 @@
 
 ## 5. 다음 단계
 
+### 2026-12-05 원본 및 복구 준비 대조
+
+| .061 배포 세트의 위치 | 기대 파일 | 로컬 상태 |
+|---|---|---|
+| `i30_2013/` | `install.exe`, `AVNRecovery.exe`, `install.md5`, `i30_2013.ver` | 4개 배포 원본 미확보 |
+| `i30_2013/GD13MY/` | `APP.hdr`, `APP.spd.000`, `BSP.hdr`, `BSP.spd.000`, `MICOM.hdr`, `MICOM.spd.000`, `ACC.hdr`, `ACC.spd.000`, `bkgnd.bmp`, `install.ini`, `install.crc`, `model.bin` | `Model.bin` 59바이트와 CRC32 `bb818e47`은 두 순정 FAT 백업에서 기존 배포 기록과 일치했다. 나머지 11개 파일은 배포 원본 미확보다. `ACC.spd.000`의 기대 길이는 0이다. |
+| `i30_2013/COMMON/` | `MAP.hdr`, `MAP.spd.000`, `MAP.spd.001`, `MAP.spd.002` | 추출된 지도 백업은 있으나 배포용 네 파일은 미확보 |
+
+- **VERIFIED — 로컬 대조.** `build/recovery/media/gd13my-media-v2.img`와 `stock-diska.img`의 DiskA를 읽기 전용으로 열었다. 양쪽 모두 파일 119개이며 OEM 설치기, 배포 매니페스트, APP 헤더·압축 볼륨은 발견되지 않았다. 저장소의 `firmware`, 복구 빌드, `D:/GD13MY-OEM-Recovery`와 로컬 백업·다운로드 폴더에서 원본 파일명과 패키지명으로 검색했지만 일치하는 APP 쌍을 찾지 못했다. 세 변종 전체 43개 파일의 기준은 [기존 매니페스트 기록](01_PACKAGE_AND_MANIFEST.md#3-i30_2013ver--43개-파일-매니페스트)이다.
+- **VERIFIED — 공식 상태.** 현대차 버전표는 i30 2013 표준형 2세대를 `GD13MY.KOR.SOP.00.061`과 지도 `KOR.18.42.62`로 식별한다. 공지의 일반 업데이트 서비스 종료 대상에 포함된다. 확인한 공식 페이지에서 이 패키지의 다운로드는 찾지 못했으며 정비망 보유 여부는 **UNKNOWN**이다. [공식 버전표](https://update.hyundai.com/KR/KO/updateNoticeView/GVgVE4) · [서비스 종료 공지](https://update.hyundai.com/KR/KO/updateNoticeView/bWj0vy)
+- **VERIFIED — 기존 도구 재사용 범위.** `tools/build_gd13my_app_archive.py`는 `APP.hdr` 10,192바이트 및 `APP.spd.000` 23,456,390바이트의 고정 SHA-256을 요구한다. 정상 입력이 있으면 `extract_spd.py`와 `app_files`로 재패키징 결과의 파일 단위 라운드트립을 비교한다. 현재는 출력 경로 제한 단위 시험만 실행해 통과했다. 입력 원본이 없어 라운드트립을 실행할 수 없고, 기존 repacker에는 `i30ddraw.dll`을 추가하는 옵션이 없다. 로컬 FAT 백업은 에뮬레이터용 APP 파일의 검증에 계속 사용할 수 있다.
+- **UNKNOWN — 설치 및 복구.** 이전 정적 분석에서 쓰기·포맷·백업 경로는 식별됐다. APP 업데이트 중 실제 블록 쓰기가 APP 범위에 한정되는지, 설정과 지도 데이터를 복원하는지, 전원 중단 또는 APP 부팅 실패 후 순정 USB/SD로 복구되는지 미확인이다. 순정 복구 준비를 재개하려면 같은 HW 리비전과 부품 번호의 인증 가능한 배포 세트, 원본 매니페스트 및 별도 공식 비상 복구 자료가 필요하다. 첫 검사는 위 원본 APP 쌍과 `ARCHIVE_HASHES`를 대조하는 오프라인 읽기 전용 검사다. 실제 설치 판정은 보류한다.
+
 우선순위 순. 모두 **읽기 전용/오프라인** 범위를 유지한다.
 
 1. **`.hdr`/`.spd` 포맷 분석**
