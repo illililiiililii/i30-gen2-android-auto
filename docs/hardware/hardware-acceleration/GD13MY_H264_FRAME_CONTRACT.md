@@ -67,14 +67,19 @@
 
 - `ddraw.dll` 표면 vtable RVA `0x1198`의 Lock `0x4308`과 Unlock `0x437c`는 DirectDraw API 세트 `0x5b`의 메서드 22·23을 사용한다. .061 `gwes.dll`의 등록 코드 `0x44d8c/0x44d94`가 각각 `0x76ec0/0x76f8c`를 설치한다. GWES Unlock `0x76ddc`는 표면의 Lock 플래그와 사각형을 검사하고 HAL Unlock을 호출한다. 성공 시 `0x76e98`에서 자체 잠금 비트도 내린다.
 - GWES 표면 생성 `0x7144c → 0x6c120 → 0x6c054 → 0x6bd2c`에 별도 주소 매핑이 있다. `0x6bd88`은 `GetCallerProcess`의 결과를 대상으로, GWES 현재 프로세스의 원본 범위를 `VirtualAllocCopyEx(..., 0x204)`로 복사 매핑한다. `0x204`는 `PAGE_READWRITE | PAGE_NOCACHE`다. 성공 후 `0x6bdb8`에서 `KernelLibIoControl(1, 0xc, alias, size, NULL, 0x400, NULL)`도 호출한다. `0x76d5c → 0x6c0f0 → 0x6c08c`는 원본 포인터가 매핑 범위 안에 있을 때 호출자별 복사 매핑의 기준 주소 차이를 더하고 `0x76d70`에서 반환 디스크립터 `+0x20`에 쓴다. 따라서 GWES 원본 write-through PTE와 DMB 클라이언트 매핑을 구분할 근거가 있다. `KernelLibIoControl` 의미와 실제 호출자 PTE의 최종 비트는 후속 분석이 필요하다.
+- 초기 클라이언트 별칭도 커널에서 C/B가 0이다. `VirtualAllocCopyEx` PROC 슬롯 30은 `0x086b4 → 0x122c8`로 간다. PFN 목록 경로 `0x123c4 → 0x11c80 → 0x11cd8`과 연속 물리 경로 `0x12474` 모두 `0x204`에서 PTE 속성을 다시 만든다. GWES가 이어서 요청하는 IOCTL `0x0c`는 커널 내부 `0x19de0 → 0x196fc → 0x19794 → 0x19640`의 OEM 속성 콜백 `+0xbc`를 호출할 수 있다. .061 `nk.exe`의 `0x0bab8`이 설치하는 `0x168ec`는 `0x400`을 받으면 `0x16954 → 0x0aff0`에 `flags=8`, `mask=12`를 전달한다. 이 요청은 C=1/B=0을 지정한다. 외부 syscall 검사 `0x19fe8 → 0x1a094`에서는 `(1,0x0c)`가 거부 분기 `0x1a190`으로 간다. GWES가 부팅 후 어느 진입 경로를 타는지, OEM 전달이 어떤 프로세스 PTE에 성공하는지 미확인이다. GWES `0x6bdbc`은 IOCTL 결과와 무관하게 이전 `VirtualAllocCopyEx`가 만든 별칭을 등록한다.
 
 #### 타임아웃과 자원 반환
 
 - `videodev` 프레임 전송 `0x1000a68c`의 bridge IOCTL `0x228080`은 `0x10255ef0 → 0x1025590c`에 연결된다. Bridge는 `0x10255a24`에서 `WaitForMultipleObjects(2, …, FALSE, 10000)`을 호출한다. 결과 1만 응답 파서로 가며, `WAIT_TIMEOUT`을 포함한 다른 값은 공통 실패 경로에서 로그를 기록하고 `0x1025a188`을 1로 세운 뒤 `+0x548`을 0으로 복구하고 임계 구역을 나온다. 그 경로에 DMA 정지 명령, 장치 reset 또는 완료 대기는 없다. 다음 일반 명령은 `0x10255964–0x102559f8`의 게이트에서 실패한다. `0x0a00`만 이벤트를 초기화하고 게이트를 내린 뒤 전송을 재시도할 수 있다. 이 소프트웨어 재시도 경로가 이전 DMA의 종료를 증명하지는 않는다.
 - Bridge IOCTL 실패는 `videodev!0x1000a68c`에서 `0x80004005`로 접히고, `0x1000b274–0x1000b290`이 이를 유지한다. DMB 래퍼 `0x55958`의 해당 실패 처리에서는 `GetTickCount`, 로그 및 오류 카운터 갱신을 수행한다. 이어 `0x5c0ec–0x5c114 → 0x5b490`는 정상 `Unlock`을 건너뛴다. `0x5b5b4–0x5b5d8`은 상태를 4로 바꾸고 별도 큐에 8바이트 메시지 `0x8003`을 쓴다. 상태 1과 2는 추가 큐 및 대기 경로가 있다. Unicorn에서 상태 0과 모의 IOCTL 실패를 주입해 원래 ARM 명령이 큐 메시지를 기록하고 `0x5c3e4`로 빠지는 것을 확인했다. 이후 표면 `Release` 및 큐 소비자와의 연결은 미확인이다. 별도 음수 오류 분기 `0x5ba0c–0x5ba40`에는 `Unlock`과 `0x57034`의 출력 복구 호출이 있다.
 - 정상 DMB 종료 `0x524a0`은 큐를 닫고(`0x51d84`) 워커 핸들을 기다린 뒤(`0x522b4`) 입력 메모리 해제, `0x220810`, `0x22081c`, 영상 핸들 닫기를 진행한다. DEC_DEINIT `0x1000b2a4`가 정지·대기하는 건 `CVideoDev_PM::DisablePMThread`의 ARM 워커다. 그 다음 `0x100090ac`는 `(slot, type 2, codec tag)`가 같은 ARM 할당 블록을 회수한다. `0x1000976c`는 슬롯 내 핸들 두 개를 닫고 `0x1000b398`이 슬롯 엔트리를 비운다. 이 호출 체인에서 DSP로 디코더 종료나 참조 프레임 반환 명령을 보내는 지점은 확인되지 않았다. DSP `0x0802`/`0x0803` 인근의 미지원 명령 분기 `0x83d91180`에도 `0x0804`용 별도 H.264 종료 분기는 없다. DPB 자체의 해제 및 오류 후 DSP 재초기화 가능 여부는 미확인이다.
+- 복구 큐 소비자까지 연결했다. `0x519a8–0x519e8`에서 읽기 핸들 `0x00101534`로 쓰기 핸들 `0x0010158c`를 연다. BSI `0x4bf18`이 읽은 `0x8003`은 `0x4c480`의 `Received STOP request from MAF thread`에 해당한다. `0x50874`는 정지 요청 플래그를 세우고, BSI 공통 종료 `0x4c7d0` 이후가 후속 정리 경로다. 여기까지 픽셀 DMA 정지·완료 확인과 해당 DMB 표면 Unlock/Release의 연결은 없다. 별칭 자체는 GWES에서 `0x6be88 → 0x6bc90 → 0x6bd10`의 호출자별 해제 경로가 있다.
+- `--stock-bridge` 재현에서 순정 bridge ARM 코드를 실행했다. Wait 대역의 `WAIT_TIMEOUT`(258)이 명령 게이트를 잠갔고 다음 `0x0803`은 전송 도우미에 도달하지 않았다. `0x0a00`은 전송 도우미에 다시 도달했다. 실제 DSP/MMIO 동작은 전체 시험에서 대역 밖이다.
 
 ## P2. 독립 ARM 테스트 골격
+
+현재 독립 백엔드의 실행 조건은 충족되지 않았다. 공급자 0의 물리 버퍼와 DMB 별칭은 준비 경로가 확인되었으나, 완료 후 CPU 가시성과 실패 이후 DMA/DPB 접근 종료를 동시에 보장하는 순정 호출이 필요하다. 그 전에는 기존 `ce_dsp_frame_lease`의 이벤트 대역과 h264bsd 표시만 실행한다.
 
 `src/ce/experiments/ce_dsp_frame_lease.*`는 요청 번호마다 응답, 입력 반환, DMA 픽셀 완료, CPU 가시성 및 출력 없음 통지를 받는다. 응답·픽셀 완료·CPU 가시성을 확인한 뒤 I420 치수와 바이트 수를 검사해 동기식 DirectDraw 콜백을 시도하고, 실패하면 GDI 콜백을 쓴다. 입력은 응답과 입력 반환이 확인되면 재사용할 수 있다. 타임아웃처럼 완료를 증명할 수 없는 요청은 격리하며 공급자가 해당 버퍼에 대한 모든 접근 종료를 증명해야 새 요청을 받을 수 있다. WinCE ARM PE 시험에서 조기 표시 차단, 이전 요청 번호 거부, 출력 없음, 오류 후 격리와 표시 폴백을 검증했다. 기존 Android Auto 및 DirectDraw 경로와의 링크는 없다.
 
@@ -88,6 +93,7 @@
 & "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe" tools/verify_ce_dsp_frame_lease.py `
   --compiler "$env:LOCALAPPDATA/i30-phase5-tools/arm-gnu-14.2/bin/arm-none-eabi-gcc.exe" `
   --stock-disk build/recovery/media/stock-diska.img `
+  --stock-bridge build/ti-codec-static/rom/dsp_bridge.dll `
   --output build/dsp-frame-contract/lease-rerun
 python -m unittest discover -s tests -p test_dsp_h264_vectors.py
 ```

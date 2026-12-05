@@ -19,6 +19,7 @@ from verify_gd13my_accel import AccelProbe, EXIT_API, EXPERIMENTS, ROOT, build, 
 
 
 DMB_SHA256 = 'ef49d83e77d0430510b85d38656550449b144383c1dfaca6faffeedb885d023f'
+BRIDGE_SHA256 = '4e70275cd88034a63710cf863b663fb29d863811bf717b35a9bd2e70b9f665ae'
 REQUEST = 0x00B11C90
 SURFACE_DESC = 0x0079A848
 SCRATCH = 0x02000000
@@ -125,10 +126,71 @@ def frame_case(pe, reply):
     return trace
 
 
+def bridge_timeout_case(pe):
+    cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+    base = pe.OPTIONAL_HEADER.ImageBase
+    cpu.mem_map(base, (pe.OPTIONAL_HEADER.SizeOfImage + 4095) & ~4095)
+    cpu.mem_write(base, pe.get_memory_mapped_image())
+    cpu.mem_map(SCRATCH, 0x6000)
+    context, command, request, response, written = range(SCRATCH, SCRATCH + 0xA00, 0x200)
+    gate = 0x1025A188
+    trace = []
+
+    def put(address, *words):
+        cpu.mem_write(address, struct.pack(f'<{len(words)}I', *words))
+
+    def word(address):
+        return struct.unpack('<I', cpu.mem_read(address, 4))[0]
+
+    put(request, command, 2)
+    put(response, SCRATCH + 0x1000, 64)
+    put(0x1025A2E0, 11)
+    put(context + 0x544, 22)
+    put(gate, 0)
+
+    def hook(machine, address, size, _):
+        result = 0
+        if address == 0x102562D8:
+            trace.append('submit')
+            result = 1
+        elif address == 0x10258BF0:
+            count, handles, all_events, timeout = (machine.reg_read(reg) for reg in (
+                UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3
+            ))
+            assert (count, all_events, timeout) == (2, 0, 10000)
+            assert [word(handles), word(handles + 4)] == [11, 22]
+            trace.append('wait_timeout')
+            result = 0x102
+        elif address == 0x1025639C:
+            raise AssertionError('Parsed a reply despite timeout')
+        elif address not in (0x10258AA0, 0x10258A90, 0x10258A70, 0x10258B40):
+            return
+        machine.reg_write(UC_ARM_REG_R0, result)
+        machine.reg_write(UC_ARM_REG_PC, machine.reg_read(UC_ARM_REG_LR))
+
+    cpu.hook_add(UC_HOOK_CODE, hook)
+    for opcode, expected in ((0x0803, ['submit', 'wait_timeout']),
+                             (0x0803, []),
+                             (0x0A00, ['submit', 'wait_timeout'])):
+        trace.clear()
+        put(command, opcode)
+        put(written, 0xFFFFFFFF)
+        for reg, value in ((UC_ARM_REG_R0, context), (UC_ARM_REG_R1, request),
+                           (UC_ARM_REG_R2, response), (UC_ARM_REG_R3, written),
+                           (UC_ARM_REG_SP, FRAME), (UC_ARM_REG_LR, FRAME + 0x100)):
+            cpu.reg_write(reg, value)
+        cpu.emu_start(0x1025590C, FRAME + 0x100, count=500)
+        assert (cpu.reg_read(UC_ARM_REG_PC), cpu.reg_read(UC_ARM_REG_R0)) == (FRAME + 0x100, 0)
+        assert (word(gate), word(context + 0x548), word(written)) == (1, 0, 0)
+        assert trace == expected, (opcode, trace)
+    return ['decode_wait_timeout', 'next_decode_blocked', 'version_query_reaches_transport']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--stock-disk', type=Path, required=True)
+    parser.add_argument('--stock-bridge', type=Path, help='Optional extracted .061 dsp_bridge.dll')
     parser.add_argument('--output', type=Path, required=True, help='New build directory')
     args = parser.parse_args()
     with PyFatFS(str(args.stock_disk), offset=PARTITION_OFFSET, read_only=True) as fs:
@@ -139,6 +201,11 @@ def main():
     report = {'scope': 'Unicorn ARM, mocked OS and display calls',
               'dmb_cases': {f'{status:#010x}': frame_case(pe, status)
                             for status in (0, 0x80004001, E_FAIL)}}
+    if args.stock_bridge:
+        bridge = args.stock_bridge.read_bytes()
+        if hashlib.sha256(bridge).hexdigest() != BRIDGE_SHA256:
+            parser.error('Expected GD13MY .061 stock dsp_bridge.dll')
+        report['bridge_timeout'] = bridge_timeout_case(pefile.PE(data=bridge))
     output = args.output.resolve()
     if not output.is_relative_to(ROOT / 'build') or output == ROOT / 'build':
         parser.error('--output must be below build/')
