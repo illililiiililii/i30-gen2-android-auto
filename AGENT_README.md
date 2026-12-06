@@ -5,7 +5,7 @@
 ## 2026-12-06 MUSB Mode 1 RX와 순정 설치기 로드
 
 - Mode 1 RX의 다중 패킷 DMA와 완료 IRQ를 구현했다. 호스트 시험과 순정 WinCE mode1-lba-proof.json의 LBA 5173088에서 4,096바이트 데이터와 별도 13바이트 CSW를 검증했다. 순정 WinCE의 launcher-mode1-readonly.json에서는 Mode 1 RX 248건 완료, CreateProcessW 성공, 순정 install.exe의 프로그램 시작과 정상 모드를 확인했다. 탐침이 UComH_New.exe 자리를 사용한 조건에서는 순정 설치기가 u-com 핸들러를 찾지 못했다.
-- 순정 UComH_New.exe를 유지한 시험의 마지막 화면은 첫 터치 보정 표식이었다. 기존 보정 입력을 재생하자 순정 코드의 DiskA3 LBA 7999504 쓰기 요청이 읽기 전용 MMC에서 거부됐다. tools/verify_gd13my_oem_media.py --stock-launcher --calibrate --volatile-partition 2 --frame으로 설정 파티션의 쓰기를 RAM에 한정한 실행부터 재개한다. 설치기의 모델·버전·CRC·MD5와 저장소 호출은 전체 순정 경로에 도달한 뒤 확인한다. APP 123개 후보는 HOLD다. [DMA 및 설치 근거](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-musb-mode-1-rx와-순정-설치기-로드)
+- 순정 UComH_New.exe를 유지한 시험의 마지막 화면은 첫 터치 보정 표식이었다. 기존 보정 입력을 재생하자 순정 코드의 DiskA3 LBA 7999504 쓰기 요청이 읽기 전용 MMC에서 거부됐다. 설정 파티션에만 RAM 쓰기를 허용하면 보정 저장과 순정 LibUSB 마운트가 된다. 순정 UComH를 유지한 명시적 실행에서 install.exe 0x3964c, FindWindowW 성공과 두 WM_COPYDATA 반환을 확인했으나 CStateStandBy에서 0xe4 등록 실패가 기록됐다. 다음 재개 지점은 UComH 0x18df4 및 0x18104의 장치 목록과 순정 설치기 시작 문맥이다. 설치기의 모델·버전·CRC·MD5와 저장소 호출은 전체 순정 경로에 도달한 뒤 확인한다. APP 123개 후보는 HOLD다. [DMA 및 설치 근거](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-musb-mode-1-rx와-순정-설치기-로드)
 
 ## 2026-12-06 순정 OEM 전체 실행 재개 지점
 
