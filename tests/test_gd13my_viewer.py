@@ -21,6 +21,21 @@ from view_gd13my import (
 
 
 class Gd13myWindowInputTests(unittest.TestCase):
+    def test_navigation_assist_accepts_saved_calibration_after_av_registration(self):
+        av = b'Complete register process -- PATH_Av'
+        saved = b'Calib Sysinit FileSize = 82\r\nCalib Sysinit BuffLen = 78\r\n'
+        for log, expected in ((saved + av, True), (b'Calib file write BuffLen' + av, True),
+                              (saved, False), (saved + av + b'Run Touch_Calib.EXE', False),
+                              (b'Calib Sysinit FileSize = 82' + av, False)):
+            with self.subTest(log=log):
+                run = WindowedRun.__new__(WindowedRun)
+                run.assist_navi_start = True
+                run.uart = SimpleNamespace(output=log)
+                run.cpu, run.micom = Mock(), Mock()
+                run.start_navigation()
+                self.assertEqual(run.micom.reply.called, expected)
+                self.assertEqual(run.assist_navi_start, not expected)
+
     def setUp(self):
         self.run = WindowedRun.__new__(WindowedRun)
         self.run._native_clock = None

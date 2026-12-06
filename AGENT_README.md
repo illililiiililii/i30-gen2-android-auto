@@ -4,7 +4,7 @@
 
 ## 2026-12-06 첫 실기 후보와 독립 복구 판정
 
-지정 신원 125개를 유지한 첫 시험 후보는 `build/oem-first-gdi/`이며 GDI가 기본이다. 동일 64 MHz에서 GDI는 통과하고 DirectDraw는 후진 포커스 응답을 놓쳤다. 순정 로더 누락 상태에서 외부 복구기·/emergency 진입을 관측했으나 보유한 원본 USB의 루트 install.ini가 없어 복원이 멈췄다. 물리 복구 진입과 119개 복원 완료가 미확인이라 실기 HOLD다. [최신 증거·USB·중단 기준](docs/testing/GD13MY_FIRST_UNIT_GATE.md)
+지정 신원 125개를 유지한 첫 시험 후보는 `build/oem-first-gdi/`이며 GDI가 기본이다. 두 125개 USB 모두 순정 전체 검증을 통과했다. GDI는 준비 상태의 재부팅 후 순정 설치 완료와 디스크 파일 125개 전부 일치를 확인했다. 설치 USB를 분리한 콜드 부팅에서 기존 내비 시작 보조와 저장 보정 인식을 사용해 Android Auto 버튼이 있는 순정 메뉴를 확인했다. 적용 단계 RAM 쓰기는 APP 331,019섹터였고 지도·설정은 0이었다. 동일 64 MHz에서 GDI는 통과하고 DirectDraw는 후진 포커스 응답을 놓쳤다. 순정 로더 누락 상태에서 외부 복구기·/emergency 진입을 관측했으나 보유한 원본 USB의 루트 install.ini가 없어 복원이 멈췄다. 물리 복구 진입과 119개 복원 완료가 미확인이라 실기 HOLD다. [최신 증거·USB·중단 기준](docs/testing/GD13MY_FIRST_UNIT_GATE.md)
 
 ## 2026-12-06 APP 전용 벤치 후보와 오디오 선점
 

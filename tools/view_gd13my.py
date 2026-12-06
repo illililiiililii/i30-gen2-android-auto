@@ -322,9 +322,12 @@ class WindowedRun(KernelRun):
     def start_navigation(self):
         if not self.assist_navi_start:
             return
-        # Wait for AV registration and the end of the stock calibration sequence.
-        if not all(marker in self.uart.output for marker in
-                   (b'Complete register process -- PATH_Av', b'Calib file write BuffLen')):
+        # A prepared DiskA3 reuses the saved .061 calibration without running the wizard.
+        log = self.uart.output
+        saved_calibration = (b'Calib Sysinit FileSize = 82' in log and
+                             b'Calib Sysinit BuffLen = 78' in log and b'Run Touch_Calib.EXE' not in log)
+        if (b'Complete register process -- PATH_Av' not in log or
+                (b'Calib file write BuffLen' not in log and not saved_calibration)):
             return
         self.assist_navi_start = False
         site = 0x16708
