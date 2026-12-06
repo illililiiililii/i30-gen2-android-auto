@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+순정 VID1을 실제 호출하는 선택형 DSP·NEON UYVY 후보 125개를 별도로 제작했다. ARM 환경에서 호출과 폴백을 검증했다. 실기 HOLD. [실험 후보](testing/GD13MY_VID1_EXPERIMENT.md)
+
 DSP 버퍼와 DPB 종료 계약은 ARM 대역에서 검증했다. 기존 GDI·NEON 후보를 보존했고, DiskA 복구는 루트 섹터 4113 누락을 확인한 상태다. 실기 HOLD. [최신 결과](testing/GD13MY_DSP_OWNERSHIP_TFAT.md)
 
 독립 복구 시험에서 순정 APP 119개의 내용은 일치했지만 USB 없는 콜드 부팅에 실패했다. 별도 125개 NEON 후보의 GDI·DirectDraw 가상 시험과 DMA 버퍼 계약을 확인했다. [가속·복구 판정](testing/GD13MY_ACCEL_RECOVERY_RESUME.md)

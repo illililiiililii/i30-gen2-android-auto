@@ -8,6 +8,11 @@ extern "C" {
 #include "ce_startup_pref.h"
 #ifdef I30_CE_DDRAW_OUTPUT
 #include "ce_aa_ddraw.h"
+#ifdef I30_CE_NEON_UYVY
+extern "C" int IsProcessorFeaturePresent(uint32_t feature);
+extern "C" int i30_neon_pack_uyvy(const I30VideoGeometry *, const unsigned char *,
+                                  unsigned char *, size_t, size_t);
+#endif
 #endif
 
 namespace {
@@ -143,6 +148,10 @@ struct Projection {
 #ifdef I30_CE_DDRAW_OUTPUT
     CE_HANDLE ddraw_module;
     int (*ddraw_present)(CE_HANDLE, const I30VideoGeometry *, const uint8_t *, int (*)(void *), void *);
+#if defined(I30_CE_DSP_VIDEO) || defined(I30_CE_NEON_UYVY)
+    int (*ddraw_present_with_packer)(CE_HANDLE, const I30VideoGeometry *, const uint8_t *, int (*)(void *), void *,
+                                     I30DdrawPack);
+#endif
     void (*ddraw_yield)(CE_HANDLE);
     bool ddraw_active, ddraw_rejected;
 #endif
@@ -197,9 +206,28 @@ int ddraw_display_safe(void *argument)
            box.right == I30_VIDEO_WIDTH && box.bottom == I30_VIDEO_HEIGHT;
 }
 
+#ifdef I30_CE_DSP_VIDEO
+int copy_packed_uyvy(const I30VideoGeometry *geometry, const unsigned char *source,
+                     unsigned char *surface, size_t capacity, size_t stride)
+{
+    const unsigned bytes = i30_ddraw_packet_pixels(geometry, I30_DDRAW_UYVY_TAG);
+    const size_t row = geometry->width * 2U;
+    if (!bytes || !source || !surface || stride < row || capacity < row ||
+        geometry->height - 1U > (capacity - row) / stride)
+        return 0;
+    for (unsigned y = 0; y < geometry->height; ++y)
+        __builtin_memcpy(surface + y * stride, source + y * row, row);
+    return 1;
+}
+#endif
+
 int ddraw_frame(CE_HANDLE window, Projection *state, const I30DdrawCopy *copy)
 {
-    if (!copy || copy->tag != I30_DDRAW_FRAME_TAG)
+    if (!copy || (copy->tag != I30_DDRAW_FRAME_TAG
+#ifdef I30_CE_DSP_VIDEO
+                  && copy->tag != I30_DDRAW_UYVY_TAG
+#endif
+        ))
         return 0;
     if (state->ddraw_rejected)
         return -1;
@@ -210,7 +238,7 @@ int ddraw_frame(CE_HANDLE window, Projection *state, const I30DdrawCopy *copy)
     }
     I30VideoGeometry geometry;
     __builtin_memcpy(&geometry, copy->data, sizeof(geometry));
-    const unsigned size = i30_ddraw_payload_size(&geometry);
+    const unsigned size = i30_ddraw_packet_pixels(&geometry, copy->tag);
     if (!size || copy->size != sizeof(geometry) + size) {
         yield_ddraw(window, state);
         return 0;
@@ -222,6 +250,10 @@ int ddraw_frame(CE_HANDLE window, Projection *state, const I30DdrawCopy *copy)
                 GetProcAddressW(state->ddraw_module, L"I30DdrawPresent"));
             state->ddraw_yield = reinterpret_cast<decltype(state->ddraw_yield)>(
                 GetProcAddressW(state->ddraw_module, L"I30DdrawYield"));
+#if defined(I30_CE_DSP_VIDEO) || defined(I30_CE_NEON_UYVY)
+            state->ddraw_present_with_packer = reinterpret_cast<decltype(state->ddraw_present_with_packer)>(
+                GetProcAddressW(state->ddraw_module, L"I30DdrawPresentWithPacker"));
+#endif
         }
         if (!state->ddraw_present || !state->ddraw_yield) {
             state->ddraw_rejected = true;
@@ -230,8 +262,27 @@ int ddraw_frame(CE_HANDLE window, Projection *state, const I30DdrawCopy *copy)
         }
     }
     const bool was_active = state->ddraw_active;
-    state->ddraw_active = state->ddraw_present(window, &geometry,
-        static_cast<const uint8_t *>(copy->data) + sizeof(geometry), ddraw_display_safe, &owner) == 1;
+    const auto *pixels = static_cast<const uint8_t *>(copy->data) + sizeof(geometry);
+#if defined(I30_CE_DSP_VIDEO) || defined(I30_CE_NEON_UYVY)
+    I30DdrawPack pack = nullptr;
+#ifdef I30_CE_NEON_UYVY
+    constexpr uint32_t pf_arm_neon = 0x8000001b;
+    if (IsProcessorFeaturePresent(pf_arm_neon))
+        pack = i30_neon_pack_uyvy;
+#endif
+#ifdef I30_CE_DSP_VIDEO
+    if (copy->tag == I30_DDRAW_UYVY_TAG) {
+        if (!state->ddraw_present_with_packer)
+            return 0;
+        pack = copy_packed_uyvy;
+    }
+#endif
+    if (state->ddraw_present_with_packer && pack)
+        state->ddraw_active = state->ddraw_present_with_packer(window, &geometry, pixels, ddraw_display_safe,
+                                                              &owner, pack) == 1;
+    else
+#endif
+        state->ddraw_active = state->ddraw_present(window, &geometry, pixels, ddraw_display_safe, &owner) == 1;
     if (!state->ddraw_active) {
         /* A driver or format rejection is persistent for this projection window. */
         state->ddraw_rejected = ddraw_display_safe(&owner);

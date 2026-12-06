@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+순정 VID1 DSP·NEON UYVY 후보는 `build/stock-vid1-final-candidate/`다. 순정 UI·오디오를 포함한 가상 시험과 후보의 실기 한계는 [최신 인계](testing/GD13MY_VID1_EXPERIMENT.md)에 있다.
+
 기존 GDI·NEON 후보를 보존했다. 순정 DSP 종료 근거와 TFAT 루트 섹터 누락은 [최신 시험](testing/GD13MY_DSP_OWNERSHIP_TFAT.md)에서 이어간다.
 
 기존 GDI 후보와 USB는 `build/oem-first-gdi/`, 별도 NEON 125개 후보는 `build/accel-opt-candidate/`다. 순정 복구가 콜드 부팅을 통과하지 못해 실기 HOLD다. [최신 복구·가속 증거](testing/GD13MY_ACCEL_RECOVERY_RESUME.md)

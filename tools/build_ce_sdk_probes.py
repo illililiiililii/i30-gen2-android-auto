@@ -25,6 +25,7 @@ OUTPUT_PROVIDER = ('ce_ddraw_sdk_output.cpp', {'coredll.dll': {'GetClientRect', 
                                                              'OutputDebugStringW'},
                                               'ddraw.dll': {'DirectDrawCreate'}})
 OUTPUT_EXPORTS = {'I30DdrawPresent', 'I30DdrawYield'}
+OUTPUT_PACKER_EXPORTS = OUTPUT_EXPORTS | {'I30DdrawPresentWithPacker'}
 
 
 def audit(exe, probe, evidence):
@@ -71,10 +72,10 @@ def audit(exe, probe, evidence):
     if provider:
         exports = getattr(pe, 'DIRECTORY_ENTRY_EXPORT', None)
         symbols = exports.symbols if exports else ()
-        if (len(symbols) != len(OUTPUT_EXPORTS) or any(s.name is None or s.forwarder for s in symbols) or
-                {s.name.decode('ascii') for s in symbols} != OUTPUT_EXPORTS):
+        names = {s.name.decode('ascii') for s in symbols if s.name is not None and not s.forwarder}
+        if len(symbols) != len(names) or names not in (OUTPUT_EXPORTS, OUTPUT_PACKER_EXPORTS):
             raise ValueError('Unexpected DirectDraw provider exports')
-        result['exports'] = sorted(OUTPUT_EXPORTS)
+        result['exports'] = sorted(names)
     return result
 
 

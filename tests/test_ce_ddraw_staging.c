@@ -1,5 +1,6 @@
 /* ARM fixture for sender-owned WM_COPYDATA staging. */
 #define I30_CE_DDRAW_OUTPUT
+#define I30_CE_DSP_VIDEO
 #define I30_VIDEO_UYVY_STAGING
 #define I30_VIRTUAL_LCD_BENCH
 #include "../src/ce/ce_aa_projection.c"
@@ -8,6 +9,7 @@ static uint8_t buffers[2][64] = {{0}};
 static unsigned allocated = 0, freed = 0, yielded = 0, submitted = 0;
 static int allocation_fails = 0, reply = 1;
 static unsigned expected_size = 0;
+static unsigned expected_tag = I30_DDRAW_FRAME_TAG;
 static unsigned focus_messages = 0;
 static const I30VideoGeometry small = {4, 2, 0, 0, 4, 2};
 static const I30VideoGeometry large = {8, 2, 0, 0, 8, 2};
@@ -44,7 +46,7 @@ int32_t SendMessageW(CE_HANDLE window, uint32_t msg, uint32_t wparam, int32_t lp
 {
     const I30DdrawCopy *copy = (const I30DdrawCopy *)(uintptr_t)(uint32_t)lparam;
     if (window != (CE_HANDLE)1 || msg != I30_DDRAW_COPY_MESSAGE || wparam ||
-        copy->tag != I30_DDRAW_FRAME_TAG || copy->size != expected_size ||
+        copy->tag != expected_tag || copy->size != expected_size ||
         copy->data != buffers[allocated - 1] ||
         __builtin_memcmp((const uint8_t *)copy->data + sizeof(small), frame,
                          copy->size - sizeof(small)))
@@ -112,5 +114,15 @@ void i30_ce_entry(void)
             video.granted_focus != (accepted ? NATIVE : PROJECTED))
             ExitThread(11);
     }
+    video = (Projection){.window = (CE_HANDLE)1};
+    allocated = freed = submitted = 0;
+    expected_tag = I30_DDRAW_UYVY_TAG;
+    expected_size = sizeof(small) + 16;
+    reply = 1;
+    if (!present_uyvy(&video, &small, frame) || allocated != 1 || submitted != 1)
+        ExitThread(12);
+    free_ddraw_frame(&video);
+    if (freed != 1)
+        ExitThread(13);
     ExitThread(0);
 }

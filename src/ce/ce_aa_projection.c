@@ -347,11 +347,12 @@ static void end_ddraw_fallback(void *context, CE_HANDLE dc)
     end_paint(((Projection *)context)->window, dc);
 }
 
-static int present_i420(void *context, const I30VideoGeometry *geometry, const uint8_t *pixels)
+static int present_ddraw(void *context, const I30VideoGeometry *geometry, const uint8_t *pixels,
+                         unsigned tag)
 {
     Projection *video = context;
     const CE_HANDLE window = video->window;
-    const unsigned size = i30_ddraw_payload_size(geometry);
+    const unsigned size = i30_ddraw_packet_pixels(geometry, tag);
     if (video->ddraw_disabled || !size || window != FindWindowW(I30_NAVIGATION_PROJECTION_CLASS, 0) ||
         i30_projection_surface() != window) {
         yield_ddraw(video);
@@ -375,7 +376,7 @@ static int present_i420(void *context, const I30VideoGeometry *geometry, const u
     }
     __builtin_memcpy(video->ddraw_frame, geometry, sizeof(*geometry));
     __builtin_memcpy(video->ddraw_frame + sizeof(*geometry), pixels, size);
-    const I30DdrawCopy copy = {I30_DDRAW_FRAME_TAG, packet_size, video->ddraw_frame};
+    const I30DdrawCopy copy = {tag, packet_size, video->ddraw_frame};
     const int result = SendMessageW(window, I30_DDRAW_COPY_MESSAGE, 0, (int32_t)(uintptr_t)&copy);
     if (result != 1)
         yield_ddraw(video);
@@ -385,6 +386,18 @@ static int present_i420(void *context, const I30VideoGeometry *geometry, const u
         free_ddraw_frame(video);
     return result == 1;
 }
+
+static int present_i420(void *context, const I30VideoGeometry *geometry, const uint8_t *pixels)
+{
+    return present_ddraw(context, geometry, pixels, I30_DDRAW_FRAME_TAG);
+}
+
+#ifdef I30_CE_DSP_VIDEO
+static int present_uyvy(void *context, const I30VideoGeometry *geometry, const uint8_t *pixels)
+{
+    return present_ddraw(context, geometry, pixels, I30_DDRAW_UYVY_TAG);
+}
+#endif
 #endif
 
 static int update_focus(const I30SecureChannel *wire, Projection *video, unsigned unsolicited)
@@ -910,7 +923,11 @@ static int paint_packet(const I30SecureChannel *wire, Projection *video, unsigne
     if (video->state != STREAMING || length <= prefix)
         return 0;
 #ifdef I30_CE_DDRAW_OUTPUT
-    const I30VideoTarget target = {video, begin_ddraw_fallback, end_ddraw_fallback, present_i420};
+    const I30VideoTarget target = {video, begin_ddraw_fallback, end_ddraw_fallback, present_i420
+#ifdef I30_CE_DSP_VIDEO
+                                   , present_uyvy
+#endif
+    };
 #else
     const I30VideoTarget target = {video->window, begin_paint, end_paint};
 #endif

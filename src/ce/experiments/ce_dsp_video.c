@@ -1,0 +1,330 @@
+#include "ce_dsp_video.h"
+#include "../ce_minimal.h"
+#include "h264bsd_byte_stream.h"
+#include "h264bsd_nal_unit.h"
+#include "h264bsd_seq_param_set.h"
+
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+int DeviceIoControl(CE_HANDLE, uint32_t, void *, uint32_t, void *, uint32_t, uint32_t *, void *);
+CE_HANDLE CreateEventW(void *, int, int, const CE_WCHAR *);
+void SetLastError(uint32_t);
+
+enum {
+    VID_ALLOC = 0x220800, VID_FREE = 0x220804, VID_INIT = 0x220808,
+    VID_DECODE = 0x22080c, VID_CLEANUP = 0x220810, VID_DEINIT = 0x22081c,
+    INPUT_CAPACITY = 300 * 1024, HISTORY_CAPACITY = 2 * 1024 * 1024,
+    CODEC_H264 = 6, ALREADY_EXISTS = 183,
+    SPS = 7, PPS = 8, IDR = 5, PARAMETER_CAPACITY = 1024
+};
+
+typedef struct VidMemory {
+    uint32_t va, pa, bytes;
+} VidMemory;
+
+/* .061 GDDTDMB supplies a writable request. The driver writes back both
+ * the decoder slot and response fields. Offsets are in DWORDs here. */
+typedef struct VidRequest {
+    uint32_t codec, status, width, height, reserved10;
+    uint32_t surface_width, surface_height, pitch;
+    uint32_t input_va, input_pa, input_size, output_va, output_pa;
+    uint32_t reserved34[16];
+    uint32_t slot, csc[3], reserved84[106];
+} VidRequest;
+
+_Static_assert(sizeof(VidMemory) == 12, "VID memory ABI");
+_Static_assert(sizeof(VidRequest) == 556, "VID decoder ABI");
+_Static_assert(offsetof(VidRequest, slot) == 0x74, "VID decoder slot");
+
+struct I30DspVideo {
+    CE_HANDLE claim, device;
+    VidMemory input, output;
+    VidRequest request;
+    uint8_t *history;
+    unsigned history_size, pending_offset;
+    I30VideoGeometry geometry;
+    uint8_t sps[PARAMETER_CAPACITY], pps[PARAMETER_CAPACITY];
+    unsigned sps_size, pps_size;
+    int active, software_only, quarantined;
+};
+
+static int ioctl_call(I30DspVideo *video, unsigned command, void *buffer, unsigned size, uint32_t *status)
+{
+    *status = UINT32_MAX;
+    /* The stock memory and cleanup wrappers use the BOOL result. The
+     * stock INIT/DECODE wrappers consume the four-byte status separately. */
+    return DeviceIoControl(video->device, command, buffer, size, status, sizeof(*status), 0, 0);
+}
+
+static int release_memory(I30DspVideo *video, VidMemory *memory)
+{
+    uint32_t status;
+    if (!memory->va)
+        return 1;
+    if (!ioctl_call(video, VID_FREE, memory, sizeof(*memory), &status))
+        return 0;
+    memory->va = 0;
+    return 1;
+}
+
+static void stop(I30DspVideo *video)
+{
+    uint32_t status;
+    if (video->quarantined)
+        return;
+    if (video->active) {
+        /* 0x220810 releases the decoder slot at +0x74. The stock follow-up
+         * 0x22081c addresses a different table, so leave +0x18c zero. */
+        if (!ioctl_call(video, VID_CLEANUP, &video->request, sizeof(video->request), &status) ||
+            !ioctl_call(video, VID_DEINIT, &video->request, sizeof(video->request), &status)) {
+            video->quarantined = 1;
+            return;
+        }
+        video->active = 0;
+    }
+    if (video->device) {
+        if (!release_memory(video, &video->output) || !release_memory(video, &video->input)) {
+            video->quarantined = 1;
+            return;
+        }
+        CloseHandle(video->device);
+        video->device = 0;
+    }
+    if (video->claim) {
+        CloseHandle(video->claim);
+        video->claim = 0;
+    }
+}
+
+static int allocate_memory(I30DspVideo *video, VidMemory *memory, unsigned bytes)
+{
+    uint32_t status;
+    memory->bytes = bytes;
+    return ioctl_call(video, VID_ALLOC, memory, sizeof(*memory), &status) && memory->va && memory->pa;
+}
+
+static int start(I30DspVideo *video)
+{
+    SetLastError(0);
+    CE_HANDLE claim = CreateEventW(0, 1, 0, L"i30.GD13MY.VID1.Experimental");
+    if (!claim)
+        return 0;
+    if (GetLastError() == ALREADY_EXISTS) {
+        CloseHandle(claim);
+        return 0;
+    }
+    video->claim = claim;
+    CE_HANDLE device = CreateFileW(L"VID1:", 0, 0, 0, 3, 0, 0);
+    if (!device || device == (CE_HANDLE)(uintptr_t)-1)
+        return 0;
+    video->device = device;
+    const unsigned w = video->geometry.coded_w, h = video->geometry.coded_h;
+    if (!allocate_memory(video, &video->input, INPUT_CAPACITY) ||
+        !allocate_memory(video, &video->output, w * h * 2U))
+        return 0;
+
+    VidRequest *request = &video->request;
+    request->codec = CODEC_H264;
+    request->width = request->surface_width = w;
+    request->height = request->surface_height = h;
+    request->pitch = w * 2U;
+    /* Prefixes from the DMB initialization request. The low byte is the
+     * neutral user adjustment, zero. */
+    request->csc[0] = 0x75720000;
+    request->csc[1] = 0x15050000;
+    request->csc[2] = 0x29020000;
+    uint32_t status;
+    if (!ioctl_call(video, VID_INIT, request, sizeof(*request), &status) ||
+        status || !request->slot || request->slot > 16U) {
+        /* INIT can have sent commands before the failing return. */
+        video->quarantined = 1;
+        return 0;
+    }
+    video->active = 1;
+    OutputDebugStringW(L"i30 DSP VID1 decoder initialized.\r\n");
+    return 1;
+}
+
+static int sps_geometry(const uint8_t *bytes, unsigned size, I30VideoGeometry *geometry)
+{
+    uint8_t copy[PARAMETER_CAPACITY];
+    if (size > sizeof(copy))
+        return 0;
+    memcpy(copy, bytes, size);
+    strmData_t data;
+    nalUnit_t nal;
+    u32 used;
+    if (h264bsdExtractNalUnit(copy, size, &data, &used) ||
+        h264bsdDecodeNalUnit(&data, &nal) || nal.nalUnitType != NAL_SEQ_PARAM_SET)
+        return 0;
+    seqParamSet_t seq = {0};
+    const int result = h264bsdDecodeSeqParamSet(&data, &seq);
+    free(seq.offsetForRefFrame);
+    free(seq.vuiParameters);
+    if (result || seq.profileIdc != 66 || seq.levelIdc > 31 || seq.frameCroppingFlag ||
+        !seq.picWidthInMbs || seq.picWidthInMbs > I30_VIDEO_WIDTH / 16U ||
+        !seq.picHeightInMbs || seq.picHeightInMbs > I30_VIDEO_HEIGHT / 16U)
+        return 0;
+    const unsigned w = seq.picWidthInMbs * 16U, h = seq.picHeightInMbs * 16U;
+    *geometry = (I30VideoGeometry){w, h, 0, 0, w, h};
+    return 1;
+}
+
+static unsigned find_start(const uint8_t *data, unsigned size, unsigned start)
+{
+    for (unsigned i = start + 2U; i < size; ++i) {
+        if (!data[i - 2U] && !data[i - 1U] && data[i] == 1U)
+            return i - 2U;
+    }
+    return size;
+}
+
+static int record_parameter(uint8_t *saved, unsigned *saved_size, const uint8_t *nal, unsigned length)
+{
+    while (length > 4U && !nal[length - 1U])
+        --length; /* Exclude Annex B trailing zero bytes. */
+    if (length > PARAMETER_CAPACITY)
+        return 0;
+    if (*saved_size)
+        return *saved_size == length && !memcmp(saved, nal, length);
+    memcpy(saved, nal, length);
+    *saved_size = length;
+    return 1;
+}
+
+static int inspect_packet(I30DspVideo *video, const uint8_t *data, unsigned size, unsigned *kinds)
+{
+    unsigned offset = find_start(data, size, 0);
+    if (offset > 1U || size - offset < 4U || (offset && data[0]))
+        return 0;
+    unsigned first_slices = 0;
+    for (; offset < size;) {
+        if (size - offset < 4U || (data[offset + 3U] & 0x80U))
+            return 0;
+        const unsigned type = data[offset + 3U] & 31U;
+        const unsigned next = find_start(data, size, offset + 3U);
+        *kinds |= 1U << type;
+        if (type == SPS) {
+            I30VideoGeometry geometry;
+            if (!record_parameter(video->sps, &video->sps_size, data + offset, next - offset) ||
+                !sps_geometry(video->sps, video->sps_size, &geometry))
+                return 0;
+            video->geometry = geometry;
+        } else if (type == PPS) {
+            if (!record_parameter(video->pps, &video->pps_size, data + offset, next - offset))
+                return 0;
+        } else if (type == 1U || type == IDR) {
+            if (next - offset < 5U)
+                return 0;
+            /* ue(v) == 0 is encoded as one bit. The first payload bit is
+             * first_mb_in_slice, before any possible emulation prevention. */
+            first_slices += (data[offset + 4U] & 0x80U) != 0;
+        } else if ((type >= 2U && type <= 4U) || type >= 13U) {
+            return 0;
+        }
+        offset = next;
+    }
+    return (*kinds & ((1U << 1) | (1U << IDR))) ? first_slices == 1U : 1;
+}
+
+static int fallback(I30DspVideo *video, void *context, I30DspSoftwareDecode software,
+                    uint8_t *bytes, unsigned size)
+{
+    stop(video);
+    OutputDebugStringW(video->quarantined ?
+        L"i30 DSP buffers quarantined. Switching to h264bsd.\r\n" :
+        L"i30 DSP switching to h264bsd.\r\n");
+    video->software_only = 1;
+    const int replay = video->history_size ?
+        software(context, video->history, video->history_size, 0) : 0;
+    free(video->history);
+    video->history = 0;
+    video->history_size = 0;
+    return replay < 0 ? replay : software(context, bytes, size, 1);
+}
+
+I30DspVideo *i30_dsp_video_open(void)
+{
+    I30DspVideo *video = malloc(sizeof(*video));
+    if (video)
+        memset(video, 0, sizeof(*video));
+    return video;
+}
+
+void i30_dsp_video_close(I30DspVideo *video)
+{
+    if (!video)
+        return;
+    stop(video);
+    /* After an ambiguous completion the retained CE handles keep the driver
+     * mappings and the named claim alive until the process/target resets. */
+    free(video->history);
+    free(video);
+}
+
+int i30_dsp_video_push(I30DspVideo *video, uint8_t *bytes, unsigned size, void *context,
+                       I30DspSoftwareDecode software, I30DspPresentUyvy present)
+{
+    if (!video || video->software_only)
+        return software(context, bytes, size, 1);
+
+    unsigned kinds = 0;
+    if (!inspect_packet(video, bytes, size, &kinds))
+        return fallback(video, context, software, bytes, size);
+
+    const unsigned headers = (1U << SPS) | (1U << PPS);
+    const int keyframe = (kinds & (1U << IDR)) != 0;
+    const int picture = keyframe || (kinds & (1U << 1));
+    const int can_restart = keyframe && video->sps_size && video->pps_size;
+    const unsigned restart_size = (kinds & headers) == headers ? 0 : video->sps_size + video->pps_size;
+    const unsigned history_needed = can_restart ? restart_size : video->history_size;
+    if (!video->history)
+        video->history = malloc(HISTORY_CAPACITY);
+    if (!video->history || size > HISTORY_CAPACITY - history_needed)
+        return fallback(video, context, software, bytes, size);
+    if (!picture) {
+        memcpy(video->history + video->history_size, bytes, size);
+        video->history_size += size;
+        return 0;
+    }
+    const unsigned prefix = video->active ? video->pending_offset : 0;
+    const unsigned pending = video->history_size - prefix;
+    if (size > INPUT_CAPACITY || pending > INPUT_CAPACITY - size ||
+        (!video->active && (!can_restart || !start(video))))
+        return fallback(video, context, software, bytes, size);
+
+    uint8_t *input = (uint8_t *)(uintptr_t)video->input.va;
+    memcpy(input, video->history + prefix, pending);
+    memcpy(input + pending, bytes, size);
+    VidRequest *request = &video->request;
+    request->codec = CODEC_H264;
+    request->input_va = video->input.va;
+    request->input_pa = 0;
+    request->input_size = pending + size;
+    request->output_va = video->output.va;
+    request->output_pa = 0;
+    request->status = UINT32_MAX;
+
+    /* Use the VID allocator's stock mappings. On this experimental path an
+     * ordinary successful synchronous DECODE is the same ownership boundary
+     * at which DMB unlocks the display surface. Never treat an error that way. */
+    uint32_t status;
+    if (!ioctl_call(video, VID_DECODE, request, sizeof(*request), &status) ||
+        status || (request->status != 0U && request->status != 0x65U)) {
+        video->quarantined = 1;
+        return fallback(video, context, software, bytes, size);
+    }
+    if (can_restart) {
+        if (restart_size) {
+            memcpy(video->history, video->sps, video->sps_size);
+            memcpy(video->history + video->sps_size, video->pps, video->pps_size);
+        }
+        video->history_size = restart_size;
+    }
+    memcpy(video->history + video->history_size, bytes, size);
+    video->history_size += size;
+    video->pending_offset = video->history_size;
+    return present ? present(context, &video->geometry, (const uint8_t *)(uintptr_t)video->output.va) : 0;
+}

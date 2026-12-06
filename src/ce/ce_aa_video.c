@@ -10,6 +10,10 @@
 
 #include "h264bsd_decoder.h"
 
+#ifdef I30_CE_DSP_VIDEO
+#include "experiments/ce_dsp_video.h"
+#endif
+
 #include <stddef.h>
 #include <stdlib.h>
 
@@ -42,6 +46,11 @@ int StretchDIBits(CE_HANDLE, int, int, int, int, int, int, int, int,
 struct I30Video {
     storage_t decoder;
     unsigned picture;
+#ifdef I30_CE_DSP_VIDEO
+    I30DspVideo *dsp;
+    uint8_t *dsp_i420;
+    unsigned dsp_i420_bytes;
+#endif
 #ifdef I30_VIDEO_DDRAW_EXPERIMENT
     I30UyvyOverlay *overlay;
 #endif
@@ -86,6 +95,11 @@ I30Video *i30_video_open(void)
         free(video);
         return 0;
     }
+#ifdef I30_CE_DSP_VIDEO
+    video->dsp = i30_dsp_video_open();
+    video->dsp_i420 = 0;
+    video->dsp_i420_bytes = 0;
+#endif
     return video;
 }
 
@@ -108,6 +122,10 @@ void i30_video_set_overlay(I30Video *video, I30UyvyOverlay *overlay)
 void i30_video_close(I30Video *video)
 {
     if (video) {
+#ifdef I30_CE_DSP_VIDEO
+        i30_dsp_video_close(video->dsp);
+        free(video->dsp_i420);
+#endif
 #ifdef I30_VIDEO_DDRAW_EXPERIMENT
         i30_video_yield_overlay(video);
 #endif
@@ -208,6 +226,33 @@ static int paint_from_yuv565(I30Video *video, const I30VideoTarget *target,
 }
 #endif
 
+static int paint_i420(I30Video *video, const I30VideoTarget *target,
+                      const I30VideoGeometry *geometry, const uint8_t *data)
+{
+#ifdef I30_VIDEO_UYVY_STAGING
+#ifdef I30_VIDEO_DDRAW_EXPERIMENT
+    if (i30_uyvy_overlay_present(video->overlay, geometry, data))
+        return 1;
+#endif
+    if (target->present_yuv && target->present_yuv(target->context, geometry, data))
+        return 1;
+#endif
+#ifdef I30_VIDEO_RGB565
+    if (!video->rgb565_rejected) {
+        int painted = paint_from_yuv565(video, target, geometry, data);
+        if (painted >= 0)
+            return painted;
+        if (painted == RGB565_BLIT_REJECTED) {
+            video->rgb565_rejected = 1;
+            free(video->frame565);
+            video->frame565 = 0;
+            OutputDebugStringW(L"i30 CE GDI rejected 16-bit DIB; using BGRA fallback.\r\n");
+        }
+    }
+#endif
+    return paint_from_yuv_bgra(video, target, geometry, data);
+}
+
 static int paint(I30Video *video, const I30VideoTarget *target)
 {
     storage_t *decoder = &video->decoder;
@@ -230,28 +275,7 @@ static int paint(I30Video *video, const I30VideoTarget *target)
     const uint8_t *data = h264bsdNextOutputPicture(decoder, &id, &keyframe, &errors);
     if (!target || !data)
         return 0;
-#ifdef I30_VIDEO_UYVY_STAGING
-#ifdef I30_VIDEO_DDRAW_EXPERIMENT
-    if (i30_uyvy_overlay_present(video->overlay, &geometry, data))
-        return 1;
-#endif
-    if (target->present_yuv && target->present_yuv(target->context, &geometry, data))
-        return 1;
-#endif
-#ifdef I30_VIDEO_RGB565
-    if (!video->rgb565_rejected) {
-        int painted = paint_from_yuv565(video, target, &geometry, data);
-        if (painted >= 0)
-            return painted;
-        if (painted == RGB565_BLIT_REJECTED) {
-            video->rgb565_rejected = 1;
-            free(video->frame565);
-            video->frame565 = 0;
-            OutputDebugStringW(L"i30 CE GDI rejected 16-bit DIB; using BGRA fallback.\r\n");
-        }
-    }
-#endif
-    return paint_from_yuv_bgra(video, target, &geometry, data);
+    return paint_i420(video, target, &geometry, data);
 }
 
 #ifdef I30_VIDEO_DDRAW_EXPERIMENT
@@ -260,7 +284,7 @@ static int paint(I30Video *video, const I30VideoTarget *target)
 #define I30_VIDEO_PUSH_ERROR(video) (-1)
 #endif
 
-int i30_video_push(I30Video *video, const I30VideoTarget *target, uint8_t *bytes, unsigned size)
+static int decode_software(I30Video *video, const I30VideoTarget *target, uint8_t *bytes, unsigned size)
 {
     int pictures = 0;
     unsigned stalled = 0;
@@ -294,4 +318,72 @@ int i30_video_push(I30Video *video, const I30VideoTarget *target, uint8_t *bytes
         }
     }
     return pictures;
+}
+
+#ifdef I30_CE_DSP_VIDEO
+typedef struct DspOutput {
+    I30Video *video;
+    const I30VideoTarget *target;
+} DspOutput;
+
+static int software_fallback(void *context, uint8_t *bytes, unsigned size, int display)
+{
+    DspOutput *out = context;
+    return decode_software(out->video, display ? out->target : 0, bytes, size);
+}
+
+static int display_dsp(void *context, const I30VideoGeometry *geometry, const uint8_t *uyvy)
+{
+    DspOutput *out = context;
+    I30Video *video = out->video;
+    if (!out->target)
+        return 0;
+#ifdef I30_CE_DDRAW_OUTPUT
+    if (out->target->present_uyvy && out->target->present_uyvy(out->target->context, geometry, uyvy))
+        return 1;
+#endif
+    /* Each row contains U Y0 V Y1 pairs. For GDI, downsample chroma over
+     * two rows to route the packed hardware result through the I420 painter. */
+    const unsigned w = geometry->coded_w, h = geometry->coded_h;
+    const unsigned pixels = w * h, bytes = pixels * 3U / 2U;
+    if (bytes > video->dsp_i420_bytes) {
+        uint8_t *frame = malloc(bytes);
+        if (!frame)
+            return -1;
+        free(video->dsp_i420);
+        video->dsp_i420 = frame;
+        video->dsp_i420_bytes = bytes;
+    }
+    uint8_t *y = video->dsp_i420, *u = y + pixels, *v = u + pixels / 4U;
+    const unsigned stride = w * 2U;
+    for (unsigned row = 0; row < h; row += 2U) {
+        for (unsigned col = 0; col < w; col += 2U) {
+            const uint8_t *a = uyvy + row * stride + col * 2U, *b = a + stride;
+            const unsigned i = row * w + col;
+            y[i] = a[1];
+            y[i + 1] = a[3];
+            y[i + w] = b[1];
+            y[i + w + 1] = b[3];
+            *u++ = (a[0] + b[0] + 1U) / 2U;
+            *v++ = (a[2] + b[2] + 1U) / 2U;
+        }
+    }
+    /* The packed path already tried DirectDraw. */
+    I30VideoTarget target = *out->target;
+#ifdef I30_CE_DDRAW_OUTPUT
+    target.present_yuv = 0;
+#endif
+    return paint_i420(video, &target, geometry, y);
+}
+#endif
+
+int i30_video_push(I30Video *video, const I30VideoTarget *target, uint8_t *bytes, unsigned size)
+{
+#ifdef I30_CE_DSP_VIDEO
+    if (video && bytes && size && size <= I30_VIDEO_INPUT_LIMIT) {
+        DspOutput output = {video, target};
+        return i30_dsp_video_push(video->dsp, bytes, size, &output, software_fallback, display_dsp);
+    }
+#endif
+    return decode_software(video, target, bytes, size);
 }

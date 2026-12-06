@@ -241,7 +241,12 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           ui_config_margins=None, ui_config_content=None, ui_config_stable=None,
           local_mtls_test=False, custom_peer_validation=None, custom_key_type='all', aa_diagnostics=False,
           night_sensor=False, audio_playback=False, audio_capture=False, neon_bgra=False,
-          h264_neon_chroma=False, directdraw_output=False):
+          h264_neon_chroma=False, directdraw_output=False, video_decoder='h264bsd', neon_uyvy=False):
+    dsp_video = video_decoder == 'dsp'
+    if dsp_video and (virtual_lcd_bench or not h264_source or not bearssl_source):
+        raise ValueError('The DSP experiment requires a native-window h264bsd fallback build')
+    if neon_uyvy and not directdraw_output:
+        raise ValueError('NEON UYVY requires the DirectDraw window path')
     if (neon_bgra or h264_neon_chroma) and (not h264_source or not bearssl_source):
         raise ValueError('The optional NEON build requires native video and BearSSL')
     if directdraw_output and (virtual_lcd_bench or not h264_source or not bearssl_source):
@@ -292,6 +297,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
             video = tls and h264_source is not None
             if video:
                 api = (*api, *VIDEO_API)
+                if dsp_video:
+                    api = (*api, 'DeviceIoControl', 'SetLastError')
                 if night_sensor:
                     api = (*api, 'GetLocalTime')
                 if audio_playback:
@@ -302,6 +309,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                     api = (*api, 'SendMessageW')
             if directdraw_output and target == NAVIGATION_MODULE:
                 api = (*api, 'LoadLibraryW', 'GetProcAddressW', 'FreeLibrary', 'GetClipBox')
+                if neon_uyvy:
+                    api = (*api, 'IsProcessorFeaturePresent')
             asm = work / 'imports.S'
             asm.write_text(import_assembly(exports, api), encoding='ascii')
             elf = work / (target + '.elf')
@@ -314,10 +323,17 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 units.append(source / 'ce_aa_usb_session.c')
                 if target == NAVIGATION_MODULE:
                     native = work / 'navigation.o'
-                    native_flags = ('-DI30_CE_DDRAW_OUTPUT',) if directdraw_output else ()
+                    native_flags = []
+                    if directdraw_output:
+                        native_flags.append('-DI30_CE_DDRAW_OUTPUT')
+                    if dsp_video:
+                        native_flags.append('-DI30_CE_DSP_VIDEO')
+                    if neon_uyvy:
+                        native_flags.append('-DI30_CE_NEON_UYVY')
+                        units.append(compile_neon(source / 'ce_aa_uyvy_neon.c', 'uyvy-neon.o'))
                     run_tool([compiler, *options, *native_flags, '-fno-exceptions', '-fno-rtti',
                               '-c', source / unit, '-o', native])
-                    units.extend((native, *link_libs[:1]))
+                    units.extend((native, *(link_libs if dsp_video or neon_uyvy else link_libs[:1])))
                 else:
                     units.append(source / unit)
             if tls:
@@ -337,6 +353,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                                   source / 'ce_aa_projection.c', decoder))
                     if directdraw_output:
                         units.extend(('-DI30_CE_DDRAW_OUTPUT', '-DI30_VIDEO_UYVY_STAGING'))
+                    if dsp_video:
+                        units.extend(('-DI30_CE_DSP_VIDEO', source / 'experiments/ce_dsp_video.c'))
                     if neon_bgra:
                         units.extend(('-DI30_VIDEO_NEON_BGRA',
                                       compile_neon(source / 'ce_aa_bgra_neon.c', 'bgra-neon.o')))
@@ -389,6 +407,11 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 report[target]['aa_diagnostics'] = bool(aa_diagnostics)
             if directdraw_output and target in (DRIVER, NAVIGATION_MODULE):
                 report[target]['directdraw_output'] = True
+            if neon_uyvy and target == NAVIGATION_MODULE:
+                report[target]['neon_uyvy'] = True
+                with elf.open('rb') as linked:
+                    pack = ELFFile(linked).get_section_by_name('.symtab').get_symbol_by_name('i30_neon_pack_uyvy')
+                    report[target]['neon_uyvy_rva'] = pack[0]['st_value'] - IMAGE_BASE
             if custom_peer_validation:
                 report[target]['custom_peer_validation'] = custom_peer_validation
                 report[target]['custom_key_type'] = custom_key_type
@@ -397,6 +420,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 report[target]['aoa_model'] = aoa_model
                 report[target]['aoa_version'] = aoa_version
             if video:
+                if dsp_video:
+                    report[target]['video_decoder'] = 'experimental-vid1-with-h264bsd-fallback'
                 report[target]['video_format'] = video_format
                 report[target]['night_sensor'] = bool(night_sensor)
                 report[target]['audio_playback'] = bool(audio_playback)
@@ -460,7 +485,9 @@ def main():
     parser.add_argument('--directdraw-output', action='store_true',
                         help='Opt in to CE SDK DirectDraw through the native projection window')
     parser.add_argument('--video-decoder', choices=('h264bsd', 'dsp'), default='h264bsd',
-                        help='Request a video decoder. DSP is gated until its driver contract is verified.')
+                        help='Select h264bsd or opt into the experimental GD13MY VID1 decoder')
+    parser.add_argument('--neon-uyvy', action='store_true',
+                        help='Use NEON for I420-to-UYVY in the optional DirectDraw provider')
     parser.add_argument('--neon-bgra', action='store_true',
                         help='Use the Cortex-A8 NEON BGRA converter in an opt-in projection build')
     parser.add_argument('--video-format', choices=('bgra', 'rgb565'), default='bgra',
@@ -504,8 +531,10 @@ def main():
                         help='Advertise a WaveIn microphone that opens on a projected voice request')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
-    if args.video_decoder == 'dsp':
-        parser.error('DSP H.264 unavailable: decoder teardown and DMA buffer ownership are unverified')
+    if args.video_decoder == 'dsp' and (args.virtual_lcd_bench or not args.h264_source):
+        parser.error('--video-decoder dsp requires --h264-source and a native window')
+    if args.neon_uyvy and not args.directdraw_output:
+        parser.error('--neon-uyvy requires --directdraw-output')
     if args.custom_peer_validation and not args.local_mtls_test:
         parser.error('--custom-peer-validation requires --local-mtls-test')
     if args.local_mtls_test:
@@ -535,6 +564,10 @@ def main():
     if len(manufacturer_bytes) > 35:
         parser.error('--aoa-manufacturer must fit the 36-byte AOA string buffer')
     output = args.output
+    if args.video_decoder == 'dsp':
+        output = output.with_name(f'{output.name}-dsp-experiment')
+    if args.neon_uyvy:
+        output = output.with_name(f'{output.name}-neon-uyvy')
     if args.neon_bgra:
         output = output.with_name(f'{output.name}-neon-bgra-bench')
     if args.h264_neon_chroma:
@@ -562,7 +595,8 @@ def main():
                    custom_key_type=args.custom_key_type, aa_diagnostics=args.aa_diagnostics,
                    night_sensor=args.night_sensor, audio_playback=args.audio_playback,
                    audio_capture=args.audio_capture, neon_bgra=args.neon_bgra,
-                   h264_neon_chroma=args.h264_neon_chroma, directdraw_output=args.directdraw_output)
+                   h264_neon_chroma=args.h264_neon_chroma, directdraw_output=args.directdraw_output,
+                   video_decoder=args.video_decoder, neon_uyvy=args.neon_uyvy)
     print(json.dumps(report, indent=2))
 
 

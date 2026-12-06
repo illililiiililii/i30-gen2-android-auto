@@ -1,11 +1,15 @@
 """Exercise the compiled CE6 DirectDraw provider with SDK-layout COM doubles."""
 
 import argparse
+from hashlib import sha256
+import json
 from pathlib import Path
+import random
 import struct
 from tempfile import TemporaryDirectory
 
-from unicorn.arm_const import UC_ARM_REG_R1
+import pefile
+from unicorn.arm_const import UC_ARM_REG_C1_C0_2, UC_ARM_REG_FPEXC, UC_ARM_REG_R1
 
 from emulate_ce_usb import Machine, RAM
 
@@ -34,6 +38,8 @@ class DirectDraw(Machine):
         self.short_surface = self.reject_overlay = False
         self.objects = set()
         self.lifecycle = []
+        self.width, self.height, self.pitch = 4, 2, 12
+        self.surface = SURFACE
         self.cpu.mem_write(GEOMETRY, struct.pack('<6I', 4, 2, 0, 0, 4, 2))
         self.cpu.mem_write(I420, bytes(range(8)) + b'\x10\x11\x20\x21')
         self.cpu.mem_write(SURFACE, b'\xa5' * 24)
@@ -98,8 +104,9 @@ class DirectDraw(Machine):
             self.lose_surface = False
             return SURFACE_LOST
         layout = 14 | (0x80000 if self.short_surface else 0)
-        self.cpu.mem_write(desc + 4, struct.pack('<5I', layout, 2, 4, 4 if self.bad_pitch else 12, 0))
-        self.put(desc + 32, SURFACE)
+        self.cpu.mem_write(desc + 4, struct.pack('<5I', layout, self.height, self.width,
+                                                 4 if self.bad_pitch else self.pitch, 0))
+        self.put(desc + 32, self.surface)
         if self.short_surface:
             self.put(desc + 104, 19)
         return 0
@@ -117,7 +124,7 @@ class DirectDraw(Machine):
             self.lifecycle.append('hide')
             return 0
         assert flags == 0x400
-        assert struct.unpack('<4i', self.cpu.mem_read(src, 16)) == (0, 0, 4, 2)
+        assert struct.unpack('<4i', self.cpu.mem_read(src, 16)) == (0, 0, self.width, self.height)
         assert struct.unpack('<4i', self.cpu.mem_read(dst, 16)) == (0, 0, 800, 480)
         return FAILED if self.reject_show else 0
 
@@ -170,13 +177,60 @@ def verify(path):
     assert denied.present() == 0 and not denied.calls['create_draw']
 
 
+def verify_neon(path, build):
+    dll = (build / 'i30nav.dll').read_bytes()
+    manifest = json.loads((build / 'abi.json').read_bytes())['i30nav.dll']
+    assert sha256(dll).hexdigest() == manifest['sha256']
+    base = 0x30000000
+    image = pefile.PE(data=dll)
+    code = image.get_memory_mapped_image(ImageBase=base)
+    source, surface = 0x31000000, 0x31100000
+    rng = random.Random(64)
+    for coded_w, coded_h, left, top, w, h in ((24, 6, 2, 1, 14, 3), (24, 6, 2, 1, 18, 3),
+                                            (800, 480, 0, 0, 800, 480)):
+        test = DirectDraw(path)
+        test.instruction_limit = 10_000_000
+        test.timeout_us = 10_000_000
+        test.cpu.mem_map(base, (len(code) + 4095) & ~4095)
+        test.cpu.mem_write(base, code)
+        test.cpu.reg_write(UC_ARM_REG_C1_C0_2, 0x00f00000)
+        test.cpu.reg_write(UC_ARM_REG_FPEXC, 1 << 30)
+        test.cpu.mem_map(source, 2 * 1024 * 1024)
+        test.width, test.height, test.pitch = w, h, w * 2 + 7
+        test.surface = surface
+        pixels = coded_w * coded_h
+        image420 = rng.randbytes(pixels * 3 // 2)
+        test.cpu.mem_write(source, image420)
+        test.cpu.mem_write(GEOMETRY, struct.pack('<6I', coded_w, coded_h, left, top, w, h))
+        total = test.pitch * h
+        test.cpu.mem_write(surface, b'\xa5' * (total + 16))
+        result = test.run(test.exports['I30DdrawPresentWithPacker'],
+                          (WINDOW, GEOMETRY, source, test.safety, 0, base + manifest['neon_uyvy_rva']))
+        assert result == 1
+        expected = bytearray()
+        for row in range(top, top + h):
+            y = row * coded_w + left
+            c = (row // 2) * (coded_w // 2) + left // 2
+            for i in range(w // 2):
+                expected.extend((image420[pixels + c + i], image420[y + i * 2],
+                                 image420[pixels * 5 // 4 + c + i], image420[y + i * 2 + 1]))
+            expected.extend(b'\xa5' * 7)
+        assert test.cpu.mem_read(surface, total + 16) == expected + b'\xa5' * 16
+        assert test.cpu.mem_read(source, len(image420)) == image420
+        test.yield_output()
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('provider', type=Path)
     parser.add_argument('--staging-compiler', type=Path, help='Also exercise the ARM WM_COPYDATA sender')
+    parser.add_argument('--neon-build', type=Path, help='Call the linked navigation packer through the SDK provider')
     args = parser.parse_args()
     verify(args.provider)
     print('CE ARM provider: 9 DirectDraw lifecycle scenarios passed')
+    if args.neon_build:
+        verify_neon(args.provider, args.neon_build)
+        print('CE ARM/NEON provider callback: cropped, scalar-tail and WVGA output passed')
     if args.staging_compiler:
         from verify_gd13my_accel import AccelProbe, EXIT_API, ROOT, build, rom_exports
 
@@ -186,4 +240,4 @@ if __name__ == '__main__':
                               'i30-ddraw-staging', EXIT_API, (ROOT / 'tests/test_ce_ddraw_staging.c',),
                               flags=('-Werror', '-fno-zero-initialized-in-bss'))
             AccelProbe(target).verify()
-        print('CE ARM sender: staging reuse, allocation failure, growth and permanent fallback passed')
+        print('CE ARM sender: I420 and UYVY staging, allocation failure, growth and fallback passed')

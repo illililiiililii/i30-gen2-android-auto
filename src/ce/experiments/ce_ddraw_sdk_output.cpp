@@ -68,7 +68,7 @@ HRESULT open(HWND window, const I30VideoGeometry &geometry)
 }
 
 HRESULT paint(HWND window, const I30VideoGeometry &geometry, const unsigned char *pixels,
-              DisplaySafe safe, void *context)
+              DisplaySafe safe, void *context, I30DdrawPack pack)
 {
     RECT destination;
     POINT top_left, bottom_right;
@@ -102,7 +102,7 @@ HRESULT paint(HWND window, const I30VideoGeometry &geometry, const unsigned char
         size_t capacity = pitch * height;
         if ((lock.dwFlags & DDSD_SURFACESIZE) && lock.dwSurfaceSize < capacity)
             capacity = lock.dwSurfaceSize;
-        packed = i30_pack_uyvy(&geometry, pixels, (unsigned char *)lock.lpSurface, capacity, pitch);
+        packed = pack(&geometry, pixels, (unsigned char *)lock.lpSurface, capacity, pitch);
     }
     hr = overlay->Unlock(0);
     if (FAILED(hr))
@@ -123,10 +123,10 @@ extern "C" BOOL WINAPI DllMain(HANDLE, DWORD, LPVOID)
     return TRUE;
 }
 
-extern "C" __declspec(dllexport) int I30DdrawPresent(HWND window, const I30VideoGeometry *geometry,
-    const unsigned char *pixels, DisplaySafe safe, void *context)
+extern "C" __declspec(dllexport) int I30DdrawPresentWithPacker(HWND window, const I30VideoGeometry *geometry,
+    const unsigned char *pixels, DisplaySafe safe, void *context, I30DdrawPack pack)
 {
-    if (!geometry || !pixels || !safe || !i30_ddraw_payload_size(geometry) || !safe(context)) {
+    if (!geometry || !pixels || !safe || !pack || !i30_ddraw_payload_size(geometry) || !safe(context)) {
         release();
         return 0;
     }
@@ -136,12 +136,12 @@ extern "C" __declspec(dllexport) int I30DdrawPresent(HWND window, const I30Video
         hr = open(window, *geometry);
     }
     if (SUCCEEDED(hr)) {
-        hr = paint(window, *geometry, pixels, safe, context);
+        hr = paint(window, *geometry, pixels, safe, context, pack);
         if (hr == DDERR_SURFACELOST && safe(context)) {
             release();
             hr = open(window, *geometry);
             if (SUCCEEDED(hr))
-                hr = paint(window, *geometry, pixels, safe, context);
+                hr = paint(window, *geometry, pixels, safe, context, pack);
         }
     }
     if (SUCCEEDED(hr) && safe(context))
@@ -151,6 +151,12 @@ extern "C" __declspec(dllexport) int I30DdrawPresent(HWND window, const I30Video
     wsprintfW(message, L"i30 CE DirectDraw output yielded, HRESULT=0x%08lX.\r\n", (unsigned long)hr);
     OutputDebugStringW(message);
     return 0;
+}
+
+extern "C" __declspec(dllexport) int I30DdrawPresent(HWND window, const I30VideoGeometry *geometry,
+    const unsigned char *pixels, DisplaySafe safe, void *context)
+{
+    return I30DdrawPresentWithPacker(window, geometry, pixels, safe, context, i30_pack_uyvy);
 }
 
 extern "C" __declspec(dllexport) void I30DdrawYield(HWND window)

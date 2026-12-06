@@ -4,6 +4,9 @@
 #include "ce_aa_video_frame.h"
 
 #include <stddef.h>
+#ifdef I30_PACK_NEON
+#include <arm_neon.h>
+#endif
 
 /* h264bsd produces tightly packed Y, Cb, Cr planes. Pack U Y0 V Y1 directly
  * into an already locked, top-down surface. Source and destination must not
@@ -31,7 +34,19 @@ static inline int i30_pack_uyvy(const I30VideoGeometry *frame, const unsigned ch
         const unsigned char *u = i420 + luma_size + (source_row / 2U) * (coded_w / 2U) + frame->left / 2U;
         const unsigned char *v = u + luma_size / 4U;
         unsigned char *pixel = surface + row * pitch;
-        for (size_t pair = 0; pair < width / 2U; ++pair) {
+        size_t pair = 0;
+#ifdef I30_PACK_NEON
+        for (; pair + 8U <= width / 2U; pair += 8U) {
+            const uint8x8x2_t luma = vld2_u8(y);
+            const uint8x8x4_t packed = {{vld1_u8(u), luma.val[0], vld1_u8(v), luma.val[1]}};
+            vst4_u8(pixel, packed);
+            y += 16;
+            u += 8;
+            v += 8;
+            pixel += 32;
+        }
+#endif
+        for (; pair < width / 2U; ++pair) {
             pixel[0] = *u++;
             pixel[1] = *y++;
             pixel[2] = *v++;

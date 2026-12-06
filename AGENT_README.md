@@ -2,6 +2,10 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-06 순정 VID1 DSP 실험 후보
+
+`--video-decoder dsp`가 순정 VID1 초기화·H.264 제출·UYVY 표시·종료를 사용한다. 13개 ARM 대역으로 호출·재생 기반 h264bsd 전환·실패 자원 격리를 검증했다. 선택형 NEON UYVY를 DirectDraw에 연결했다. 별도 125개와 USB는 `build/stock-vid1-final-candidate/`에 있다. 기존 GDI·NEON 기준의 해시를 재확인했고 복구 실패 때문에 실기 HOLD다. [후보·실행 계약·시험](docs/testing/GD13MY_VID1_EXPERIMENT.md)
+
 ## 2026-12-06 DSP 수명 계약과 TFAT 루트 누락
 
 실험용 H.264 프레임 계약에서 입출력 캐시 가시성, DMA, 출력 버퍼와 DPB 참조 반환을 분리하고 실패 스트림 재사용을 차단했다. 순정 H.264 첫 프레임 초기화와 별도 SPS 조회는 확인했으며 실제 DMA·DPB 종료 신호가 없어 배포 후보는 h264bsd를 사용한다. 기존 GDI·NEON 해시는 유지했다. 복구 TFAT 루트의 상대 LBA 4113에 이전 FAT 데이터가 남고 첫 MBR 유형이 바뀌었다. 실기 HOLD다. [DSP, 성능, 복구 증거](docs/testing/GD13MY_DSP_OWNERSHIP_TFAT.md)
