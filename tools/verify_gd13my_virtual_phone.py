@@ -377,7 +377,8 @@ class StreamingPhone(VirtualPhone):
         if not self.tls.ready or not self.discovery:
             return False
         ticks = self.clock()
-        if self.focus == 1 and self.in_flight is None and self.sent < self.frames and ticks >= self.next_tick:
+        if (self.encoder is not None and self.focus == 1 and self.in_flight is None and
+                self.sent < self.frames and ticks >= self.next_tick):
             frame = av.VideoFrame(*LCD_SIZE, 'yuv420p')
             values = (145, 54, 34) if self.feedback else (81, 90, 240)
             for plane, color in zip(frame.planes, values):
@@ -1164,6 +1165,9 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             self.green = None
             self.log_milestone('stream-drained', session=len(self.completed), frames=phone.acks)
             self.sample_map_activity('stream-drained')
+            # Keep the first peer's TLS and timing evidence, but release x264's
+            # host threads as soon as its last submitted frame is acknowledged.
+            phone.encoder = None
             self.detached_at = len(uart)
             phone.controller.set_cable(False)
             self.stage = 'detached'
