@@ -140,6 +140,43 @@ def file_crc_compare(expected, observed):
     return reached[0]
 
 
+def recovery_command(token):
+    """Exercise stock option parsing and phase selection after OS tokenization."""
+    cpu = machine()
+    context, argv, text = scratch + 0x400, scratch + 0x500, scratch + 0x600
+    option, phase = frame - 0x244, scratch + 0x700
+    exit_pc = scratch + 0xF000
+    cpu.mem_write(context + 0x44, pack('<I', text))
+    cpu.mem_write(text, (token + '\0').encode('utf-16-le'))
+    cpu.mem_write(argv, pack('<I', text))
+    cpu.mem_write(option, pack('<I', 0x498C4))
+    cpu.mem_write(phase, pack('<I', 2))
+    for reg, value in ((UC_ARM_REG_R0, context), (UC_ARM_REG_R1, option), (UC_ARM_REG_LR, exit_pc)):
+        cpu.reg_write(reg, value)
+
+    def hook(_, pc, _size, _data):
+        a, b = (cpu.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1))
+        if pc == 0x39690:
+            result(cpu, len(wide(cpu, a)))
+        elif pc == 0x3948C:
+            assert a == text
+            cpu.mem_write(b, pack('<I', 1))
+            result(cpu, argv)
+        elif pc == 0x39A00:
+            result(cpu, int(wide(cpu, a).casefold() != wide(cpu, b).casefold()))
+        elif pc == 0x389C4:
+            result(cpu, 0)
+
+    cpu.hook_add(UC_HOOK_CODE, hook)
+    cpu.emu_start(0x26E00, exit_pc, count=200)
+    assert cpu.reg_read(UC_ARM_REG_PC) == exit_pc
+    cpu.reg_write(UC_ARM_REG_R4, phase)
+    cpu.emu_start(0x1C58C, 0x1C5B0, count=20)
+    assert cpu.reg_read(UC_ARM_REG_PC) == 0x1C5B0
+    return {'option': unpack('<I', cpu.mem_read(option + 0x18, 4))[0],
+            'phase': unpack('<I', cpu.mem_read(phase, 4))[0]}
+
+
 def dispatch(mode, checksum_ok):
     cpu = machine()
     cpu.mem_write(0x59cfc, pack('<I', mode))
@@ -516,6 +553,11 @@ assert [row[0] for row in storage['special_store']['calls']][3:5] == [
 report['separate_store_format_api_doubles'] = {
     'success': format_store_case(True), 'failure': format_store_case(False)
 }
+report['recovery_command_arm_parser'] = command = {
+    token: recovery_command(token) for token in ('/emergency', 'emergency', '/normal', '/source')
+}
+assert list(command.values()) == [{'option': 2, 'phase': 1}, {'option': 0, 'phase': 2},
+                                  {'option': 1, 'phase': 4}, {'option': 3, 'phase': 2}]
 if args.candidate:
     from zlib import crc32
 

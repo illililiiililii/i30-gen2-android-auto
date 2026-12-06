@@ -58,7 +58,7 @@ AutoStartUp.exe  (0x12160 → 0x120e8 → 0x11cf8)
             ├─ 0 → Touch_Calib.EXE 실행 (실패 시 explorer.exe)
             │
             ▼
-       0x11a18  \DiskA\install.a 존재 확인 (로그만)
+       0x11a18  \DiskA\install.a 및 UComH_New.up 확인 후 조건부 실행 파일 교체
             │
             ▼
        \DiskA\Application\UComH_New.EXE 실행
@@ -111,7 +111,7 @@ GPIO != 1
 |------|------|
 | 캘리브레이션 미설정 시 `Touch_Calib.EXE` 실행 | **VERIFIED** (분기), 의미 **HYPOTHESIS** |
 | `UComH_New.EXE` 실행이 정상 UI 진입 경로 | **HYPOTHESIS** |
-| `install.a` 확인이 로그 목적인지 | **UNKNOWN** |
+| `install.a` 및 `.up`이 있을 때 실행 파일 교체 | **VERIFIED** |
 
 ---
 

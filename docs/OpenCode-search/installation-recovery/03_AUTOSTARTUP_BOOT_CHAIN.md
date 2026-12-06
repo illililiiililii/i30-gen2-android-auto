@@ -247,7 +247,9 @@ CE BIN 안에 들어 있는 모듈이다. 기존 `tools/phase1_rom.py` + `tools/
 |------|------|
 | `\DiskA\install.a` 를 읽기 전용으로 열어 존재 확인 | **VERIFIED** |
 | 존재 시 `"%s exist"`, 없음(오류 2) 시 무출력 | **VERIFIED** |
-| 이 확인의 업무적 목적 | **UNKNOWN** |
+| 두 파일을 이용한 설치 후 실행 파일 교체 | **VERIFIED** |
+
+`install.a`가 있으면 `0x11aa0`이 `\DiskA\Application\UComH_New.up`도 연다. `.up`까지 있으면 `0x11ae0`이 `DeleteFileW(UComH_New.EXE)`를 호출하고, `0x11b24`가 `MoveFileW(UComH_New.up, UComH_New.EXE)`를 호출한다. ROM IAT의 `0x13020`은 COREDLL ordinal 165, `0x1301c`는 ordinal 163이다. 실패한 이동 뒤에도 호출자는 정상 `CreateProcessW` 시도를 이어간다. 이 삭제·이동의 순서는 폐기용 FAT 사본과 ARM API 대역에서 재현했다. 삭제와 이동 사이의 전원 중단이나 실패를 원자적으로 복구하는 경로는 확인되지 않았다.
 
 ### 6.3 정상 셸 실행
 

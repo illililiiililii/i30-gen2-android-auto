@@ -104,9 +104,7 @@
 | 그 외/미지정 | 0 (초기값) | **VERIFIED** |
 
 - 비교는 `_wcsicmp`(대소문자 무시)이다.
-- `AVNRecovery.exe` 가 넘기는 인자는 `/emergency` (선행 슬래시 포함)이다.
-  **선행 `/` 를 제거한 뒤 이 파서에 도달하는지, 파서가 `/` 를 허용하는지는 확인하지 못했다.**
-  따라서 `/emergency` → 모드 2 매핑은 **PARTIAL** 이다 (07 문서 U-02).
+- `AVNRecovery.exe`는 `/emergency`를 넘긴다. `0x26e6c–0x26e8c`는 슬래시 또는 하이픈을 떼고 옵션 플래그를 세운다. ROM과 별도인 설치기 vtable `0x498c4+0xc`의 `0x19428`이 `emergency`를 옵션 구조체 `+0x18`의 값 2로 기록한다. OS 토큰화와 문자열 비교만 대역으로 제공한 순정 ARM 시험에서 확인했다. 이 옵션 값과 전역 설치 단계는 별개다.
 
 ### 3.1 사전 상태 계산 `0x1c4c0`
 
@@ -132,7 +130,7 @@
 0x1c53c  movne r3,#2
 0x1c540  strne r3,[r4]            ; install.a 없음 → 2
 
-0x1c58c  ldr  r3, [fp,#-0x22c]    ; 토큰 수
+0x1c58c  ldr  r3, [fp,#-0x22c]    ; 옵션 객체 +0x18, 파서가 기록한 옵션 값
 0x1c590  cmp  r3, #1
 0x1c594  beq  0x1c5a8             ; 1개 → r3=4
 0x1c598  cmp  r3, #2
@@ -148,8 +146,8 @@
 | 기본 | 3 | **VERIFIED** |
 | 모듈 경로가 `\Temp` 로 시작 | 4 | **VERIFIED** |
 | `\DiskA\install.a` 가 없음 | 2 | **VERIFIED** |
-| 명령줄 토큰 1개 | 4 | **VERIFIED** |
-| 명령줄 토큰 2개 | 1 | **VERIFIED** |
+| `/normal` 파싱 결과 1 | 4 | **VERIFIED** |
+| `/emergency` 파싱 결과 2 | 1 | **VERIFIED** |
 
 > 각 숫자가 사용자 관점에서 어떤 "모드"인지는 정적으로 단정하지 않는다. 특히 2는
 > `install.a` 부재 상태와 연동되어 있어, `emergency` 모드(2)와 동일 개념인지 **UNKNOWN** 이다 (U-03).

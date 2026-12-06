@@ -143,6 +143,25 @@
 - **VERIFIED — 무결성 및 시험 범위.** 순정과 후보의 헤더·압축 볼륨에 각각 1바이트씩 바꾼 네 사본을 오프라인 추출 검증기가 모두 거부했다. 순정 `install.exe`의 ARM CRC 함수 `0x3f074`는 `install.crc` 본문의 실제 CRC `da46babf`와 손상본 `16ecba21`을 계산했다. 원본 비교 분기는 각각 `0x1dd58` 수용과 `0x1dd18` 거부로 갔다. APP 압축 볼륨도 같은 ARM 함수가 전체를 읽어 순정 `f10d17ac`, 후보 `dbd1ab19`, 손상 후보 `686f1859`를 계산했다. APP 헤더 비교는 실제 바이트에 MD5를 계산하는 CryptoAPI 대역을 사용했고 순정과 후보를 통과시켰다. 상위 설치 단계 진입, APP 선택 및 포맷·쓰기 분기는 파일시스템 없는 ARM 대역에 결과나 플래그를 주입한 시험이다. `oem-arm-gates.json`에 두 유형을 기록했다.
 - **UNKNOWN — 실기 설치 판정.** 순정 `install.ini`는 APP 포맷을 요청하며 BSP·ACC·MAP·MICOM도 선택한다. APP 선택 시험에서도 `/DiskA` 쓰기 보호 준비 및 `install.a` 생성 호출이 관측된다. 필요한 다음 증거는 동일 버전 수용, 검증 성공 직후부터 종료까지의 실제 파티션·파일 쓰기 기록, 의도한 APP 외 영역의 비변경, 중단 지점별 순정 부팅 및 AutoStartUp/AVNRecovery 진입, 순정 APP 복원의 완료와 데이터 복원이다. 현재 별도 순정 APP 쌍과 원본 전체 배포 세트를 보유하지만, 정식 무부팅 복구 실행과 후보의 실기 사용은 보류한다.
 
+#### 순정 시작·복구 런처의 중단 상태 대조
+
+폐기용 DiskA의 파일 상태를 바꿔 순정 `AutoStartUp` `0x11cf8`을 ARM으로 실행했다. 파일 조회·삭제·이동에는 실제 FAT 사본을 사용하고 `CreateProcessW`, 셸, GPIO 및 장치 API 결과는 대역으로 제공했다. 파일 목록과 정상 실행 요청은 관측할 수 있으며 시작된 프로세스 자체와 저장매체의 전원 중단은 이 대역에서 실행하지 않는다.
+
+| 재현 상태 | 관측한 순정 ARM 동작 | 증거 범위 |
+|---|---|---|
+| 설치 시작 전 상태 | 기존 `UComH_New.EXE` 실행 요청 | **VERIFIED** ARM/API 대역 |
+| 포맷 후 APP 부재를 나타내는 빈 `/Application` | 정상 경로는 로더 없음 뒤 Explorer 실행 요청 | **VERIFIED** 파일 상태 대역. 실제 포맷 도중의 섹터 상태는 **UNKNOWN** |
+| `install.a`가 남고 로더와 `.up`이 없는 미완료 상태 | 순정 로더 실행 요청 뒤 Explorer | **VERIFIED** ARM/API 대역 |
+| 로더 누락·헤더 손상·의존 DLL 오류 | 각각 오류 2·193·126을 제공하자 Explorer 실행 요청 | **VERIFIED** ARM/API 대역. 전체 WinCE PE 로더 동작은 이 시험에서 대역 |
+| `CreateProcessW` 성공 뒤 오류 또는 무응답 | 성공 분기가 즉시 시작 코드의 반환점에 도달했다. 실행 후 복구 감시 동작은 미관측 | **VERIFIED** 해당 반환 분기. 실제 오류·정지에서의 복구는 **UNKNOWN** |
+| `install.a`와 `.up`이 존재 | 기존 실행 파일 삭제 후 `.up` 이동. 이동 실패 주입 시 로더가 없는 상태에서 Explorer 요청 | **VERIFIED** 순정 ARM 호출과 폐기용 FAT 사본의 삭제. 중간 전원 차단은 **UNKNOWN** |
+
+- **VERIFIED — 강제 복구의 독립성 범위.** APP이 없고 강제 분기를 GPIO 대역이 선택하면 `AutoStartUp`은 `DiskB`의 `AVNRecovery.exe`를 `Temp`에 복사해 실행하도록 요청한다. 외부·내부 소스가 없으면 Explorer 요청으로 끝났다. 순정 AVNRecovery의 별도 WM_CREATE 구간은 `MIM1:` 열기·기록을 대역으로 수행한 뒤 `DiskB`, 실패 시 `DiskA`의 `install.exe`를 `Temp`로 복사하고 `/emergency` 실행을 요청했다. 둘 다 없고 실행도 실패하는 경우에는 Explorer 요청이 뒤따랐다. 같은 `/emergency` 인자의 슬래시 제거와 순정 설치기 옵션 분기까지 연결했지만 실제 GPIO·MICOM 및 USB/SD 부팅은 **UNKNOWN**이다.
+- **VERIFIED — 부팅 시 보호 요청.** `writable.cgf`가 없다는 대역 입력에서 `0x11b90`이 `DSK1:`의 `Part00`, `Part02`에 마스크 `0x2`를 더한 속성 `0x12`를 요청했다. `writable.cgf`가 있으면 두 요청을 건너뛰었다. 첫 파티션 속성 적용 실패를 주입해도 두 번째를 시도하고 정상 시작 코드로 복귀했다. 실제 장치 속성 복원과 성공·실패·중단 직후의 보호 상태는 **UNKNOWN**이다.
+- **VERIFIED — WinCE ROM 부팅에서 로더 누락.** 원래 APP에서 `UComH_New.EXE`만 삭제한 사본으로 .061 ROM을 부팅했다. 원래 WinCE가 오류 2를 기록했고 `0x11f60`에서 `\Windows\explorer.exe`로 `ShellExecuteEx`를 호출했다. 반환 지점 `0x11f64`에서 값 1을 읽고 중단했다. 부팅 시험에서 MMC 쓰기 명령 24·25는 0회였다. 읽기 전용 실험의 결과이며 OEM 설치 중 보호 영역에 쓰지 않는다는 증거로 사용하지 않는다. Explorer가 요청을 수락한 뒤 OEM 복구가 실제 시작하는지는 **UNKNOWN**이다.
+- **VERIFIED — 호스트 복원.** 기존 복원용 APP 쌍으로 새 DiskA를 만든 뒤 119개 파일의 경로 및 SHA-256을 다시 읽어 대조했다. OEM 롤백이나 손상된 FAT의 제자리 복원은 이 시험 범위 밖이다. `tools/verify_gd13my_oem_recovery.py --disk build/recovery/media/stock-diska.img --restore-app build/oem-app-candidate-20261206/stock-app-restore --recovery D:/i30_2013/AVNRecovery.exe --wince-media build/recovery/media/gd13my-media-v2.img`로 재현한다. 로컬 결과는 `build/oem-safety-closeout/recovery-final.json`에 있다.
+- **HOLD — 123개 APP 후보.** `build/oem-app-candidate-20261206/app-only/`의 구성은 기존 4개 교체·4개 추가다. 패키징과 Android Auto·인증 동작은 이번에 변경하지 않았다. 승인 전에 전체 OEM 설치 트랜잭션의 승인된 구성, 동일 버전 수용, 보호 영역별 실제 쓰기 기록과 보호 재설정, 포맷·교체·완료 직전 중단에서 무부팅 복구, 외부 복구 미디어를 통한 순정 복원 및 설정 보존을 확인해야 한다. APP 헤더/CRC 통과 및 Explorer 실행 요청으로 실기 사용을 승인할 수 없다.
+
 우선순위 순. 모두 **읽기 전용/오프라인** 범위를 유지한다.
 
 1. **`.hdr`/`.spd` 포맷 분석**
