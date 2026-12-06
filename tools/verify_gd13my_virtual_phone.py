@@ -28,7 +28,8 @@ from gd13my_mmio import ReadOnlyHsMmc
 from gd13my_musb import INTRTX, HostMusb, UsbTransferError, UsbTransferPending
 from gd13my_software_gl import GuestGL
 from inspect_ce_pe import inspect as inspect_ce_pe, rom_exports
-from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages, NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET,
+from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages, NAVIGATION_CONSENT_ENABLED,
+                         NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET,
                          TOUCH_SAMPLE_TICKS, WindowedRun)
 
 sys.path.insert(0, str(kernel.ROOT / 'src'))
@@ -675,9 +676,7 @@ class NativeMenuVideoRun(GuestVideoRun):
         WindowedRun.publish_frame(self)
         if not self.consent_tap_sent and b'Showing NAVI AGREE BUTTON' in self.uart.output:
             # The stock disabled button has grey text at these glyph positions.
-            enabled = ((367, 420, b'\0\0\0'), (395, 430, b'\0\0\0'), (431, 440, b'\0\0\0'),
-                       (400, 409, b'\xce\xd7\xde'), (400, 379, b'\x08\x18\x31'))
-            if self.display.scanout_matches(800, 480, enabled):
+            if self.display.scanout_matches(800, 480, NAVIGATION_CONSENT_ENABLED):
                 self.tap(400, 430)
                 self.consent_tap_sent = True
         if self.navigation_ready and not self.menu_requested:

@@ -1,6 +1,7 @@
 """Materialize a completed OEM bench RAM journal into new image copies for a subsequent boot."""
 
 import argparse
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import shutil
@@ -11,7 +12,7 @@ from build_gd13my_app_archive import validate_output_scope
 from view_gd13my import AppPartitionOverlay, DISK_START_LBA
 
 
-def replay(disk, media, journal, report, output):
+def replay(disk, media, journal, report, output, *, app_only=False):
     output = validate_output_scope(output)
     partitions = report['internal_partitions']
     expected = {p['index']: p['overlay_sectors'] for p in partitions}
@@ -30,17 +31,24 @@ def replay(disk, media, journal, report, output):
             layout[index] = [DISK_START_LBA + start, DISK_START_LBA + start + count - 1]
     if layout != {p['index']: p['lba'] for p in partitions}:
         raise ValueError('Journal partition layout differs from source images')
-    if journal.stat().st_size != 516 * sum(b - a + 1 for a, b in report['overlay_lba_ranges']):
+    ranges = report['overlay_lba_ranges']
+    if journal.stat().st_size != 516 * sum(b - a + 1 for a, b in ranges):
         raise ValueError('Incomplete journal or sector count mismatch')
+    if app_only:
+        first = DISK_START_LBA + overlay.start // 512
+        end = DISK_START_LBA + overlay.end // 512
+        if any(not first <= low <= high < end for low, high in ranges):
+            raise ValueError('APP-only replay requires every journal sector to lie inside DiskA')
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temporary:
         staging = Path(temporary) / 'images'
         staging.mkdir()
         shutil.copyfile(disk, staging / 'app.img')
-        shutil.copyfile(media, staging / 'internal.img')
-        with (journal.open('rb') as records, (staging / 'app.img').open('r+b') as app,
-              (staging / 'internal.img').open('r+b') as full):
-            for low, high in report['overlay_lba_ranges']:
+        if not app_only:
+            shutil.copyfile(media, staging / 'internal.img')
+        full_image = nullcontext() if app_only else (staging / 'internal.img').open('r+b')
+        with (full_image as full, journal.open('rb') as records, (staging / 'app.img').open('r+b') as app):
+            for low, high in ranges:
                 for lba in range(low, high + 1):
                     record = records.read(516)
                     offset = (lba - DISK_START_LBA) * 512
@@ -63,5 +71,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('disk', 'media', 'journal', 'report', 'output'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--app-only', action='store_true', help='Reuse the full image and write only a new compact DiskA')
     args = parser.parse_args()
-    replay(args.disk, args.media, args.journal, json.loads(args.report.read_bytes()), args.output)
+    replay(args.disk, args.media, args.journal, json.loads(args.report.read_bytes()), args.output, app_only=args.app_only)

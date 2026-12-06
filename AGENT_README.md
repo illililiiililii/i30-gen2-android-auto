@@ -4,9 +4,9 @@
 
 ## 2026-12-07 OEM 설치 및 순정 TFAT 판정
 
-상대 LBA 4113의 쓰기 거부는 순정 `moviDisk.dll` ARM 분기에서 재현했다. 절대 LBA 135183으로 전송한 에뮬레이터 MMC 대조는 완료됐다. `mspart.dll`의 `SkipSector1` 분기는 시작 후보 1을 2로 변경하지만 보유 ROM 기본값에서 설정 이름을 찾지 못했고, 비상 복구 MBR·TFAT의 콜드 부팅은 실패 상태다. 공식 119개 원시 내용 일치와 정상 배치 PC 대조의 순정 UI 근거는 각각 구분한다. 실기 설치 HOLD. [설치·복구 판정과 USB 구성](docs/testing/GD13MY_OEM_RELEASE_CHECK.md)
+상대 LBA 4113의 쓰기 거부는 순정 `moviDisk.dll` ARM 분기에서 재현했다. 절대 LBA 135183으로 전송한 에뮬레이터 MMC 대조는 완료됐다. `mspart.dll`의 `SkipSector1`을 내부 저장소 설정으로 공급한 가상 복구에서도 시작은 1이었고 기본값 시험과 저널 326,759건이 전부 일치했다. 공식 119개 원시 내용 일치와 정상 배치 PC 대조의 순정 UI 근거는 각각 구분한다. 공식 외부 복구 결과의 콜드 부팅은 실패해 실기 설치 HOLD다. [설치·복구 판정과 USB 구성](docs/testing/GD13MY_OEM_RELEASE_CHECK.md)
 
-최신 OEM 가상 실행 재개 위치는 `build/oem-neon-bt-qualification/`의 `advance-status.jsonl`과 각 단계의 `report.json`, `audit.json`, `host-watch.jsonl`이다. 기존 1시간 시험은 재사용했다. 실기 진단 로그를 PC에서 요약하는 `tools/summarize_gd13my_field_log.py`를 추가했다.
+최신 후보는 순정 OEM 전체 검증·MICOM 인계, 새 WinCE에서의 APP 125개 적용과 `install.a` 삭제, USB 없는 콜드 부팅과 순정 메뉴 픽셀 대조를 통과했다. 적용 직후 FAT 두 사본의 2,048개 엔트리가 달랐으나 두 사본 모두 후보 파일 125개가 일치했다. 동일 후보의 중단 사본은 부분 APP과 `install.a`를 남겼고 순정 비상 복구 사본은 재부팅 실패가 반복됐다. 원시 자료와 자원 표본은 `build/oem-neon-bt-qualification/`에 있다. 기존 1시간 시험은 재사용했다. `tools/summarize_gd13my_field_log.py`로 실기 로그를 PC에서 집계한다.
 
 ## 2026-12-07 순정 BT·가속 통합 후보
 

@@ -33,6 +33,17 @@ class JournalReplayTests(unittest.TestCase):
             self.assertEqual((root / 'ok/internal.img').read_bytes(), header + b'M' * 1024 + b'Y' * 512)
             self.assertEqual(disk.read_bytes(), header + b'A' * 1024)
             self.assertEqual(media.read_bytes(), header + b'M' * 1536)
+            with self.assertRaisesRegex(ValueError, 'APP-only'):
+                journal.replay(disk, media, records, report, root / 'outside', app_only=True)
+            self.assertFalse((root / 'outside').exists())
+            compact_report = dict(report, overlay_lba_ranges=[[base + 2, base + 2]])
+            compact_report['internal_partitions'] = [report['internal_partitions'][0],
+                                                     dict(report['internal_partitions'][1], overlay_sectors=0)]
+            compact = root / 'one-record'
+            compact.write_bytes(records.read_bytes()[:516])
+            journal.replay(disk, media, compact, compact_report, root / 'compact', app_only=True)
+            self.assertEqual((root / 'compact/app.img').read_bytes(), header + b'A' * 512 + b'X' * 512)
+            self.assertFalse((root / 'compact/internal.img').exists())
             records.write_bytes(records.read_bytes()[:-1])
             with self.assertRaisesRegex(ValueError, 'Incomplete journal'):
                 journal.replay(disk, media, records, report, root / 'partial')

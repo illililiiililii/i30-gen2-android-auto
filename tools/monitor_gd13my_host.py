@@ -91,23 +91,32 @@ def watch(target, output, timeout):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('pid', type=int, help='Python child running verify_gd13my_virtual_phone.py')
+    parser.add_argument('pid', type=int, help='Python child running a supported GD13MY bench')
     parser.add_argument('output', type=Path, help='Existing output directory of the same test')
     parser.add_argument('--timeout', type=int, help='Maximum process age; defaults to the test timeout plus 120 seconds')
     args = parser.parse_args()
     target, output = psutil.Process(args.pid), args.output.resolve(strict=True)
     command = target.cmdline()
     try:
-        expected = (Path(target.cwd()) / argument(command, '--output')).resolve()
-        limit = int(argument(command, '--seconds')) + 120
+        script = (Path(target.cwd()) / command[1]).resolve()
+        if script.parent != Path(__file__).resolve().parent:
+            raise ValueError('Unknown bench script directory')
+        if script.name == 'verify_gd13my_virtual_phone.py':
+            expected = (Path(target.cwd()) / argument(command, '--output')).resolve()
+        elif script.name == 'verify_gd13my_oem_media.py':
+            expected = (Path(target.cwd()) / argument(command, '--frame')).resolve().parent
+        else:
+            raise ValueError('Unknown bench script')
+        seconds = int(argument(command, '--seconds'))
+        if seconds < 1:
+            raise ValueError('Invalid bench timeout')
     except (ValueError, IndexError):
-        parser.error('The target needs an explicit --output and --seconds')
-    if (target.name().casefold() != 'python.exe' or
-            not any(Path(item).name == 'verify_gd13my_virtual_phone.py' for item in command) or expected != output):
-        parser.error('PID and output must identify the same GD13MY virtual phone bench')
+        parser.error('The target needs a supported bench script, matching output and explicit --seconds')
+    if target.name().casefold() != 'python.exe' or expected != output:
+        parser.error('PID and output must identify the same GD13MY bench')
     if args.timeout is not None and args.timeout < 1:
         parser.error('--timeout must be positive')
-    watch(target, output, args.timeout or limit)
+    watch(target, output, args.timeout or seconds + 120)
 
 
 if __name__ == '__main__':

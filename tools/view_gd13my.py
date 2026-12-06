@@ -31,6 +31,8 @@ NAVIGATION_MENU_PACKET = b'\x60\x02\x1e\x01'
 NAVIGATION_START_PACKET = b'\xe0\x02\x04\x02'
 NAVIGATION_READY = b'MAIN mode ACK from APP ---Request mode: 0x0,  Current App 0x2 <-- 0x2'
 NAVIGATION_MENU_ACK = b'CMAP::OnHardKey_NAVIMENU()'
+NAVIGATION_CONSENT_ENABLED = ((367, 420, b'\0\0\0'), (395, 430, b'\0\0\0'), (431, 440, b'\0\0\0'),
+                              (400, 409, b'\xce\xd7\xde'), (400, 379, b'\x08\x18\x31'))
 USB_TEST_READY = b'i30 USB attach ready. Connect Samsung phone.'
 USB_TEST_SUCCESS = b'Phone answered the Android Auto version request.\r\n'
 USB_TEST_FAILURE = b'USB accessory found, but the version request failed.\r\n'

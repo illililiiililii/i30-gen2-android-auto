@@ -1,6 +1,7 @@
 """Boot stock CE with an OEM USB image and a disposable installer launcher."""
 
 import argparse
+from contextlib import nullcontext
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -23,11 +24,14 @@ from gd13my_mmio import ReadOnlyHsMmc
 from gd13my_usb_storage import ReadOnlyUsbStorage
 from inspect_firmware import pe
 from verify_gd13my_accel import ROOT, build, rom_exports
-from view_gd13my import AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages, WindowedRun
+from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages, NAVIGATION_CONSENT_ENABLED,
+                         NAVIGATION_MENU_ACK, WindowedRun)
 
 
 API = ('CreateFileW', 'ReadFile', 'CloseHandle', 'Sleep', 'CreateProcessW', 'WaitForSingleObject',
        'OutputDebugStringW', 'ExitThread')
+STOCK_MENU_PIXELS = ((40, 21, b'\xde\xdf\xe7'), (45, 42, b'\xde\xdf\xe7'),
+                     (61, 35, b'\x08\x08\x29'), (596, 375, b'\xc6\xc3\xce'))
 
 
 class OemMediaRun(WindowedRun):
@@ -35,7 +39,7 @@ class OemMediaRun(WindowedRun):
                  virtual_recovery_input=False):
         self.virtual_recovery_input = virtual_recovery_input
         super().__init__(image, card, IgnoreViewerMessages(), SimpleQueue(), Event(), Event(),
-                         frame, display_mode=2, auto_calibrate=True, boot_trace=True, musb=usb.controller,
+                         frame, display_mode=2, auto_calibrate=True, boot_trace=True, musb=usb.controller if usb else None,
                          live_png=ui_control is not None, assist_navi_start=assist_navigation,
                          micom_version=micom_version)
         self.usb = usb
@@ -43,8 +47,11 @@ class OemMediaRun(WindowedRun):
         self.usb_ready_ticks = None
         self.usb_attached_ticks = None
         self.ui_control = ui_control
+        self.ui_replay = ()
         self.ui_commands = []
         self.next_control_poll = 0
+        self.stop_at_installer = None
+        self.stock_menu = None
 
     def read_mmio(self, cpu, offset, size, target):
         _, name, bank = target
@@ -61,16 +68,57 @@ class OemMediaRun(WindowedRun):
         staging.write_bytes(scanout_png(*self.last_frame_size, self.last_frame))
         staging.replace(live)
 
+    def publish_frame(self):
+        super().publish_frame()
+        if self.stock_menu is None:
+            return
+        marks, serial = self.stock_menu, self.uart.output
+        ticks = self.clock_ticks()
+        if ('consent_tap' not in marks and b'Showing NAVI AGREE BUTTON' in serial
+                and self.display.scanout_matches(800, 480, NAVIGATION_CONSENT_ENABLED)):
+            self.send_panel_command(['tap', '400', '430'])
+            marks['consent_tap'] = ticks
+        if b'BUTTON_PUSH_AGREE_ON' in serial and 'menu' not in marks:
+            self.send_panel_command(['menu'])
+            marks['menu'] = ticks
+            self.menu_at = monotonic()
+        if 'menu' in marks and NAVIGATION_MENU_ACK in serial:
+            if b'CShotMngr::CreateShot(24)' in serial:
+                marks.setdefault('menu_event', ticks)
+                if self.display.scanout_matches(800, 480, STOCK_MENU_PIXELS):
+                    marks['menu_rendered'] = ticks
+                    self.closing.set()
+            elif 'menu_retry' not in marks and monotonic() - self.menu_at >= 8:
+                self.send_panel_command(['menu'])
+                marks['menu_retry'] = ticks
+
     def service_panel(self):
-        if self.ui_control is None or monotonic() < self.next_control_poll:
-            return False
-        self.next_control_poll = monotonic() + 0.25
-        if not self.ui_control.is_file():
-            return False
-        commands = self.ui_control.read_text(encoding='utf-8-sig').splitlines()
-        if len(commands) <= len(self.ui_commands):
-            return False
-        command = commands[len(self.ui_commands)].split()
+        if self.stop_at_installer is not None:
+            trace, checkpoint, settle_ticks = self.stop_at_installer
+            # A stock reset handoff can park the CPU with the guest clock frozen.
+            if checkpoint in trace and (self.idle_blocked or
+                                        self.clock_ticks() >= trace[checkpoint]['ticks'] + settle_ticks):
+                self.closing.set()
+
+        index = len(self.ui_commands)
+        if self.ui_replay:
+            if index >= len(self.ui_replay) or self.clock_ticks() < self.ui_replay[index]['ticks']:
+                return False
+            command = self.ui_replay[index]['command']
+        else:
+            if self.ui_control is None or monotonic() < self.next_control_poll:
+                return False
+            self.next_control_poll = monotonic() + 0.25
+            if not self.ui_control.is_file():
+                return False
+            commands = self.ui_control.read_text(encoding='utf-8-sig').splitlines()
+            if index >= len(commands):
+                return False
+            command = commands[index].split()
+        self.send_panel_command(command)
+        return True
+
+    def send_panel_command(self, command):
         if command == ['menu']:
             self.menu_button.set()
         elif len(command) == 3 and command[0] in ('tap', 'hold'):
@@ -83,7 +131,6 @@ class OemMediaRun(WindowedRun):
         else:
             raise ValueError('Expected menu, tap X Y or hold X Y in the UI control file')
         self.ui_commands.append({'command': command, 'ticks': self.clock_ticks()})
-        return True
 
     def poll_devices(self, cpu):
         super().poll_devices(cpu)
@@ -110,7 +157,7 @@ def micom_stock_version(source):
     return image[0x3660:0x3680].split(b'\0', 1)[0].ljust(32, b'\0')
 
 
-def trace_native_checkpoints(run, data, checkpoints, *, inspect=None):
+def trace_native_checkpoints(run, data, checkpoints, *, inspect=None, progress=None):
     image = pe(data)
     if image is None or image['machine'] not in ('0x1c0', '0x1c2') or image['image_base'] != '0x10000':
         raise ValueError('Native trace requires the original GD13MY ARM PE layout')
@@ -131,6 +178,9 @@ def trace_native_checkpoints(run, data, checkpoints, *, inspect=None):
                 if inspect is not None and name == 'register_installer_request':
                     report['device_ids'] = inspect(cpu, r0)
                 reports[name] = report
+                if progress is not None:
+                    with progress.open('a', encoding='utf-8') as stream:
+                        print(json.dumps({'checkpoint': name, **report}), file=stream)
 
     for name, address, device in checkpoints:
         if address is None:
@@ -144,6 +194,7 @@ def trace_native_checkpoints(run, data, checkpoints, *, inspect=None):
 
 
 def trace_oem_installer(run, path):
+    frame = getattr(run, 'output', None)
     return trace_native_checkpoints(run, path.read_bytes(), (
         ('entry', None, None),
         ('find_ucomh_return', 0x24260, None),
@@ -182,7 +233,7 @@ def trace_oem_installer(run, path):
         ('component_cleanup', 0x21654, None),
         ('marker_delete_return', 0x2166c, None),
         ('apply_completion_status', 0x217b8, None),
-    ))
+    ), progress=frame.with_suffix('.checkpoints.jsonl') if frame is not None else None)
 
 
 def trace_oem_ucomh(run, disk):
@@ -229,15 +280,17 @@ def sector_ranges(sectors):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--disk', required=True, type=Path, help='Stock compact DiskA source')
-    parser.add_argument('--media', required=True, type=Path, help='Stock full internal media source')
-    parser.add_argument('--usb-disk', required=True, type=Path, help='Read-only official update media image')
+    parser.add_argument('--disk', type=Path, help='Compact DiskA overlay; omit for a cold boot from one full image')
+    parser.add_argument('--media', required=True, type=Path, help='Full internal media source')
+    media_arg = parser.add_mutually_exclusive_group(required=True)
+    media_arg.add_argument('--usb-disk', type=Path, help='Read-only official update media image')
+    media_arg.add_argument('--without-usb', action='store_true', help='Cold boot a replayed disk with no USB controller')
     parser.add_argument('--compiler', type=Path, help='ARM GNU compiler for the isolated launch probe')
     launch_arg = parser.add_mutually_exclusive_group()
     launch_arg.add_argument('--stock-launcher', action='store_true', help='Boot with the stock DiskA applications')
     launch_arg.add_argument('--probe-with-stock-handler', action='store_true',
                             help='Replace only SAFPlayer in a disposable DiskA to probe while stock UComH runs')
-    parser.add_argument('--seconds', default=140, type=int, choices=range(1, 2401), metavar='1..2400')
+    parser.add_argument('--seconds', default=140, type=int, metavar='1..3600')
     parser.add_argument('--ram-journal', type=Path,
                         help='Save final volatile sectors as little-endian LBA32 plus 512 bytes each')
     parser.add_argument('--virtual-recovery-input', action='store_true',
@@ -247,7 +300,11 @@ def main():
     parser.add_argument('--trace-installer', type=Path, help='Trace selected native instructions using the original install.exe')
     parser.add_argument('--trace-ucomh', action='store_true', help='Observe stock system manager update and registration')
     parser.add_argument('--calibrate', action='store_true', help='Replay stock touchscreen calibration through virtual input')
-    parser.add_argument('--ui-control', type=Path, help='Read append-only menu, tap X Y or hold X Y commands and save live LCD frames')
+    panel_arg = parser.add_mutually_exclusive_group()
+    panel_arg.add_argument('--ui-control', type=Path, help='Read append-only menu, tap X Y or hold X Y commands and save live LCD frames')
+    panel_arg.add_argument('--ui-replay', type=Path, help='Replay panel commands at guest ticks from a previous OEM report')
+    parser.add_argument('--stop-after', choices=('prepared', 'app-started', 'applied'),
+                        help='Save the RAM journal after the selected native installer checkpoint')
     parser.add_argument('--assist-navigation', action='store_true',
                         help='Use the existing .061 navigation boot assist before exercising the OEM UI')
     parser.add_argument('--software-gl-app', type=Path, help='Use the existing WinCE GLES model for the stock navigation PE')
@@ -264,6 +321,8 @@ def main():
     writes_arg.add_argument('--volatile-partition', type=int, choices=range(4),
                             help='Permit RAM-only writes in one internal MBR partition')
     args = parser.parse_args()
+    if not 1 <= args.seconds <= 3600:
+        parser.error('--seconds must be between 1 and 3600')
     if not 0.5 <= args.boot_clock_mhz <= 64:
         parser.error('Choose a virtual boot rate from 0.5 to 64 MHz')
     if args.frame and args.frame.exists():
@@ -277,8 +336,26 @@ def main():
         parser.error('Delayed attachment requires --calibrate')
     if args.virtual_recovery_input and not (args.calibrate and args.stock_launcher):
         parser.error('--virtual-recovery-input requires --calibrate and --stock-launcher')
-    if (args.ui_control or args.assist_navigation or args.software_gl_app) and not (args.calibrate and args.stock_launcher):
+    if (args.ui_control or args.ui_replay or args.assist_navigation or args.software_gl_app) and not (args.calibrate and args.stock_launcher):
         parser.error('UI control and navigation boot assist require --calibrate and --stock-launcher')
+    if args.stop_after and not (args.calibrate and args.trace_installer):
+        parser.error('--stop-after requires --calibrate and --trace-installer')
+    if args.without_usb and (not (args.stock_launcher and args.calibrate and args.software_gl_app)
+                             or args.ui_control or args.ui_replay or args.attach_marker or args.stop_after):
+        parser.error('--without-usb requires a stock calibrated cold boot with the stock GLES model')
+    if args.disk is None and (not args.without_usb or args.trace_ucomh):
+        parser.error('--disk is required for USB and compact DiskA tracing')
+    ui_replay = ()
+    if args.ui_replay:
+        try:
+            ui_replay = json.loads(args.ui_replay.read_bytes())['ui_commands']
+            ticks = [event['ticks'] for event in ui_replay]
+            if (not ticks or any(type(tick) is not int or tick < 0 for tick in ticks)
+                    or any(first >= second for first, second in zip(ticks, ticks[1:]))
+                    or any(not isinstance(event['command'], list) for event in ui_replay)):
+                raise ValueError('Expected ordered guest ticks and panel command lists')
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            parser.error(f'Invalid --ui-replay report: {exc}')
     if args.micom_stock_dir and not args.calibrate:
         parser.error('--micom-stock-dir requires the calibrated WinCE bench')
     if not args.stock_launcher and args.compiler is None:
@@ -301,8 +378,9 @@ def main():
                             if path.casefold() == probe_path)
                 fs.remove(startup)
                 fs.writebytes(startup, exe.read_bytes())
-        with (disk.open('rb') as app, args.media.open('rb') as media,
-              args.usb_disk.open('rb') as removable):
+        app_source = disk.open('rb') if disk else nullcontext()
+        usb_source = args.usb_disk.open('rb') if args.usb_disk else nullcontext()
+        with (app_source as app, args.media.open('rb') as media, usb_source as removable):
             mbr = media.read(512)
             partitions = []
             for index in range(4):
@@ -310,7 +388,7 @@ def main():
                 if size:
                     first = DISK_START_LBA + start
                     partitions.append({'index': index, 'lba': [first, first + size - 1]})
-            backing = AppPartitionOverlay(media, app)
+            backing = AppPartitionOverlay(media, app) if app is not None else media
             end = DISK_START_LBA + args.media.stat().st_size // 512
             writes = (0, end) if args.volatile_writes else None
             if args.volatile_partition is not None:
@@ -320,18 +398,20 @@ def main():
                 first, last = partition['lba']
                 writes = (first, last + 1)
             card = ReadOnlyHsMmc(backing, first_lba=DISK_START_LBA, writable_lbas=writes)
-            usb = ReadOnlyUsbStorage(removable)
+            usb = ReadOnlyUsbStorage(removable) if removable is not None else None
             image = ROM_PATH.read_bytes()
             if args.calibrate:
                 run = OemMediaRun(image, card, usb, args.frame,
                                   attach_marker=args.attach_marker.encode() if args.attach_marker else None,
                                   ui_control=args.ui_control, assist_navigation=args.assist_navigation,
                                   micom_version=micom_version, virtual_recovery_input=args.virtual_recovery_input)
+                if args.without_usb:
+                    run.stock_menu = {}
             else:
                 run = KernelRun(image, 'gd13my', 'boot', card=card, guest_exceptions=True,
                                 virtual_timer=True, timer_irq=True, boot_trace=True, musb=usb.controller,
                                 display=args.frame is not None)
-            if not args.attach_marker:
+            if usb is not None and not args.attach_marker:
                 usb.attach_on_stock_startup(run.cpu)
             installer_trace = trace_oem_installer(run, args.trace_installer) if args.trace_installer else None
             ucomh_trace = trace_oem_ucomh(run, args.disk) if args.trace_ucomh else None
@@ -341,7 +421,15 @@ def main():
 
                 renderer = run.stock_renderer = GuestGL(run, args.software_gl_app)
             navi_trace = None
-            if args.ui_control:
+            if args.stop_after:
+                checkpoint, settle = {
+                    'prepared': ('handoff_second_send', 3_000_000),
+                    'app-started': ('app_member_dispatch', 250_000),
+                    'applied': ('apply_completion_status', 1_000_000),
+                }[args.stop_after]
+                run.stop_at_installer = installer_trace, checkpoint, settle
+            if args.ui_control or ui_replay:
+                run.ui_replay = ui_replay
                 with PyFatFS(str(args.disk), offset=PARTITION_OFFSET, read_only=True) as fs:
                     navi, = (path for path in fs.walk.files('/Application')
                              if path.casefold() == '/application/navi/gddnavi.exe')
@@ -366,6 +454,8 @@ def main():
                 report['usb_attached_ticks'] = run.usb_attached_ticks
                 report['usb_attach_marker'] = args.attach_marker
                 report['ui_commands'] = run.ui_commands
+                if args.without_usb:
+                    report['stock_menu'] = run.stock_menu
                 report['touch_samples_consumed'] = run.touch.consumed
                 report['recent_micom_requests'] = list(run.micom.exchanges)
                 if run.micom.version is not None:
@@ -381,7 +471,7 @@ def main():
                         if len(sector) != 512:
                             raise ValueError('Invalid RAM sector length')
                         journal.write(pack('<I', lba) + sector)
-            report.update(usb_storage=usb.report(), write_scope='volatile' if writes else 'read-only',
+            report.update(usb_storage=usb.report() if usb else None, write_scope='volatile' if writes else 'read-only',
                           writable_lbas=writes,
                           stock_launcher=args.stock_launcher, probe_with_stock_handler=args.probe_with_stock_handler,
                           overlay_lba_ranges=sector_ranges(card.overlay),
