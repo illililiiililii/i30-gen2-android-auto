@@ -230,8 +230,10 @@
 ### P0 — 가상 USB와 파일 접근
 
 - **VERIFIED (WinCE 에뮬레이터)** — 기존 MUSB 호스트에 읽기 전용 단일 LUN USB MSC/BOT 장치를 붙였다. 순정 USBMSC가 구성 1을 선택하고 GET_MAX_LUN, SCSI INQUIRY 및 READ CAPACITY를 호출했다. READ(10)은 LBA 0의 MBR, LBA 2048의 FAT32 부트 섹터, LBA 2080부터 이어지는 FAT에 도달했다. 64 MHz 게스트 시계의 75초 실행은 READ(10) 6,040건과 마지막 단일 섹터 요청 LBA 8109를 기록했다. 4.5 MHz의 140초 실행은 READ(10) 6,142건과 LBA 8211을 기록했다. 이 수치는 모델이 수신한 요청 수다. FAT1 끝은 LBA 8218이며 데이터 영역은 14358부터다.
-- **VERIFIED (WinCE 에뮬레이터)** — 전체 내부 이미지와 stock DiskA는 읽기 전용으로 열었다. 임시 DiskA의 시작 프로그램 한 개를 탐침으로 교체했다. 순정 AutoStartUp이 탐침을 실행했고, 탐침은 순정 WinCE API로 DiskA의 Model.bin 59바이트를 읽었다. 탐침의 DiskB 설치기 열기는 성공하지 않았다. 4.5 MHz에서 탐침의 대기 횟수를 늘린 240초 시험에서는 USBMSC가 LBA 2080부터 2,048섹터를 여러 차례 요청했고, BOT CSW 오류 1460과 클래스 리셋 5회를 기록한 뒤 guest_idle로 종료했다. 세 실행에서 내부 MMC 쓰기 명령과 오버레이 섹터는 0건이었다.
-- **UNKNOWN** — 원본 저장매체의 마운트 완료와 실제 WinCE 마운트명, 순정 OEM 설치기 프로세스와 UI, 설치기가 읽는 버전·모델 값, 실제 Storage Manager 호출. 현재 재개 지점은 USBMSC의 대량 FAT READ(10) 끝에서 13바이트 CSW를 받는 경계다. 같은 전송의 마지막 데이터 패킷과 CSW를 MUSB RXCSR, RXCOUNT, RX·DMA IRQ 및 DMA 잔여 카운트와 맞춰 완료가 어디서 끊기는지 확인한다. 전송이 완료되면 Storage Manager의 파티션 등록과 볼륨 이름을 확인하고 순정 DiskB 파일 열기와 CreateProcess 경로를 다시 확인한다. 기존 MUSB 모드 0과 .061 HCD 호환 계층을 사용하며 순정 설치기의 검증 코드는 수정하지 않는다. [USB MSC BOT 규격](https://www.usb.org/document-library/mass-storage-bulk-only-10) · [T10 SCSI 명령 목록](https://t10.t10.org/lists/op-num.htm)
+- **VERIFIED (WinCE 에뮬레이터)** — 전체 내부 이미지와 stock DiskA는 읽기 전용으로 열었다. 임시 DiskA의 시작 프로그램 한 개를 탐침으로 교체했다. 순정 AutoStartUp이 탐침을 실행했고, 탐침은 순정 WinCE API로 DiskA의 Model.bin 59바이트를 읽었다. 이 초기 세 실행에서는 탐침의 DiskB 설치기 열기가 성공하지 않았다. 4.5 MHz에서 탐침의 대기 횟수를 늘린 240초 시험에서는 USBMSC가 LBA 2080부터 2,048섹터를 여러 차례 요청했고, BOT CSW 오류 1460과 클래스 리셋 5회를 기록한 뒤 guest_idle로 종료했다. 세 실행에서 내부 MMC 쓰기 명령과 오버레이 섹터는 0건이었다.
+- **VERIFIED (WinCE 에뮬레이터)** — 64 MHz에서 같은 탐침을 140초 실행한 결과, 순정 WinCE가 DiskB의 install.exe MZ 헤더, i30_2013.ver, GD13MY/install.crc를 읽었다. WinCE CreateProcessW에는 인수 없이 DiskB의 순정 install.exe가 전달됐다. USBMSC가 LBA 5173088의 READ(10) 8섹터를 반복했고 BOT CSW 타임아웃 1460과 클래스 리셋을 기록했다. FAT 체인에서 이 요청은 install.exe 파일 오프셋 0x4b000이며 첫 1 KiB는 .pdata, 다음은 .rsrc에 속한다. 프로세스 생성 반환이나 설치기 엔트리 도달은 관측하지 못했다. 내부 MMC 쓰기와 오버레이는 모두 0건이다.
+- **INFERRED (순정 하이브)** — default.hv에 USBHDProfile (0x23db8), FolderDiskB (0x23de6) 및 인접한 EnableCacheWarm (0x23e86)이 있고 USBDISK6 항목에도 FolderUSB Disk (0x282ce, 0x2855e)가 있다. 탐침 실행의 DiskB 파일 접근은 확인했으며 내부 프로필 선택 과정은 추론 범위다.
+- **UNKNOWN** — 순정 OEM 설치기 엔트리, UI, 설치기가 읽는 버전·모델 값 및 설치기가 실제로 호출하는 Storage Manager API. 재개 지점은 로더가 요청한 8섹터 전송의 마지막 데이터 패킷과 13바이트 CSW다. 계측 보고서에서 전송별 데이터·CSW 송신량과 DMA 모드·오류를 확인하고, RXCSR/RXCOUNT 및 RX·DMA IRQ와 잔여 카운트를 대조한다. 기존 MUSB 모드 0과 .061 HCD 호환 계층을 사용하며 순정 설치기의 검증 코드는 수정하지 않는다. [USB MSC BOT 규격](https://www.usb.org/document-library/mass-storage-bulk-only-10) · [T10 SCSI 명령 목록](https://t10.t10.org/lists/op-num.htm)
 
 ### P1–P3 — 전체 설치와 복구 판정
 
@@ -241,5 +243,5 @@
 
 ### 재현 자료
 
-- 로컬 build/oem-full-execution의 stock-usb.img는 순정 배포 폴더의 파일 44개를 같은 상대 경로로 복사한 3 GiB MBR/FAT32 이미지다. JSON은 launcher-readonly.json, launcher-stock-clock.json, launcher-long-readonly.json이다.
-- tools/verify_gd13my_oem_media.py에 stock-diska.img, gd13my-media-v2.img, stock-usb.img 및 기존 CE ARM 컴파일러를 넘긴다. 기본값은 내부와 외부 모두 읽기 전용이다. --volatile-writes는 내부 MMC를 RAM으로 계측하며 외부 USB와 기존 파일은 계속 읽기 전용이다. 기본 부팅 모델과 같은 4.5 MHz, 비교 시험은 --boot-clock-mhz 64를 사용한다.
+- 로컬 build/oem-full-execution의 stock-usb.img는 순정 배포 폴더의 파일 44개를 같은 상대 경로로 복사한 3 GiB MBR/FAT32 이미지다. 초기 JSON은 launcher-readonly.json, launcher-stock-clock.json, launcher-long-readonly.json이다. DiskB 마운트와 CreateProcessW 호출은 launcher-extended-64mhz.json에 있다.
+- tools/verify_gd13my_oem_media.py에 stock-diska.img, gd13my-media-v2.img, stock-usb.img 및 기존 CE ARM 컴파일러를 넘긴다. 기본값은 내부와 외부 모두 읽기 전용이다. --volatile-writes는 내부 MMC를 RAM으로 계측하며 외부 USB와 기존 파일은 계속 읽기 전용이다. DiskB 마운트에 도달한 64 MHz와 호스트 실행 제한 140초를 기본으로 적용했다. 초기 비교에 사용한 느린 게스트 시계는 --boot-clock-mhz 4.5로 설정한다.

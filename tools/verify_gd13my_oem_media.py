@@ -38,8 +38,8 @@ def main():
     parser.add_argument('--media', required=True, type=Path, help='Stock full internal media source')
     parser.add_argument('--usb-disk', required=True, type=Path, help='Read-only official update media image')
     parser.add_argument('--compiler', required=True, type=Path)
-    parser.add_argument('--seconds', default=90, type=int, choices=range(1, 301), metavar='1..300')
-    parser.add_argument('--boot-clock-mhz', default=4.5, type=float, help='Existing GD13MY virtual boot rate')
+    parser.add_argument('--seconds', default=140, type=int, choices=range(1, 301), metavar='1..300')
+    parser.add_argument('--boot-clock-mhz', default=64, type=float, help='Virtual CPU rate (64 MHz reaches DiskB)')
     parser.add_argument('--volatile-writes', action='store_true', help='Permit internal MMC writes only in RAM')
     args = parser.parse_args()
     if not 0.5 <= args.boot_clock_mhz <= 64:

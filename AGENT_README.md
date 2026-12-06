@@ -4,8 +4,8 @@
 
 ## 2026-12-06 순정 OEM 전체 실행 재개 지점
 
-- WinCE에서 읽기 전용 가상 USB MSC를 열거했다. 순정 USBMSC는 장치 용량과 FAT32 섹터를 읽었고, 임시 DiskA의 탐침은 순정 API로 Model.bin 59바이트를 읽었다. DiskB 마운트와 순정 설치기 실행은 미확인이다. 내부 쓰기 0건은 설치기 실행 이전 관측이다.
-- 다음 분석은 LBA 2080부터 2,048섹터를 읽는 READ(10) 뒤 CSW 타임아웃 1460부터 시작한다. 같은 전송의 마지막 데이터 패킷, 13바이트 CSW, MUSB RXCSR/RXCOUNT, DMA 잔여량과 IRQ를 대조한다. USB FAT 파티션 등록과 볼륨명 확인 뒤 순정 설치기를 실행한다. 실행 이후에만 RAM MMC 오버레이 쓰기와 독립 중단·복원을 시험한다. 123개 APP 후보는 HOLD다. [USB 실행 근거 및 재현 경로](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-순정-wince에서-oem-usb-미디어-연결)
+- WinCE에서 읽기 전용 가상 USB MSC를 열거했다. 순정 USBMSC는 장치 용량과 FAT32 섹터를 읽었고, 임시 DiskA의 탐침은 순정 API로 Model.bin 59바이트를 읽었다. 64 MHz 장시간 실행에서 DiskB의 순정 설치기 MZ, 버전 파일, CRC 목록을 읽었다. WinCE CreateProcessW가 호출됐으나 반환이나 설치기 엔트리는 관측하지 못했다. 내부 쓰기 명령은 0건이다.
+- 다음 분석은 DiskB 설치기 로드 중 파일 오프셋 0x4b000에 대응하는 LBA 5173088의 8섹터 READ(10)와 CSW 타임아웃 1460이다. 전송별 데이터·CSW 송신량과 MUSB DMA 모드 집계에서 시작해 마지막 데이터 패킷, RXCSR/RXCOUNT, DMA 잔여량과 IRQ를 대조한다. 전송 문제 해결 후 순정 CreateProcessW 반환과 설치기 엔트리를 확인한다. 실행 이후에만 RAM MMC 오버레이 쓰기와 독립 중단·복원을 시험한다. 123개 APP 후보는 HOLD다. [USB 실행 근거 및 재현 경로](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-순정-wince에서-oem-usb-미디어-연결)
 
 ## 2026-12-06 소프트웨어 출력과 OEM APP 검증
 

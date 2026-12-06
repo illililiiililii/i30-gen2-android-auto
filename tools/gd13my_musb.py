@@ -1,5 +1,6 @@
 """OMAP MUSB host-mode port for a single selected USB device."""
 
+from collections import Counter
 from dataclasses import dataclass, field
 import struct
 
@@ -40,7 +41,7 @@ class Endpoint:
 
 
 class HostMusb(ResetBank):
-    def __init__(self, transport, session_changed=None):
+    def __init__(self, transport, session_changed=None, *, trace_dma=False):
         super().__init__(0x404, 0x408)
         self.transport = transport
         self.session_changed = session_changed
@@ -51,6 +52,7 @@ class HostMusb(ResetBank):
         self.control_data = bytearray()
         self.pending_reads = set()
         self.dma_memory = None
+        self.trace_dma = Counter() if trace_dma else None
 
     def interrupt(self, reg, bits):
         size = 1 if reg == INTRUSB else 2
@@ -252,6 +254,9 @@ class HostMusb(ResetBank):
                 endpoint.write(6, csr)
         else:
             return
+        if self.trace_dma is not None:
+            self.trace_dma[f'mode{int(bool(control & DMA_MODE1))}_'
+                           f'{"tx" if out else "rx"}_{"fault" if fault else "completed"}'] += 1
         super().write(reg, 2, control & ~DMA_ENABLE)
         super().write(reg + 4, 4, address)
         super().write(reg + 8, 4, count)

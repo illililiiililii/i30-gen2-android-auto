@@ -28,6 +28,9 @@ class UsbStorageTests(unittest.TestCase):
         self.assertEqual(self.storage.read(0x81, 512), b'B' * 512)
         self.assertEqual(self.storage.read(0x81, 512), struct.pack('<4sIIB', b'USBS', 17, 0, 0))
         self.assertEqual(list(self.storage.reads), [(1, 1)])
+        self.assertEqual(
+            [(item['data_sent'], item['status_sent']) for item in self.storage.report()['recent_transfers']],
+            [(8, 13), (512, 13)])
 
     def test_refuses_out_of_range_reads_and_writes(self):
         self.submit(bytes.fromhex('28000000000200000100'), 512)

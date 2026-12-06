@@ -20,11 +20,12 @@ class ReadOnlyUsbStorage:
         self.configuration = 0
         self.packet_size = 512 if high_speed else 64
         self.high_speed = high_speed
-        self.controller = HostMusb(self)
+        self.controller = HostMusb(self, trace_dma=True)
         self.sense = (0, 0)
         self.commands, self.controls = Counter(), Counter()
         self.reads = deque(maxlen=32)
         self.incoming = deque()
+        self.transfers = deque(maxlen=32)
 
     def reset(self):
         self.configuration = 0
@@ -45,7 +46,9 @@ class ReadOnlyUsbStorage:
 
     def report(self):
         return {'connected': self.controller.connected, 'configuration': self.configuration,
-                'controls': dict(self.controls), 'scsi': dict(self.commands), 'recent_reads': list(self.reads)}
+                'controls': dict(self.controls), 'scsi': dict(self.commands), 'recent_reads': list(self.reads),
+                'recent_transfers': list(self.transfers), 'pending_in': sorted(self.controller.pending_reads),
+                'bulk_dma': dict(self.controller.trace_dma)}
 
     def control(self, setup, _payload):
         kind, request, value, index, length = setup
@@ -129,6 +132,8 @@ class ReadOnlyUsbStorage:
             raise UsbTransferError('Update media is read-only')
         payload = self.command(cdb, size)
         transferred = (payload or b'')[:size]
+        self.transfers.append({'tag': tag, 'opcode': f'{cdb[0]:02x}', 'requested_bytes': size,
+                               'data_sent': 0, 'status_sent': 0})
         if size and (transferred or payload is None):
             self.incoming.append(transferred)
         self.incoming.append(struct.pack('<4sIIB', b'USBS', tag, size - len(transferred), int(payload is None)))
@@ -138,7 +143,10 @@ class ReadOnlyUsbStorage:
             raise UsbTransferError('Unknown storage bulk IN endpoint')
         if not self.incoming:
             raise UsbTransferPending()
+        status = len(self.incoming) == 1
         stage = self.incoming.popleft()
         if len(stage) > size:
             self.incoming.appendleft(stage[size:])
-        return stage[:size]
+        packet = stage[:size]
+        self.transfers[-1]['status_sent' if status else 'data_sent'] += len(packet)
+        return packet
