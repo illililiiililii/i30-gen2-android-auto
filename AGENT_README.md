@@ -6,7 +6,7 @@
 
 `build/gd13my-neon-bt-integrated/`에 APP 125개와 OEM USB 44개를 별도로 검증했다. 기본값은 GDI·h264bsd·순정 BT 우선이다. GDI NEON BGRA는 DiskA3 마커와 WinCE 기능 응답이 필요하고, 비활성 DirectDraw 공급자를 선택하면 기능 응답에 따라 NEON UYVY를 사용할 수 있다. DiskA3 진단에는 표시 드롭과 의도적인 선점, USB 기한·상태·세션 종료를 추가했다. 실기 설치는 HOLD다. [최신 검증과 재개 지점](docs/testing/GD13MY_NEON_BT_FINAL.md)
 
-Windows 자원 고갈 뒤 가상 WinCE는 한 번에 한 개만 실행한다. 현재 재개 지점은 `build/gd13my-neon-bt-isolated-soak-64/`의 진행·호스트 로그다. `tools/monitor_gd13my_host.py`가 시험 자원과 시간을 감시한다. [호스트 작업 기준](docs/testing/GD13MY_NEON_BT_FINAL.md#호스트-자원-및-재개)
+Windows 자원 고갈 뒤 가상 WinCE 한 개와 `tools/monitor_gd13my_host.py`로 60분 7.751초, 여섯 세션, 영상 ACK 1,856개와 순정 메뉴 복귀를 검증했다. `build/gd13my-neon-bt-isolated-soak-64/`에 종료·호스트 증거가 있다. 최종 USB는 44개 SHA-256 및 목록 43개 CRC의 순정 ARM 비교를 통과했다. 다음 WinCE 부팅이 가능한 독립 순정 복구는 여전히 HOLD 조건이다. [호스트 작업 기준](docs/testing/GD13MY_NEON_BT_FINAL.md#호스트-자원-및-재개)
 
 ## 2026-12-06 통합 후보·실기 진단·복구 재검증
 
