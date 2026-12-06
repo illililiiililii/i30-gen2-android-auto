@@ -204,7 +204,7 @@ def main():
     launch_arg.add_argument('--stock-launcher', action='store_true', help='Boot with the stock DiskA applications')
     launch_arg.add_argument('--probe-with-stock-handler', action='store_true',
                             help='Replace only SAFPlayer in a disposable DiskA to probe while stock UComH runs')
-    parser.add_argument('--seconds', default=140, type=int, choices=range(1, 301), metavar='1..300')
+    parser.add_argument('--seconds', default=140, type=int, choices=range(1, 601), metavar='1..600')
     parser.add_argument('--boot-clock-mhz', default=64, type=float, help='Virtual CPU rate (64 MHz reaches DiskB)')
     parser.add_argument('--frame', type=Path, help='Save the final guest LCD frame to a new PNG')
     parser.add_argument('--trace-installer', type=Path, help='Trace selected native instructions using the original install.exe')

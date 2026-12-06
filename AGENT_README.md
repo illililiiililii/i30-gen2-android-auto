@@ -4,7 +4,7 @@
 
 ## 2026-12-06 MICOM 버전 조회 재개
 
-- 순정 MICOM 0x4061a→0x4033a의 e0 21 92 응답과 버전 필드 32바이트를 복원했다. version payload는 공식 이미지의 GD13_I.K0R.SOP.150226.013과 0 패딩이다. --micom-stock-dir D:/i30_2013/GD13MY를 지정하면 검증된 이 응답으로 WinCE를 실행한다. 다음 계측은 설치기 0x1d978의 읽기 반환, 0x1da28의 파싱 및 0x20af4의 순정 CRC 상위 호출이다. [MICOM 근거](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-순정-micom-버전-응답)
+- 순정 MICOM 0x4061a→0x4033a의 e0 21 92 응답과 버전 필드 32바이트를 복원했다. version payload는 공식 이미지의 GD13_I.K0R.SOP.150226.013과 0 패딩이다. --micom-stock-dir D:/i30_2013/GD13MY를 지정한 oem-micom-retry 실행에서 순정 SysMag는 e0/92를 처리했고 GDdNavi는 해당 펌웨어 버전을 출력했다. 다음 계측은 설치기 0x1d978의 읽기 반환, 0x1da28의 파싱 및 0x20af4의 순정 CRC 상위 호출이다. [MICOM 근거](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-순정-micom-버전-응답)
 
 ## 2026-12-06 순정 업데이트 메뉴 송신자
 
