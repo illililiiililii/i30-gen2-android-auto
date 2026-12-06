@@ -6,6 +6,8 @@
 
 ## 먼저 읽을 문서
 
+- [내비 메뉴 버튼 및 물리 스마트폰 USB 후속](testing/GD13MY_MENU_USB_FOLLOWUP.md)
+
 - [최신 OEM 설치·TFAT 원인·USB 준비와 복구 판정](testing/GD13MY_OEM_RELEASE_CHECK.md)
 
 - [GD13MY .061 APP 설치 및 오디오 통합 검증](testing/GD13MY_OEM_APP_AUDIO_BENCH.md)

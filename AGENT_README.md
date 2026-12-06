@@ -2,6 +2,10 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-07 내비 버튼 및 실폰 USB 후속
+
+`build/gd13my-menu-refresh-verified/`에 새 내비 메뉴 버튼을 넣은 125개 후보가 있다. 최신 통합 APP과 비교해 내비 실행 파일과 GCF만 바뀌었다. 가상 순정 내비에서 메뉴 표시, 새 영역의 터치와 실폰 AAP 1.7 응답을 확인했다. 누르는 동안 강조 표시는 미완성이다. ADB는 미승인이고 폰 신뢰 CA가 없는 후보는 TLS에서 중단했다. 프로브의 엔드포인트 구성과 직접 WinUSB 핸들 반환을 수정했다. OEM 벤치는 마커 삭제·MMC 쓰기 실패를 완료로 집계하지 않는다. 독립 복구 실패로 실기 설치는 HOLD다. [화면·실폰·복구 근거](docs/testing/GD13MY_MENU_USB_FOLLOWUP.md)
+
 ## 2026-12-07 OEM 설치 및 순정 TFAT 판정
 
 상대 LBA 4113의 쓰기 거부는 순정 `moviDisk.dll` ARM 분기에서 재현했다. 절대 LBA 135183으로 전송한 에뮬레이터 MMC 대조는 완료됐다. `mspart.dll`의 `SkipSector1`을 내부 저장소 설정으로 공급한 가상 복구에서도 시작은 1이었고 기본값 시험과 저널 326,759건이 전부 일치했다. 공식 119개 원시 내용 일치와 정상 배치 PC 대조의 순정 UI 근거는 각각 구분한다. 공식 외부 복구 결과의 콜드 부팅은 실패해 실기 설치 HOLD다. [설치·복구 판정과 USB 구성](docs/testing/GD13MY_OEM_RELEASE_CHECK.md)

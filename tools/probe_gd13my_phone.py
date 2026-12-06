@@ -9,7 +9,7 @@ from time import monotonic, sleep
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
-from emulate_ce_usb import UsbClient
+from emulate_ce_usb import USB_ENDPOINT_RECORD_BYTES, USB_ENDPOINT_TABLE_STRIDE, UsbClient
 from i30_receiver.cli import libusb_path
 from i30_receiver.transport import ACCESSORY_PRODUCTS, Disconnected, InterfaceNotReady, Timeout, TransportError
 from i30_receiver.usb_pc import PyUsb
@@ -41,20 +41,29 @@ class LiveUsbClient(UsbClient):
         if not 1 <= len(interfaces) <= 32:
             raise TransportError('The active USB configuration exceeds the .061 interface limit')
         selected = 0
-        endpoints = []
+        endpoint_sets = [
+            [struct.pack('<BBBBHB', 7, 5, endpoint.bEndpointAddress, endpoint.bmAttributes,
+                         endpoint.wMaxPacketSize, endpoint.bInterval) for endpoint in interface]
+            for interface in interfaces
+        ]
+        if any(len(endpoints) != interface.bNumEndpoints
+               or len(endpoints) * USB_ENDPOINT_RECORD_BYTES > USB_ENDPOINT_TABLE_STRIDE
+               for interface, endpoints in zip(interfaces, endpoint_sets)):
+            raise TransportError('The active USB configuration has an invalid endpoint inventory')
         if link is not None:
             selected = next((i for i, item in enumerate(interfaces)
-                             if (item.bInterfaceNumber, item.bAlternateSetting) == (0, 0)), None)
+                             if (item.bInterfaceNumber, item.bAlternateSetting, item.bInterfaceClass,
+                                 item.bInterfaceSubClass, item.bInterfaceProtocol)
+                             == (link.interface_number, 0, link.interface_class,
+                                 link.interface_subclass, link.interface_protocol)), None)
             if selected is None:
-                raise TransportError('Accessory interface 0 is missing')
-            endpoints = [struct.pack('<BBBBHB', 7, 5, item.bEndpointAddress, item.bmAttributes,
-                                     item.wMaxPacketSize, item.bInterval) for item in interfaces[selected]]
-            if len(endpoints) != 2:
+                raise TransportError('The opened accessory interface is missing from the descriptor inventory')
+            if len(endpoint_sets[selected]) != 2:
                 raise TransportError('The .061 USB client requires two accessory endpoints')
         records = [bytes((9, 4, item.bInterfaceNumber, item.bAlternateSetting, item.bNumEndpoints,
                           item.bInterfaceClass, item.bInterfaceSubClass, item.bInterfaceProtocol, 0))
                    for item in interfaces]
-        self.load_descriptors(desc, records, selected, endpoints)
+        self.load_descriptors(desc, records, selected, endpoint_sets)
 
     def GetTickCount(self, *_):
         return int((monotonic() - self.started) * 1000)
@@ -123,9 +132,11 @@ def attach(backend, device, dll, log):
     try:
         if identity(device) == SAMSUNG:
             backend.control(device)
-        else:
-            link = backend.open_accessory(device)
         config = backend.active_configuration(raw)
+        if identity(device) != SAMSUNG:
+            # Save the descriptors before the direct WinUSB open releases libusb.
+            config = list(config)
+            link = backend.open_accessory(device, raw=raw, release_libusb=True)
         client = LiveUsbClient(dll, backend, device, config, link)
         result = client.attach()
         log('arm_usb_attach', **result, version_response_packets=client.wire_reads,
@@ -136,8 +147,10 @@ def attach(backend, device, dll, log):
     finally:
         if link is not None:
             link.close()
-        else:
+        elif identity(device) == SAMSUNG:
             backend.release_control(device)
+        else:
+            backend.dispose(raw)
 
 
 def run_probe(backend, port, dll, log):
@@ -154,30 +167,32 @@ def run_probe(backend, port, dll, log):
         raise TransportError('Device is outside the .061 Android Auto test allowlist')
     log('windows_usb_enumerated', port=port, vid=f'{device.vendor:04x}', pid=f'{device.product:04x}')
     log('opening_windows_usb')
-    result = attach(backend, device, dll, log)
-    if identity(device) == SAMSUNG:
+    switching = identity(device) == SAMSUNG
+    if switching:
+        result = attach(backend, device, dll, log)
         if 'Switch' not in result['signals'] or not result['accepted']:
             raise TransportError('The ARM driver did not start the AOA switch')
-        deadline = monotonic() + 8
-        last_error = None
-        while monotonic() < deadline:
-            device = on_port()
-            if device is not None and identity(device) in ACCESSORIES and not device.mass_storage:
-                if last_error is None:
-                    log('aoa_reenumerated', port=port, pid=f'{device.product:04x}')
-                try:
-                    result = attach(backend, device, dll, log)
-                except (Disconnected, InterfaceNotReady) as exc:
-                    last_error = exc
-                else:
-                    break
-            elif device is not None and identity(device) != SAMSUNG:
-                raise TransportError('A different USB device appeared on the selected port')
-            sleep(0.1)
-        else:
-            if last_error is not None:
-                raise Timeout('Accessory reenumerated, but its data interface did not become ready') from last_error
-            raise Timeout('The phone did not reenumerate as an AOA accessory')
+
+    deadline = monotonic() + 8
+    last_error = None
+    while monotonic() < deadline:
+        device = on_port()
+        if device is not None and identity(device) in ACCESSORIES and not device.mass_storage:
+            if switching and last_error is None:
+                log('aoa_reenumerated', port=port, pid=f'{device.product:04x}')
+            try:
+                result = attach(backend, device, dll, log)
+            except (Disconnected, InterfaceNotReady) as exc:
+                last_error = exc
+            else:
+                break
+        elif device is not None and not (switching and identity(device) == SAMSUNG and not device.mass_storage):
+            raise TransportError('A different USB device appeared on the selected port')
+        sleep(0.1)
+    else:
+        if last_error is not None:
+            raise Timeout(f'Accessory data interface did not become ready: {last_error}') from last_error
+        raise Timeout('The phone did not present an AOA accessory interface')
     if not result['accepted'] or 'Ready' not in result['signals']:
         raise TransportError('The ARM driver did not receive a valid plain Android Auto version response')
     log('arm_aa_version_verified', projection=False)
@@ -206,7 +221,7 @@ def main():
                 raise ValueError(f'Build the ARM CE client first: {args.dll}')
             run_probe(backend, args.device, args.dll, log)
         return 0
-    except (TransportError, ValueError, OSError) as error:
+    except (TransportError, ValueError, OSError, RuntimeError) as error:
         log('probe_failed', message=str(error), projection=False)
         return 1
 

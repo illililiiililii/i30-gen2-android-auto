@@ -1,5 +1,7 @@
 # 다음 작업
 
+내비 메뉴의 누름 강조에는 순정 입력 가로채기와 충돌하지 않는 출력 경로가 필요하다. 실폰 시험은 해당 폰의 승인된 신뢰 CA가 등록된 뒤 TLS부터 이어간다. [메뉴와 USB 재개 내용](testing/GD13MY_MENU_USB_FOLLOWUP.md)
+
 최신 USB의 OEM 검증·MICOM 인계, 다음 부팅의 APP 설치, USB 없는 순정 메뉴 진입을 확인했다. `SkipSector1`만으로는 복구 배치와 4113 거부가 바뀌지 않았다. 해당 기종의 공식 비상 매체와 진입 절차 또는 포맷터의 파티션 시작값을 설명할 새 근거가 들어오면 마운트 검증을 잇는다. 원시 근거는 `build/oem-neon-bt-qualification/`에 있다. [재개 지점](testing/GD13MY_OEM_RELEASE_CHECK.md)
 
 단일 에뮬레이터의 1시간 가상폰과 최종 USB 무결성 검증을 마쳤다. 순정 설치기 UI의 재시작 준비, 물리 독립 복구 진입 및 실제 순정 콜드 부팅이 남아 있다. [통합 후보 검증](testing/GD13MY_NEON_BT_FINAL.md)

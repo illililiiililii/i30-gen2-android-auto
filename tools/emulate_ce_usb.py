@@ -25,6 +25,8 @@ STUB = 0x70000000
 RAM = 0x20000000
 MARK = STUB + 0xff0
 STACK = RAM + 0xf000
+USB_ENDPOINT_TABLE_STRIDE = 0x200
+USB_ENDPOINT_RECORD_BYTES = 20
 FORMAT = Path(__file__).resolve().parent.parent / 'research/evidence/phase1-rom.json'
 
 
@@ -161,7 +163,7 @@ class UsbClient(Machine):
         self.interfaces = RAM + 0x2000
         self.device = RAM + 0x400
         self.config = RAM + 0x440
-        self.endpoint = RAM + 0x480
+        self.endpoint = RAM + 0x3000
         self.attach_interface = self.interfaces
         self.expected_input = 0x81
         self.expected_output = 0x01
@@ -238,6 +240,8 @@ class UsbClient(Machine):
     def load_descriptors(self, device, interfaces, selected, endpoint_sets):
         assert 0 < len(interfaces) <= 32 and 0 <= selected < len(interfaces)
         assert len(interfaces) == len(endpoint_sets)
+        assert all(len(endpoints) * USB_ENDPOINT_RECORD_BYTES <= USB_ENDPOINT_TABLE_STRIDE
+                   for endpoints in endpoint_sets)
         self.put(self.device, 0x20)
         self.cpu.mem_write(self.device + 4, bytes(device))
         self.put(self.device + 0x1c, self.config)
@@ -248,13 +252,13 @@ class UsbClient(Machine):
             address = self.interfaces + i * 0x1c
             self.put(address, 0x1c)
             self.cpu.mem_write(address + 4, bytes(desc))
-            self.put(address + 0x14, self.endpoint + i * 0x200 if endpoint_sets[i] else 0)
+            self.put(address + 0x14, self.endpoint + i * USB_ENDPOINT_TABLE_STRIDE if endpoint_sets[i] else 0)
         self.attach_interface = self.interfaces + selected * 0x1c
         for i, endpoints in enumerate(endpoint_sets):
-            base = self.endpoint + i * 0x200
+            base = self.endpoint + i * USB_ENDPOINT_TABLE_STRIDE
             for j, desc in enumerate(endpoints):
-                addr = base + j * 20
-                self.put(addr, 20)
+                addr = base + j * USB_ENDPOINT_RECORD_BYTES
+                self.put(addr, USB_ENDPOINT_RECORD_BYTES)
                 self.cpu.mem_write(addr + 4, bytes(desc))
 
     def OpenEventW(self, access, inherit, name, *_):
@@ -306,7 +310,10 @@ class UsbClient(Machine):
         return -1  # No TLS identity is enrolled in the baseline USB tests.
 
     def GetFileAttributesW(self, path, *_):
-        assert self.text(path) == r'\DiskA\Application\NAVI\i30-aare.opt'
+        name = self.text(path)
+        if name == r'\DiskA3\i30-aa-diagnostics.opt':
+            return 0xffffffff
+        assert name == r'\DiskA\Application\NAVI\i30-aare.opt'
         return 0x80 if 'i30-aare.opt' in getattr(self, 'files', {}) else 0xffffffff
 
     def OutputDebugStringW(self, message, *_):

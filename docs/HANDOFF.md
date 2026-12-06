@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+별도 내비 버튼 후보, 가상 순정 화면 캡처, 물리 스마트폰의 AAP 1.7 및 인증 중단 로그는 [메뉴와 실폰 후속](testing/GD13MY_MENU_USB_FOLLOWUP.md)에 있다.
+
 일반 OEM 설치 체크포인트와 독립 복구 결과, USB 구성 및 실기 보류 사유는 [최신 설치·복구 판정](testing/GD13MY_OEM_RELEASE_CHECK.md)에 있다. 다음 실행은 `build/oem-neon-bt-qualification/advance-status.jsonl`과 단계별 감사 결과부터 확인한다.
 
 `build/gd13my-neon-bt-integrated/`가 순정 BT와 선택형 가속의 통합 후보다. 매체 감사, 새 진단 필드 및 실기 HOLD 조건은 [최종 검증](testing/GD13MY_NEON_BT_FINAL.md)에 있다.

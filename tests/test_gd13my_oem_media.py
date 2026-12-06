@@ -9,13 +9,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from view_gd13my import NAVIGATION_MENU_ACK, WindowedRun
 
 if find_spec('pyfatfs') is not None:
-    from verify_gd13my_oem_media import OemMediaRun
+    from verify_gd13my_oem_media import OemMediaRun, installer_stage_passed
 else:
     OemMediaRun = None
 
 
 @unittest.skipIf(OemMediaRun is None, 'Requires the OEM bench PyFatFS dependency')
 class OemMediaRunTests(unittest.TestCase):
+    def test_completion_branch_does_not_hide_failed_marker_removal(self):
+        report = {'stop': 'guest_stopped', 'media': {'write_outcomes': {'started': 10, 'completed': 10}},
+                  'native_installer': {
+            'apply_completion_status': {}, 'apply_common_return_one': {'r0': '0x1'},
+            'marker_delete_return': {'r0': '0x0'}}}
+        self.assertFalse(installer_stage_passed('applied', report))
+        report['native_installer']['marker_delete_return']['r0'] = '0x1'
+        self.assertTrue(installer_stage_passed('applied', report))
+        report['media']['write_outcomes']['completed'] = 9
+        self.assertFalse(installer_stage_passed('applied', report))
+        report['media']['write_outcomes']['completed'] = 10
+        report['stop'] = 'timeout'
+        self.assertFalse(installer_stage_passed('applied', report))
+
     def test_handoff_can_finish_when_guest_ticks_stop_advancing(self):
         run = OemMediaRun.__new__(OemMediaRun)
         run.ui_commands, run.ui_replay, run.ui_control = [], (), None

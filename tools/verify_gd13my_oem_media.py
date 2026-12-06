@@ -278,6 +278,24 @@ def sector_ranges(sectors):
     return ranges
 
 
+def installer_stage_passed(stage, report):
+    trace = report['native_installer']
+    if report['stop'] != 'guest_stopped' or {'file_crc_reject', 'manifest_failure_status', 'model_mismatch'} & trace.keys():
+        return False
+    writes = report['media']['write_outcomes']
+    if (not writes.get('completed') or writes.get('started') != writes['completed']
+            or writes.keys() - {'started', 'completed'}):
+        return False
+    if stage == 'prepared':
+        return ({'files_verified', 'prepare_after_checks', 'handoff_second_send'} <= trace.keys()
+                and trace.get('handoff_first_return', {}).get('r0') == '0x1')
+    if stage == 'app-started':
+        return ('app_member_dispatch' in trace and 'apply_completion_status' not in trace
+                and 'marker_delete_return' not in trace)
+    return ('apply_completion_status' in trace and trace.get('apply_common_return_one', {}).get('r0') == '0x1'
+            and trace.get('marker_delete_return', {}).get('r0') == '0x1')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--disk', type=Path, help='Compact DiskA overlay; omit for a cold boot from one full image')
@@ -476,8 +494,12 @@ def main():
                           stock_launcher=args.stock_launcher, probe_with_stock_handler=args.probe_with_stock_handler,
                           overlay_lba_ranges=sector_ranges(card.overlay),
                           internal_partitions=partitions)
+    if args.stop_after:
+        report['requested_stage'] = args.stop_after
+        report['requested_stage_passed'] = installer_stage_passed(args.stop_after, report)
     print(json.dumps(report, indent=2))
+    return 0 if report.get('requested_stage_passed', True) else 1
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
