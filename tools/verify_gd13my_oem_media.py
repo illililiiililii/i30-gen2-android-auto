@@ -153,6 +153,14 @@ def trace_oem_installer(run, path):
         ('micom_version_read_return', 0x1d978, None),
         ('micom_version_payload', 0x1da28, None),
         ('manifest_crc_parent', 0x20af4, None),
+        ('manifest_header_ok', 0x1f694, None),
+        ('manifest_entries', 0x1f74c, None),
+        ('manifest_file_loop', 0x1f780, None),
+        ('file_crc_match', 0x1e5e8, None),
+        ('file_crc_reject', 0x1e64c, None),
+        ('files_verified', 0x1f79c, None),
+        ('verify_error', 0x217d8, None),
+        ('prepare_after_checks', 0x204cc, None),
     ))
 
 

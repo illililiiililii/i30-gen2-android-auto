@@ -1,5 +1,6 @@
 """Exercise the stock installer CRC and phase dispatch in RAM."""
 import argparse
+from configparser import ConfigParser
 from hashlib import md5, sha256
 import json
 from pathlib import Path
@@ -8,16 +9,19 @@ from struct import pack, unpack, unpack_from
 import pefile
 from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, Uc
 from unicorn.arm_const import (UC_ARM_REG_FP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0,
-                               UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6,
+                               UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6,
                                UC_ARM_REG_R7, UC_ARM_REG_R8, UC_ARM_REG_SP)
 
 repo = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source', type=Path, default=repo / 'firmware/original')
 parser.add_argument('--candidate', type=Path, help='Optional APP archive to check in RAM')
+parser.add_argument('--candidate-manifest', type=Path, help='Bench install.crc for the supplied APP archive')
 parser.add_argument('--installed-model', type=Path,
                     help='Run only the native model parser and gate with the actual installed model file')
 args = parser.parse_args()
+if args.candidate_manifest and not args.candidate:
+    parser.error('--candidate-manifest requires --candidate')
 installer = (args.source / 'install.exe').read_bytes()
 manifest = (args.source / 'GD13MY/install.crc').read_bytes()
 assert sha256(installer).hexdigest() == 'cfe2ea0e84f2bc4fce518315e7e432a89321e2935bc413b0bcaef6774735272a'
@@ -464,6 +468,37 @@ def component_dispatch(header_ok):
     return reached[0]
 
 
+def ini_component_flags(ini_path):
+    """Run the stock install-key reads and flag stores with INI lookup supplied by the host."""
+    ini = ConfigParser()
+    with ini_path.open(encoding='utf-8') as stream:
+        ini.read_file(stream)
+    cpu = machine()
+    control = scratch + 0x400
+    cpu.reg_write(UC_ARM_REG_R4, control)
+    cpu.reg_write(UC_ARM_REG_R6, scratch + 0x800)
+    reads = {}
+
+    def lookup(_cpu, pc, _size, _data):
+        a, b, c, default = (cpu.reg_read(reg) for reg in
+                            (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3))
+        if pc == 0x12b18:
+            cpu.mem_write(a, pack('<I', b))
+            result(cpu, a)
+        elif pc == 0x13270:
+            section, key = (wide(cpu, unpack('<I', cpu.mem_read(ptr, 4))[0]) for ptr in (b, c))
+            assert key == 'install'
+            reads[section] = ini.getint(section, key, fallback=default)
+            result(cpu, reads[section])
+        elif pc == 0x38514:
+            result(cpu, 1)
+
+    cpu.hook_add(UC_HOOK_CODE, lookup)
+    cpu.emu_start(0x1fbc0, 0x1ff08, count=400)
+    assert cpu.reg_read(UC_ARM_REG_PC) == 0x1ff08
+    return reads, list(cpu.mem_read(control + 0x1d2, 6))
+
+
 def selected_components(flags):
     cpu = machine()
     control = scratch + 0x400
@@ -643,4 +678,27 @@ if args.candidate:
     actual = app_header_gate(candidate_header)
     assert actual == '0x17c10'
     report['app_header_md5_branches']['candidate'] = actual
+    if args.candidate_manifest:
+        data = args.candidate_manifest.read_bytes()
+        if len(data) > 0x3e00:
+            raise ValueError('Manifest exceeds the ARM fixture buffer')
+        parent = manifest_crc(data, parent=True)
+        assert parent['reached'] == '0x1f694'
+        rows = {row[0]: row[1:] for row in (line.split() for line in data.decode('ascii').splitlines()[1:])}
+        branches = {}
+        for name, blob, observed in [('APP.hdr', candidate_header, stock_crc32(candidate_header)),
+                                     ('APP.spd.000', candidate_payload, checksums['candidate'])]:
+            size, expected = rows[name]
+            assert int(size) == len(blob)
+            branches[name] = file_crc_compare(expected, observed)
+            assert branches[name] == '0x1e5e8'
+        damaged = file_crc_compare(rows['APP.spd.000'][1], checksums['damaged_candidate'])
+        assert damaged == '0x1e64c'
+        report['candidate_manifest_arm_checks'] = dict(parent=parent, files=branches, damaged=damaged)
+        ini_path = args.candidate_manifest.with_name('install.ini')
+        reads, flags = ini_component_flags(ini_path)
+        applied = selected_components(flags)
+        assert applied == ['APP']
+        report['candidate_ini_arm_checks'] = dict(install_keys=reads, flags=flags, dispatch=applied,
+                                                  scope='host INI lookup, native flag stores and component dispatch')
 print(json.dumps(report, indent=2))
