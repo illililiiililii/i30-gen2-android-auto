@@ -33,12 +33,15 @@ static const CE_WCHAR boot_wake_gate[] = L"I30.GD13MY.BootWake.1";
 static const CE_WCHAR projection_class[] = L"I30.GD13MY.NavigationProjection.1";
 
 /* Standard CE dialog template. */
-enum { USB_TEST = 1002, AUTO_CHECK = 1003, BOOT_CHECK = 1005, STATUS = 1004, SAVE = 1, CANCEL = 2 };
+enum { USB_TEST = 1002, AUTO_CHECK = 1003, BOOT_CHECK = 1005, STATUS = 1004,
+       STOCK_AUDIO = 1006, USB_AUDIO = 1007, SAVE = 1, CANCEL = 2 };
 /* Keep this title in sync with the stock menu's foreground-existing lookup. */
 #define SETTINGS_TITLE L"Android Auto"
 #define STARTUP_LABEL L"USB 연결 시 Android Auto 자동 실행"
 #define BOOT_LABEL L"부팅 시 Android Auto 자동 실행"
-#define STATUS_LABEL L"옵션을 저장하면 다음 부팅부터 적용됩니다."
+#define STOCK_AUDIO_LABEL L"순정 블루투스 우선"
+#define USB_AUDIO_LABEL L"Android Auto USB 오디오"
+#define STATUS_LABEL L"자동 실행은 다음 부팅, 오디오는 AA 재연결 후 적용됩니다."
 #define CONTROL_TEMPLATE(caption) struct __attribute__((packed, aligned(4))) { \
     uint32_t style, extended; uint16_t x, y, w, h, id, kind, class_id; \
     CE_WCHAR label[sizeof(caption) / sizeof(CE_WCHAR)]; uint16_t extra; \
@@ -49,23 +52,29 @@ static const struct __attribute__((packed, aligned(4))) {
     CE_WCHAR text[sizeof(SETTINGS_TITLE) / sizeof(CE_WCHAR)];
     CONTROL_TEMPLATE(STARTUP_LABEL) auto_checkbox __attribute__((aligned(4)));
     CONTROL_TEMPLATE(BOOT_LABEL) boot_checkbox __attribute__((aligned(4)));
+    CONTROL_TEMPLATE(STOCK_AUDIO_LABEL) stock_audio;
+    CONTROL_TEMPLATE(USB_AUDIO_LABEL) usb_audio;
     CONTROL_TEMPLATE(STATUS_LABEL) status;
     CONTROL_TEMPLATE(L"저장") save;
     CONTROL_TEMPLATE(L"닫기") cancel;
     CONTROL_TEMPLATE(L"USB 연결 시험") usb;
 } settings = {
-    0x80c80080, 0, 6, 0, 0, 220, 108, 0, 0, SETTINGS_TITLE,
+    0x80c80080, 0, 8, 0, 0, 220, 143, 0, 0, SETTINGS_TITLE,
     {0x50010003, 0, 12, 12, 196, 16, AUTO_CHECK, 0xffff, 0x80, STARTUP_LABEL, 0},
     {0x50010003, 0, 12, 31, 196, 16, BOOT_CHECK, 0xffff, 0x80, BOOT_LABEL, 0},
-    {0x50000000, 0, 12, 51, 196, 25, STATUS, 0xffff, 0x82, STATUS_LABEL, 0},
-    {0x50010001, 0, 12, 80, 42, 17, SAVE, 0xffff, 0x80, L"저장", 0},
-    {0x50010000, 0, 60, 80, 42, 17, CANCEL, 0xffff, 0x80, L"닫기", 0},
-    {0x50010000, 0, 115, 80, 85, 17, USB_TEST, 0xffff, 0x80, L"USB 연결 시험", 0},
+    {0x50030009, 0, 12, 51, 196, 16, STOCK_AUDIO, 0xffff, 0x80, STOCK_AUDIO_LABEL, 0},
+    {0x50000009, 0, 12, 69, 196, 16, USB_AUDIO, 0xffff, 0x80, USB_AUDIO_LABEL, 0},
+    {0x50020000, 0, 12, 90, 196, 25, STATUS, 0xffff, 0x82, STATUS_LABEL, 0},
+    {0x50010001, 0, 12, 118, 42, 17, SAVE, 0xffff, 0x80, L"저장", 0},
+    {0x50010000, 0, 60, 118, 42, 17, CANCEL, 0xffff, 0x80, L"닫기", 0},
+    {0x50010000, 0, 115, 118, 85, 17, USB_TEST, 0xffff, 0x80, L"USB 연결 시험", 0},
 };
 #undef CONTROL_TEMPLATE
 #undef SETTINGS_TITLE
 #undef STARTUP_LABEL
 #undef BOOT_LABEL
+#undef STOCK_AUDIO_LABEL
+#undef USB_AUDIO_LABEL
 #undef STATUS_LABEL
 
 static int save_preference(const CE_WCHAR *path, int value)
@@ -84,11 +93,15 @@ static int save_settings(CE_HANDLE window)
 {
     int usb_auto = SendMessageW(GetDlgItem(window, AUTO_CHECK), 0xf0, 0, 0) == 1;
     int boot_auto_enabled = SendMessageW(GetDlgItem(window, BOOT_CHECK), 0xf0, 0, 0) == 1;
+    int usb_audio = SendMessageW(GetDlgItem(window, USB_AUDIO), 0xf0, 0, 0) == 1;
     if (usb_auto != i30_usb_file_exists(autostart) && !save_preference(autostart, usb_auto))
         return 0;
     if (boot_auto_enabled != i30_usb_file_exists(boot_auto) && !save_preference(boot_auto, boot_auto_enabled))
         return 0;
-    OutputDebugStringW(L"i30 Android Auto auto-run settings saved.\r\n");
+    if (usb_audio != i30_usb_file_exists(I30_AA_USB_AUDIO_PREF) &&
+        !save_preference(I30_AA_USB_AUDIO_PREF, usb_audio))
+        return 0;
+    OutputDebugStringW(L"i30 Android Auto settings saved.\r\n");
     return 1;
 }
 
@@ -200,7 +213,10 @@ static int settings_dialog(CE_HANDLE window, uint32_t msg, uint32_t command, int
     if (msg == 0x110) { /* WM_INITDIALOG */
         SendMessageW(GetDlgItem(window, AUTO_CHECK), 0xf1, i30_usb_file_exists(autostart), 0);
         SendMessageW(GetDlgItem(window, BOOT_CHECK), 0xf1, i30_usb_file_exists(boot_auto), 0);
-        SetWindowPos(window, 0, 194, 116, 0, 0, 0x15);
+        unsigned usb_audio = i30_usb_file_exists(I30_AA_USB_AUDIO_PREF);
+        SendMessageW(GetDlgItem(window, STOCK_AUDIO), 0xf1, !usb_audio, 0);
+        SendMessageW(GetDlgItem(window, USB_AUDIO), 0xf1, usb_audio, 0);
+        SetWindowPos(window, 0, 194, 84, 0, 0, 0x15);
         OutputDebugStringW(L"i30 Android Auto settings opened.\r\n");
         return 1;
     }

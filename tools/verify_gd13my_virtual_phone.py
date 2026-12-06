@@ -415,14 +415,17 @@ class GearheadStartupPhone(StreamingPhone):
     OPEN, OPENED, SETUP, CONFIG = 7, 8, 0x8000, 0x8003
     SETUP_READY = bytes((8, 2, 16, 1, 26, 1, 0))
 
-    def __init__(self, context, frames, fps, startup, av_mode):
+    def __init__(self, context, frames, fps, startup, av_mode, audio_route=None):
         super().__init__(context, frames, fps)
         self.startup, self.av_mode = startup, av_mode
-        self.opens = iter((VIDEO_CHANNEL, INPUT_CHANNEL, SENSOR_CHANNEL, self.AUDIO, self.MIC))
+        self.expect_usb_audio = audio_route != 'stock-bt'
+        self.advertised_channels = []
+        self.opens = iter(())
         self.steps = []
         self.focus_due = None
         self.focus_wait_started = None
-        self.playback_configured = False
+        self.startup_configured = False
+        self.video_focus_granted = False
         self.video_started = False
         self.playback_ack = False
         self.playback_restart_ack = False
@@ -438,7 +441,7 @@ class GearheadStartupPhone(StreamingPhone):
             self.send(self.OPEN, bytes((8, 0, 16, channel)), channel=channel, flags=CONTROL | ENCRYPTED)
 
     def read(self, address, size):
-        if self.playback_configured and not self.video_started and not self.outgoing:
+        if self.startup_configured and not self.video_started and not self.outgoing:
             raise UsbTransferPending
         return super().read(address, size)
 
@@ -452,15 +455,33 @@ class GearheadStartupPhone(StreamingPhone):
             activity = self.controller.retry_bulk_reads() or activity
         return activity
 
+    def focus_ready(self):
+        self.startup_configured = True
+        self.focus_wait_started = monotonic()
+        if self.startup == 'request' and not self.video_focus_granted:
+            self.focus_due = self.clock() + GUEST_TICKS_PER_SECOND * 376 // 1000
+        self.maybe_start_video()
+
+    def maybe_start_video(self):
+        if self.startup_configured and self.video_focus_granted and not self.video_started:
+            self.send(0x8001, b'\x08\x23\x10\x00', channel=VIDEO_CHANNEL)
+            self.steps.append('video-start')
+            self.video_started = True
+
     def handle(self, message):
         channel, code, data = message.channel, message.code, message.payload
         if (channel, code) == (0, 6):
             sdp = schema.parse(schema.CTL + 'ServiceDiscoveryResponse', data)
             advertised = {service.id: service for service in sdp.channels}
-            assert set(advertised) == {1, 2, 3, 4, 5}
+            channels = (VIDEO_CHANNEL, INPUT_CHANNEL, SENSOR_CHANNEL)
+            if self.expect_usb_audio:
+                channels += (self.AUDIO, self.MIC)
+                assert advertised[self.AUDIO].media_sink_service.available_type == 1
+                assert advertised[self.MIC].media_source_service.available_type == 1
+            assert set(advertised) == set(channels)
+            self.advertised_channels = sorted(advertised)
+            self.opens = iter(channels)
             assert [sensor.sensor_type for sensor in advertised[SENSOR_CHANNEL].sensor_source_service.sensors] == [SENSOR_NIGHT_MODE]
-            assert advertised[self.AUDIO].media_sink_service.available_type == 1
-            assert advertised[self.MIC].media_source_service.available_type == 1
             self.discovery = self.input_advertised = True
             self.steps.append('discovery')
             self.send(18, b'\x08\x01')
@@ -469,6 +490,8 @@ class GearheadStartupPhone(StreamingPhone):
             self.steps.append(f'audio-focus-{data[1]}')
             # Only the solicited startup decision starts channel discovery.
             if data[2:] == b'\x10\x00':
+                if not self.expect_usb_audio:
+                    assert data == b'\x08\x03\x10\x00'
                 self.open_next()
         elif code == self.OPENED and channel in (1, 2, 3, 4, 5):
             assert data == b'\x08\x00'
@@ -483,26 +506,25 @@ class GearheadStartupPhone(StreamingPhone):
             self.send(0x8001, bytes((8, SENSOR_NIGHT_MODE, 16, 0)), channel=SENSOR_CHANNEL)
         elif (channel, code) == (SENSOR_CHANNEL, 0x8003):
             super().handle(message)
-            if not self.playback_configured:
+            if not self.startup_configured:
                 self.steps.append('night-sensor-event')
-                self.send(self.SETUP, b'\x08\x01', channel=self.AUDIO)
+                if self.expect_usb_audio:
+                    self.send(self.SETUP, b'\x08\x01', channel=self.AUDIO)
+                else:
+                    self.focus_ready()
         elif (channel, code) == (self.AUDIO, self.CONFIG):
             assert data == self.SETUP_READY
             self.steps.append('playback-setup')
-            self.playback_configured = True
-            self.focus_wait_started = monotonic()
-            if self.startup == 'request' and not self.video_started:
-                self.focus_due = self.clock() + GUEST_TICKS_PER_SECOND * 376 // 1000
+            self.focus_ready()
         elif (channel, code) == (VIDEO_CHANNEL, 0x8008):
             assert data[:1] == b'\x08' and data[2:3] == b'\x10'
             self.steps.append(f'video-focus-{data[1]}-unsolicited-{data[3]}')
-            if (self.playback_configured and data[1] == 1 and not self.video_started and
-                    (data[3] == 1 or self.startup == 'request')):
-                self.send(0x8001, b'\x08\x23\x10\x00', channel=VIDEO_CHANNEL)
-                self.steps.append('video-start')
-                self.video_started = True
-            if self.video_started:
-                super().handle(message)
+            if not self.video_started:
+                self.video_focus_granted = data[1] == 1 and (data[3] == 1 or self.startup == 'request')
+            if self.video_focus_granted:
+                self.focus_due = None
+                self.maybe_start_video()
+            super().handle(message)
         elif (channel, code) == (self.AUDIO, 0x8004):
             if not self.playback_ack:
                 assert data == b'\x08\x24\x10\x01'
@@ -1124,6 +1146,30 @@ def load_ce_candidate(folder):
     return result
 
 
+def bench_audio_route(disk, staging, route):
+    if route is None:
+        return disk
+    with disk.open('rb') as stream:
+        mbr = stream.read(512)
+    start, count = struct.unpack_from('<II', mbr, 454 + 2 * 16)
+    if mbr[510:] != b'\x55\xaa' or not start or not count or (start + count) * 512 > disk.stat().st_size:
+        raise ValueError('The audio preference requires a complete DiskA3 image')
+    marker = '/i30-aa-usb-audio.opt'
+    with PyFatFS(str(disk), offset=start * 512, read_only=True) as fs:
+        had_usb_audio = fs.isfile(marker)
+    wants_usb_audio = route == 'aa-usb'
+    if had_usb_audio == wants_usb_audio:
+        return disk
+    copy = staging / 'audio-route.img'
+    shutil.copyfile(disk, copy)
+    with PyFatFS(str(copy), offset=start * 512, preserve_case=True) as fs:
+        if wants_usb_audio:
+            fs.writebytes(marker, b'')
+        else:
+            fs.remove(marker)
+    return copy
+
+
 def verify(args):
     args.output.mkdir(parents=True, exist_ok=True)
     progress_path = args.output / 'virtual-phone.progress.jsonl'
@@ -1204,7 +1250,8 @@ def verify(args):
                              sha256(cert_der).hexdigest().encode('ascii') + b'\r\n')
         with progress_path.open('a', encoding='utf-8') as log:
             print(json.dumps({'stage': 'virtual-phone-image-ready', 'host_monotonic': monotonic()}), file=log)
-        phone = (GearheadStartupPhone(ctx, args.stream_frames, args.fps, args.gearhead_startup, args.gearhead_av)
+        phone = (GearheadStartupPhone(ctx, args.stream_frames, args.fps, args.gearhead_startup,
+                                      args.gearhead_av, args.audio_route)
                  if args.gearhead_startup else StreamingPhone(ctx, args.stream_frames, args.fps) if args.stream_frames else
                  VirtualPhone(ctx, test_picture(frame=image), close_after_frame=not native_navigation,
                               interleave_control=args.interleave_control,
@@ -1214,7 +1261,8 @@ def verify(args):
             phone.ui_config_experiment = args.ui_config_experiment
             phone.ui_config_discovery = args.ui_config_discovery
         phone.drop_after_discovery = args.drop_after_discovery
-        with args.disk.open('rb') as disk, patch.open('rb') as app:
+        audio_disk = bench_audio_route(args.disk, staging, args.audio_route)
+        with audio_disk.open('rb') as disk, patch.open('rb') as app:
             media = AppPartitionOverlay(disk, app)
             if manifest.get('emulator_utc_offset') is not None:
                 media.enable_host_utc(manifest['emulator_utc_offset'])
@@ -1339,6 +1387,7 @@ def verify(args):
                               guest_instructions=report.get('instructions'))
             if args.gearhead_startup:
                 status['gearhead'] = dict(startup=args.gearhead_startup, av=args.gearhead_av,
+                                          audio_route=args.audio_route, advertised_channels=phone.advertised_channels,
                                           steps=phone.steps, start=phone.video_started,
                                           playback_ack=phone.playback_ack,
                                           playback_restart_ack=phone.playback_restart_ack, mic_status=phone.mic_status,
@@ -1365,6 +1414,8 @@ def verify(args):
         if not phone.video_started or (args.gearhead_av in ('playback', 'both') and not phone.playback_restart_ack):
             return False
         if args.gearhead_av in ('microphone', 'both') and (phone.mic_status != 0 or not phone.mic_closed):
+            return False
+        if args.audio_route == 'stock-bt' and status['gearhead']['waveout_queued']:
             return False
     if args.expect_night_sensor and (status['night_mode'] is None or
                                     (args.replug_after_frame and status['replug_night_mode'] is None)):
@@ -1463,6 +1514,8 @@ def main():
                         help='Replay the stock handset handshake, then send or wait for video focus')
     parser.add_argument('--gearhead-av', choices=('inactive', 'playback', 'microphone', 'both'), default='inactive',
                         help='Exercise WaveOut or WaveIn after the replayed startup')
+    parser.add_argument('--audio-route', choices=('stock-bt', 'aa-usb'),
+                        help='Set the DiskA3 preference and require the corresponding Gearhead discovery channels')
     parser.add_argument('--fps', type=int, choices=(15, 24, 30), default=15)
     parser.add_argument('--cycles', type=int, default=1, help='Repeat native USB attach, input and display release')
     parser.add_argument('--camera', action='store_true', help='Inject the OEM reverse-gear event during the first stream')
@@ -1503,6 +1556,10 @@ def main():
         parser.error('--gearhead-startup requires --stock-ui, --stream-frames and a single cycle')
     if args.gearhead_av != 'inactive' and not args.gearhead_startup:
         parser.error('--gearhead-av requires --gearhead-startup')
+    if args.audio_route and not args.gearhead_startup:
+        parser.error('--audio-route requires --gearhead-startup')
+    if args.audio_route == 'stock-bt' and args.gearhead_av != 'inactive':
+        parser.error('Stock Bluetooth discovery does not open USB audio or microphone channels')
     if args.cycles < 1 or (not args.stream_frames and (args.camera or args.restore_map or args.cycles != 1)):
         parser.error('--cycles, --camera and --restore-map require the native streaming test')
     if args.reopen and (not args.restore_map or not args.stock_ui or args.auto_preferences != 'off'):

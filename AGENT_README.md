@@ -2,6 +2,10 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-06 순정 블루투스 우선 오디오 후보
+
+`build/stock-bt-audio-candidate/`의 125개 별도 후보는 기본값 순정 블루투스 우선과 선택형 AA USB 오디오를 제공한다. DiskA3의 선택값을 다음 서비스 검색에서 읽고, BT 우선에서 USB PCM·마이크 없이 영상과 터치를 연다. 최종 화면·음성의 물리 라우팅과 BT 자동 폴백에 필요한 프로필 상태는 실기 확인 대상이다. 기존 GDI·NEON·DSP 후보와 GDI·DSP USB 해시를 확인했다. 실기 HOLD. [오디오 선택과 확인 항목](docs/testing/GD13MY_STOCK_BT_AUDIO.md)
+
 ## 2026-12-06 순정 VID1 DSP 실험 후보
 
 `--video-decoder dsp`가 순정 VID1 초기화·H.264 제출·UYVY 표시·종료를 사용한다. 13개 ARM 대역으로 호출·재생 기반 h264bsd 전환·실패 자원 격리를 검증했다. 선택형 NEON UYVY를 DirectDraw에 연결했다. 별도 125개와 USB는 `build/stock-vid1-final-candidate/`에 있다. 기존 GDI·NEON 기준의 해시를 재확인했고 복구 실패 때문에 실기 HOLD다. [후보·실행 계약·시험](docs/testing/GD13MY_VID1_EXPERIMENT.md)

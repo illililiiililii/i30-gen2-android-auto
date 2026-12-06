@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+순정 BT 우선과 선택형 AA USB 오디오를 별도 125개 후보에 적용했다. 기존 가속 후보를 보존했고 실기 HOLD다. [오디오 검증](testing/GD13MY_STOCK_BT_AUDIO.md)
+
 순정 VID1을 실제 호출하는 선택형 DSP·NEON UYVY 후보 125개를 별도로 제작했다. ARM 환경에서 호출과 폴백을 검증했다. 실기 HOLD. [실험 후보](testing/GD13MY_VID1_EXPERIMENT.md)
 
 DSP 버퍼와 DPB 종료 계약은 ARM 대역에서 검증했다. 기존 GDI·NEON 후보를 보존했고, DiskA 복구는 루트 섹터 4113 누락을 확인한 상태다. 실기 HOLD. [최신 결과](testing/GD13MY_DSP_OWNERSHIP_TFAT.md)

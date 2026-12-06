@@ -1537,6 +1537,7 @@ class Settings(Machine):
         self.handles = {}
         self.disabled = False
         self.dialog = None
+        self.audio_options = False
         self.projection_owner = None
         self.checks = {}
         self.files = set()
@@ -1575,22 +1576,28 @@ class Settings(Machine):
             self.projection_owner = owner
             return 0
         assert module == self.base and not owner and not data
-        assert struct.unpack('<H', self.cpu.mem_read(template + 8, 2))[0] == 6
+        count, = struct.unpack('<H', self.cpu.mem_read(template + 8, 2))
+        assert count in (6, 8)
+        self.audio_options = count == 8
         title = self.text(template + 22)
         assert title == 'Android Auto'
         cursor = (template + 24 + len(title.encode('utf-16-le')) + 3) & ~3
         controls = []
         labels = []
-        for _ in range(6):
+        for _ in range(count):
             style, _, _, _, _, _, control, kind, control_type = struct.unpack(
                 '<II7H', self.cpu.mem_read(cursor, 22))
             label = self.text(cursor + 22)
             labels.append(label)
             controls.append((control, kind, control_type, style & 15))
             cursor = (cursor + 26 + len(label.encode('utf-16-le')) + 3) & ~3
-        assert controls == [(1003, 0xffff, 0x80, 3), (1005, 0xffff, 0x80, 3),
-                            (1004, 0xffff, 0x82, 0), (1, 0xffff, 0x80, 1),
-                            (2, 0xffff, 0x80, 0), (1002, 0xffff, 0x80, 0)]
+        expected = [(1003, 0xffff, 0x80, 3), (1005, 0xffff, 0x80, 3)]
+        if self.audio_options:
+            expected += [(1006, 0xffff, 0x80, 9), (1007, 0xffff, 0x80, 9)]
+            assert labels[2:4] == ['순정 블루투스 우선', 'Android Auto USB 오디오']
+        expected += [(1004, 0xffff, 0x82, 0), (1, 0xffff, 0x80, 1),
+                     (2, 0xffff, 0x80, 0), (1002, 0xffff, 0x80, 0)]
+        assert controls == expected
         assert labels[:2] == ['USB 연결 시 Android Auto 자동 실행', '부팅 시 Android Auto 자동 실행']
         self.dialog = callback - self.base
         return 2
@@ -1600,11 +1607,12 @@ class Settings(Machine):
         return control
 
     def SetWindowPos(self, window, sibling, x, y, width, height, flags):
-        assert (window, sibling, x, y, width, height, flags) == (20, 0, 194, 116, 0, 0, 0x15)
+        top = 84 if self.audio_options else 116
+        assert (window, sibling, x, y, width, height, flags) == (20, 0, 194, top, 0, 0, 0x15)
         return 1
 
     def SendMessageW(self, checkbox, message, selected, reserved, *_):
-        assert checkbox in (1003, 1005) and not reserved
+        assert checkbox in (1003, 1005, 1006, 1007) and not reserved
         if message == 0xf1:
             self.checks[checkbox] = selected
             return 0
@@ -1653,6 +1661,8 @@ class Settings(Machine):
 
     def GetFileAttributesW(self, path, *_):
         name = self.text(path)
+        if name == r'\DiskA3\i30-aa-usb-audio.opt':
+            return 0x80 if name in self.files else 0xffffffff
         if name == r'\DiskA\i30-aa-safe.opt':
             return 0x80 if name in self.files else 0xffffffff
         if name.endswith(r'\NAVI\i30-aare.opt'):
@@ -1795,30 +1805,43 @@ class Settings(Machine):
     def exercise_preferences(self):
         self.start()
         assert self.dialog is not None
+        audio_defaults = {1006: 1, 1007: 0} if self.audio_options else {}
         self.run(self.dialog, (20, 0x110, 0, 0))
-        assert self.checks == {1003: 0, 1005: 0}
+        assert self.checks == {1003: 0, 1005: 0, **audio_defaults}
         self.checks[1003] = 1
         self.run(self.dialog, (20, 0x111, 1, 0))
         assert self.files == {r'\DiskA\i30auto.opt'}
         self.run(self.dialog, (20, 0x110, 0, 0))
-        assert self.checks == {1003: 1, 1005: 0}
+        assert self.checks == {1003: 1, 1005: 0, **audio_defaults}
         self.checks[1005] = 1
         self.run(self.dialog, (20, 0x111, 1, 0))
         assert self.files == {r'\DiskA\i30auto.opt', r'\DiskA\i30boot.opt'}
         self.run(self.dialog, (20, 0x110, 0, 0))
-        assert self.checks == {1003: 1, 1005: 1}
+        assert self.checks == {1003: 1, 1005: 1, **audio_defaults}
         self.checks[1003] = 0
         self.run(self.dialog, (20, 0x111, 1, 0))
         assert self.files == {r'\DiskA\i30boot.opt'}
         self.run(self.dialog, (20, 0x110, 0, 0))
-        assert self.checks == {1003: 0, 1005: 1}
+        assert self.checks == {1003: 0, 1005: 1, **audio_defaults}
         self.checks[1005] = 0
         self.run(self.dialog, (20, 0x111, 1, 0))
         assert not self.files
+        if self.audio_options:
+            self.checks.update({1006: 0, 1007: 1})
+            self.run(self.dialog, (20, 0x111, 1, 0))
+            assert self.files == {r'\DiskA3\i30-aa-usb-audio.opt'}
+            self.run(self.dialog, (20, 0x110, 0, 0))
+            assert self.checks == {1003: 0, 1005: 0, 1006: 0, 1007: 1}
+            self.checks.update(audio_defaults)
+            self.run(self.dialog, (20, 0x111, 1, 0))
+            assert not self.files
+            self.run(self.dialog, (20, 0x110, 0, 0))
+            assert self.checks == {1003: 0, 1005: 0, **audio_defaults}
         self.run(self.dialog, (20, 0x111, 1002, 0))
         assert 'No supported phone' in self.messages[-1]
         assert not self.values and self.removed == list(reversed(self.registrations))
-        return 'Both auto-run flags default off, persist independently, and clear cleanly'
+        return ('Auto-run flags and both audio routes save independently; stock Bluetooth is the default'
+                if self.audio_options else 'Both auto-run flags default off, persist independently, and clear cleanly')
 
 
 def stress_frames(fps, count=8, width=800, motion=False):

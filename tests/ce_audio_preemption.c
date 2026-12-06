@@ -4,11 +4,15 @@
 #include "../src/ce/ce_aa_projection.c"
 
 static I30Playback device;
-static unsigned releases, writes, losses, gains, acks;
+static unsigned acquires, releases, writes, losses, gains, acks, stock_focus_replies, video_gains;
 static Projection session;
 
 void OutputDebugStringW(const CE_WCHAR *text) { (void)text; }
-I30Playback *i30_playback_acquire(void) { return &device; }
+I30Playback *i30_playback_acquire(void)
+{
+    ++acquires;
+    return &device;
+}
 MMRESULT i30_playback_release(I30Playback *out)
 {
     if (out != &device)
@@ -35,6 +39,10 @@ static int record(void *context, unsigned channel, unsigned flags, const uint8_t
         ++losses;
     else if (!channel && size == 6 && data[1] == 19 && data[3] == 6 && data[5] == 0)
         ++gains;
+    else if (!channel && size == 6 && data[1] == 19 && data[3] == 3 && data[5] == 0)
+        ++stock_focus_replies;
+    else if (channel == VIDEO_CHANNEL && size == 6 && data[1] == 8 && data[3] == PROJECTED && data[5] == 1)
+        ++video_gains;
     else
         return 0;
     return 1;
@@ -47,8 +55,25 @@ int exercise(void)
     const uint8_t pcm[14] = {0};
     session.wire = &channel;
     session.window = (CE_HANDLE)1;
+    session.state = CONFIGURED;
+    session.granted_focus = NATIVE;
+    session.stock_focus_pending = 1;
+    if (!audio_focus(&session, focus, sizeof(focus)) || stock_focus_replies != 1 ||
+        acquires || session.audio_output || session.audio_focused)
+        return 7;
+    if (!offer_stock_focus(&session) || session.stock_focus_pending || session.granted_focus != PROJECTED ||
+        video_gains != 1 || !offer_stock_focus(&session) || video_gains != 1)
+        return 8;
+
     session.playback = 1;
+    session.granted_focus = NATIVE;
+    session.requested_focus = 0;
+    session.stock_focus_pending = 1;
+    if (!offer_stock_focus(&session) || !session.stock_focus_pending || video_gains != 1)
+        return 9;
     session.audio_state = STREAMING;
+    if (!offer_stock_focus(&session) || session.stock_focus_pending || video_gains != 2)
+        return 10;
     if (!audio_focus(&session, focus, sizeof(focus)) || !session.audio_focused)
         return 1;
     if (!audio_message(&session, 0, DATA, pcm, sizeof(pcm)) || session.audio_used != 4)

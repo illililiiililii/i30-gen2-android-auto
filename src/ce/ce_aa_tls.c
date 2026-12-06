@@ -4,6 +4,7 @@
 #include "bearssl.h"
 #ifdef I30_NATIVE_VIDEO
 #include "ce_aa_projection.h"
+#include "ce_startup_pref.h"
 #endif
 #ifdef I30_CE_WAVE_NATIVE
 #include "ce_wave.h"
@@ -14,7 +15,7 @@
 
 #include <string.h>
 
-#ifdef I30_CE_WAVE_CAPTURE
+#ifdef I30_NATIVE_VIDEO
 uint32_t GetFileAttributesW(const CE_WCHAR *path);
 #endif
 
@@ -1640,7 +1641,15 @@ static int discover(Session *s, const I30Link *link, void (*start_video)(void *)
         const int input = i30_projection_has_input(surface);
         int playback = 0;
         int microphone = 0;
-        int stock_focus = 0;
+        const int stock_focus = GetFileAttributesW(I30_AA_AARE_MODE) == UINT32_MAX;
+#ifdef I30_CE_WAVE_NATIVE
+        /* Discovery fixes the channel set for this session. The missing
+         * preference selects stock Bluetooth with no AAP sink or microphone. */
+        const uint32_t preference = GetFileAttributesW(I30_AA_USB_AUDIO_PREF);
+        const int usb_audio = preference != UINT32_MAX && !(preference & 0x10U);
+        OutputDebugStringW(usb_audio ? L"i30 CE audio route: Android Auto USB.\r\n" :
+                                      L"i30 CE audio route: stock Bluetooth.\r\n");
+#endif
         unsigned end = sizeof(identity);
         s->control[0] = 0;
         s->control[1] = 6;
@@ -1672,11 +1681,11 @@ static int discover(Session *s, const I30Link *link, void (*start_video)(void *)
         /* MediaSinkService, PCM media, 48 kHz / 16-bit / two channels. */
         static const uint8_t audio_channel[] = {0x0a, 18, 8, I30_PROJECTION_AUDIO_CHANNEL,
             0x1a, 14, 8, 1, 16, 3, 0x1a, 8, 8, 0x80, 0xf7, 2, 16, 16, 24, 2};
-        playback = i30_playback_query(WAVE_MAPPER) == MMSYSERR_NOERROR;
+        playback = usb_audio && i30_playback_query(WAVE_MAPPER) == MMSYSERR_NOERROR;
         if (playback) {
             memcpy(s->control + end, audio_channel, sizeof(audio_channel));
             end += sizeof(audio_channel);
-        } else {
+        } else if (usb_audio) {
             OutputDebugStringW(L"i30 CE PCM playback format is unavailable.\r\n");
         }
 #endif
@@ -1684,14 +1693,13 @@ static int discover(Session *s, const I30Link *link, void (*start_video)(void *)
         /* MediaSourceService, PCM 16 kHz / 16-bit / mono, unavailable during a call. */
         static const uint8_t mic_channel[] = {0x0a, 17, 8, I30_PROJECTION_MIC_CHANNEL,
             0x2a, 13, 8, 1, 0x12, 7, 8, 0x80, 0x7d, 16, 16, 24, 1, 24, 0};
-        microphone = i30_capture_query(WAVE_MAPPER) == MMSYSERR_NOERROR;
+        microphone = usb_audio && i30_capture_query(WAVE_MAPPER) == MMSYSERR_NOERROR;
         if (microphone) {
             memcpy(s->control + end, mic_channel, sizeof(mic_channel));
             end += sizeof(mic_channel);
-        } else {
+        } else if (usb_audio) {
             OutputDebugStringW(L"i30 CE PCM microphone format is unavailable.\r\n");
         }
-        stock_focus = playback && microphone && GetFileAttributesW(I30_AA_AARE_MODE) == 0xffffffffU;
 #endif
         if (!secure_write(s, link, 0, 0, s->control, end)) {
 #if I30_AA_DIAGNOSTICS

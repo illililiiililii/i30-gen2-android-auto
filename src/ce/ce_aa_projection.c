@@ -72,6 +72,7 @@ typedef struct Projection {
     enum VideoState state;
     uint32_t session;
     unsigned requested_focus, granted_focus;
+    int stock_focus_pending;
     int rendered;
     int input, input_open, input_bound, touch_enabled, pointer_down;
 #ifdef I30_CE_WAVE_NATIVE
@@ -91,7 +92,6 @@ typedef struct Projection {
 #endif
 #ifdef I30_CE_WAVE_CAPTURE
     int microphone, mic_active, mic_pending;
-    int stock_focus_pending;
     enum VideoState mic_state;
     uint32_t mic_session;
     uint64_t mic_stamp;
@@ -425,12 +425,15 @@ static int update_focus(const I30SecureChannel *wire, Projection *video, unsigne
     return 1;
 }
 
-#ifdef I30_CE_WAVE_CAPTURE
 static int offer_stock_focus(Projection *video)
 {
-    if (!video->stock_focus_pending || video->state != CONFIGURED || video->audio_state < CONFIGURED ||
+    if (!video->stock_focus_pending || video->state != CONFIGURED ||
         i30_projection_surface() != video->window)
         return 1;
+#ifdef I30_CE_WAVE_NATIVE
+    if (video->playback && video->audio_state < CONFIGURED)
+        return 1;
+#endif
     video->stock_focus_pending = 0;
     video->requested_focus = PROJECTED;
     if (!update_focus(video->wire, video, 1))
@@ -441,7 +444,6 @@ static int offer_stock_focus(Projection *video)
 #endif
     return 1;
 }
-#endif
 
 static uint8_t *put_varint(uint8_t *out, uint64_t value)
 {
@@ -889,10 +891,10 @@ static int poll_projection(void *context)
         return 0;
 #endif
 #ifdef I30_CE_WAVE_CAPTURE
-    if (!offer_stock_focus(video) || !pump_microphone(video))
+    if (!pump_microphone(video))
         return 0;
 #endif
-    return poll_touch(video);
+    return offer_stock_focus(video) && poll_touch(video);
 }
 
 static int control(const I30SecureChannel *wire, Projection *video, unsigned code,
@@ -1021,9 +1023,7 @@ static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
     case FOCUS: {
         if (!(present & 2))
             return 0;
-#ifdef I30_CE_WAVE_CAPTURE
         video->stock_focus_pending = 0;
-#endif
         video->requested_focus = (two == PROJECTED || two == PROJECTED_NO_INPUT) ? two : NATIVE;
         return update_focus(wire, video, 0);
     }
@@ -1038,7 +1038,7 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
     const unsigned capacity = I30_VIDEO_INPUT_LIMIT + 10U;
     uint8_t *video_buffer = LocalAlloc(0, capacity);
     Projection video = { .wire = wire, .window = window, .state = ADVERTISED, .granted_focus = NATIVE,
-                         .input = input, .last_tick = GetTickCount() };
+                         .stock_focus_pending = stock_focus, .input = input, .last_tick = GetTickCount() };
     int graceful = 0;
     unsigned exit_reason = 0;
 #ifdef I30_CE_WAVE_NATIVE
@@ -1048,10 +1048,8 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
 #endif
 #ifdef I30_CE_WAVE_CAPTURE
     video.microphone = microphone;
-    video.stock_focus_pending = stock_focus;
 #else
     (void)microphone;
-    (void)stock_focus;
 #endif
     if (!video_buffer)
         return 0;
@@ -1060,10 +1058,11 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
     OutputDebugStringW(L"I30_AA_DIAG event=projection_receive_loop_started\r\n");
     debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
 #endif
-    while (update_focus(wire, &video, 1) && poll_touch(&video)) {
+    while (update_focus(wire, &video, 1) && offer_stock_focus(&video) && poll_touch(&video)) {
         unsigned channel, flags, code;
         uint8_t *message;
-        I30ReadPoll poll = video.requested_focus ? poll_projection : (video.input_bound ? poll_touch : 0);
+        I30ReadPoll poll = video.requested_focus || video.stock_focus_pending ? poll_projection :
+                           (video.input_bound ? poll_touch : 0);
 #ifdef I30_CE_WAVE_NATIVE
         if (video.audio_focused || video.requested_focus) {
             if (!yield_preempted_audio(&video))
@@ -1076,11 +1075,8 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
             poll = poll_projection;
 #endif
 #ifdef I30_CE_WAVE_CAPTURE
-        if (video.mic_active || video.stock_focus_pending) {
-            if (!offer_stock_focus(&video))
-                break;
+        if (video.mic_active)
             poll = poll_projection;
-        }
 #endif
         int size = wire->receive(wire->context, &channel, &flags, video_buffer, capacity, &message, poll, &video);
         if (size < 2) {
