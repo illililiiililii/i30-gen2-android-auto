@@ -59,9 +59,23 @@ def derive(source, archive):
 def verify_inventory(source, archive, metadata):
     """Check both OEM inventories against the virtual overlay, including the shared map volumes."""
     version = metadata['i30_2013.ver'].decode('ascii').splitlines()
+    official_version = (source / 'i30_2013.ver').read_text(encoding='ascii').splitlines()
+    rows = [line.split('|') for line in version[1:]]
+    official_rows = [line.split('|') for line in official_version[1:]]
+    if (version[:1] != official_version[:1] or any(len(row) != 6 for row in rows)
+            or [row[:3] + row[5:] for row in rows] != [row[:3] + row[5:] for row in official_rows]):
+        raise ValueError('Version inventory entries do not match the original .061 list')
+
+    header, body = metadata['install.crc'].split(b'\n', 1)
+    if crc32(body) != int(header, 16):
+        raise ValueError('Invalid install.crc body checksum')
+    model_rows = [line.split('\t') for line in body.decode('ascii').splitlines()]
+    original_manifest = (source / 'GD13MY' / 'install.crc').read_text(encoding='ascii').splitlines()[1:]
+    if [row[0] for row in model_rows] != [line.split('\t', 1)[0] for line in original_manifest]:
+        raise ValueError('Model inventory entries do not match the original .061 list')
+
     block_checks = {}
-    for record in version[1:]:
-        location, name, _, crc, size, _ = record.split('|')
+    for location, name, _, crc, size, _ in rows:
         parts = location.split('\\')
         path = source.joinpath(*parts[1:], name)
         is_model = parts[1:] == ['GD13MY']
@@ -79,11 +93,7 @@ def verify_inventory(source, archive, metadata):
         if length != int(size) or checksum != int(crc) % 2**32:
             raise ValueError(f'Version inventory mismatch: {path}')
         block_checks[path.resolve()] = length, blocks
-    header, body = metadata['install.crc'].split(b'\n', 1)
-    if crc32(body) != int(header, 16):
-        raise ValueError('Invalid install.crc body checksum')
-    for record in body.decode('ascii').splitlines():
-        name, size, *crcs = record.split('\t')
+    for name, size, *crcs in model_rows:
         if block_checks[(source / 'GD13MY' / name).resolve()] != (int(size), [int(c, 16) for c in crcs if c]):
             raise ValueError(f'Model inventory mismatch: {name}')
     if hashlib.md5((source / 'install.exe').read_bytes()).digest() != (source / 'install.md5').read_bytes():

@@ -31,7 +31,22 @@ class BenchMetadataTests(unittest.TestCase):
                 signed = unsigned - 2**32 if unsigned >= 2**31 else unsigned
                 version.append(b'i30_2013\\GD13MY|%s|1|%d|%d|1' % (name, signed, len(data)))
             metadata = {'install.crc': manifest, 'i30_2013.ver': b'\n'.join(version)}
+            (source / 'i30_2013.ver').write_bytes(metadata['i30_2013.ver'])
+            (model / 'install.crc').write_bytes(manifest)
             verify_inventory(source, candidate, metadata)
+            for changed in (version[:-1], version + [version[1]]):
+                with self.assertRaisesRegex(ValueError, 'Version inventory entries'):
+                    verify_inventory(source, candidate, dict(metadata, **{'i30_2013.ver': b'\n'.join(changed)}))
+            reduced_body = body.split(b'\r\n', 1)[0] + b'\r\n'
+            reduced_manifest = b'%08x\r\n' % crc32(reduced_body) + reduced_body
+            reduced_row = version[-1].split(b'|')
+            reduced_crc = crc32(reduced_manifest)
+            if reduced_crc >= 2**31:
+                reduced_crc -= 2**32
+            reduced_row[3:5] = str(reduced_crc).encode(), str(len(reduced_manifest)).encode()
+            reduced_version = b'\n'.join([*version[:-1], b'|'.join(reduced_row)])
+            with self.assertRaisesRegex(ValueError, 'Model inventory entries'):
+                verify_inventory(source, candidate, {'install.crc': reduced_manifest, 'i30_2013.ver': reduced_version})
             (source / 'install.md5').write_bytes(bytes(16))
             with self.assertRaisesRegex(ValueError, 'Installer MD5'):
                 verify_inventory(source, candidate, metadata)
