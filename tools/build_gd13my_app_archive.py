@@ -4,6 +4,7 @@ import argparse
 from hashlib import md5, sha256
 import json
 from pathlib import Path
+import ssl
 import struct
 import zlib
 
@@ -47,7 +48,7 @@ def stock_members(header, payload):
 
 
 def repack(header, payload, patch_dir, launcher, *, usb_client=None, startup_patch=None,
-           native_projection=None, stock_display=None, ddraw_provider=None):
+           native_projection=None, stock_display=None, ddraw_provider=None, client_identity=None):
     stock_files = stock_members(header, payload)
     if (native_projection is None) != (stock_display is None) or native_projection is not None and usb_client is None:
         raise ValueError('Native projection requires both the USB driver and the OEM display patches')
@@ -61,6 +62,14 @@ def repack(header, payload, patch_dir, launcher, *, usb_client=None, startup_pat
         additions[NATIVE_PROJECTION_PATH] = native_projection
     if ddraw_provider is not None:
         additions[DDRAW_PATH] = ddraw_provider
+    if client_identity is not None:
+        if usb_client is None:
+            raise ValueError('A head-unit identity requires the native USB client')
+        names = ('i30-aare-client.pem', 'i30-aare-client-key.pem')
+        cert, key = (client_identity / name for name in names)
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_cert_chain(cert, key, password=b'')
+        for name, path in zip(names, (cert, key)):
+            additions[NAVI_PATH + name] = path.read_bytes()
     for name in STOCK_HASHES:
         verify_stock(name, stock_files['/Application/NAVI/' + name])
     if startup_patch is not None:
@@ -161,6 +170,8 @@ def main():
     parser.add_argument('--stock-display', type=Path)
     parser.add_argument('--stock', type=Path, default=SOURCE, help='Directory holding the audited .061 APP pair')
     parser.add_argument('--ddraw-provider', type=Path, help='Audited CE6 DirectDraw output DLL')
+    parser.add_argument('--client-identity', type=Path,
+                        help='Include the local head-unit PEM pair in the private bench APP')
     args = parser.parse_args()
     output = validate_output_scope(args.output)
     header, payload = ((args.stock / name).read_bytes() for name in ARCHIVE_NAMES)
@@ -176,7 +187,7 @@ def main():
     rebuilt = repack(header, payload, args.patch_dir, read_ce_app(args.launcher), usb_client=driver,
                      startup_patch=startup,
                      native_projection=read_ce_app(args.native_projection, dll=True) if args.native_projection else None,
-                     stock_display=args.stock_display, ddraw_provider=provider)
+                     stock_display=args.stock_display, ddraw_provider=provider, client_identity=args.client_identity)
     output.mkdir(parents=True, exist_ok=False)
     for name, content in zip(ARCHIVE_NAMES, rebuilt):
         (output / name).write_bytes(content)
@@ -196,6 +207,8 @@ def main():
         report['changed_stock_files'].extend(AV_PATH + name for name in DISPLAY_HASHES)
     if args.ddraw_provider:
         report['ddraw_provider'] = DDRAW_PATH
+    if args.client_identity:
+        report['contains_client_private_key'] = True
     (output / 'scope.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps(report, indent=2))
 

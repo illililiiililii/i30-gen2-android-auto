@@ -1147,6 +1147,21 @@ def verify(args):
     with (TemporaryDirectory(prefix='gd13my-virtual-phone-', dir=args.output.parent) as staging,
           test_identity(args.openssl) as (cert, key, ctx)):
         staging = Path(staging)
+        client_cert, client_key = cert, key
+        if args.client_identity:
+            client_cert = args.client_identity / 'i30-aare-client.pem'
+            client_key = args.client_identity / 'i30-aare-client-key.pem'
+            first_cert, end_marker, _ = client_cert.read_text(encoding='ascii').partition('-----END CERTIFICATE-----')
+            leaf_pem = first_cert + end_marker
+            expected_leaf = ssl.PEM_cert_to_DER_cert(leaf_pem)
+            # Enroll the exact client leaf on the simulated phone. The guest
+            # continues to authenticate the independent test phone CA and pin.
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+            ctx.verify_mode = ssl.CERT_REQUIRED
+            ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+            ctx.load_verify_locations(cadata=leaf_pem)
+            ctx.load_cert_chain(cert, key)
         patch = staging / 'virtual-phone.img'
         shutil.copyfile(args.image, patch)
         native_navigation = args.native_menu or args.native_auto
@@ -1161,11 +1176,8 @@ def verify(args):
                 if name != 'i30ddraw.dll' or files.exists(navi + name):
                     files.remove(navi + name)
                 files.writebytes(navi + name, data)
-            # The virtual phone owns a short-lived test CA. Populate the AARE
-            # credential names in this disposable image copy so its client
-            # certificate matches the temporary server identity below. Remove
-            # the image copies first because rewriting an existing compacted
-            # FAT chain can hit stale FREE_CLUSTER entries.
+            # Replacing an existing compacted FAT chain in place can hit stale
+            # FREE_CLUSTER entries. Remove each old file before writing its replacement.
             aare_names = ('i30-aare.opt', 'i30-aare-ca.pem', 'i30-aare-client.pem',
                           'i30-aare-client-key.pem', 'i30-aare-peer-sha256.txt')
             for name in aare_names:
@@ -1185,8 +1197,8 @@ def verify(args):
                     if args.auto_preferences in (option, 'both'):
                         files.writebytes(path, b'1\n')
             files.writebytes(navi + 'i30-aare-ca.pem', cert.read_bytes())
-            files.writebytes(navi + 'i30-aare-client.pem', cert.read_bytes())
-            files.writebytes(navi + 'i30-aare-client-key.pem', key.read_bytes())
+            files.writebytes(navi + 'i30-aare-client.pem', client_cert.read_bytes())
+            files.writebytes(navi + 'i30-aare-client-key.pem', client_key.read_bytes())
             cert_der = ssl.PEM_cert_to_DER_cert(cert.read_text(encoding='ascii'))
             files.writebytes(navi + 'i30-aare-peer-sha256.txt',
                              sha256(cert_der).hexdigest().encode('ascii') + b'\r\n')
@@ -1258,6 +1270,10 @@ def verify(args):
             if args.ce_ddraw_provider:
                 status['ddraw_overlay_sample'] = run.ddraw_sample
                 status['ddraw_presented'] = b'i30 CE DirectDraw UYVY output presented.' in run.uart.output
+            if args.client_identity:
+                presented = phone.tls.tls.getpeercert(binary_form=True) if phone.tls.ready else None
+                status['client_leaf_sha256'] = sha256(presented).hexdigest() if presented else None
+                status['selected_client_verified'] = presented == expected_leaf
             if args.host_filetime:
                 status['host_filetime_api_hit'] = bool(utc_calls)
             if args.expect_night_sensor:
@@ -1330,6 +1346,8 @@ def verify(args):
                                           waveout_queued=b'event=first_pcm_playback_queued' in run.uart.output)
     (args.output / 'virtual-phone.json').write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(status, indent=2))
+    if args.client_identity and not args.startup_fault and not status['selected_client_verified']:
+        return False
     if args.startup_fault:
         return (status['stock_navigation'] and status['stock_menu'] and status['observed_after_tap'] and
                 not status['usb_listener_started'] and not status['native_z_order'] and
@@ -1398,6 +1416,8 @@ def main():
     parser.add_argument('--image', type=Path, required=True)
     parser.add_argument('--manifest', type=Path, required=True)
     parser.add_argument('--ce-build', type=Path, help='Overlay a ROM-audited build on the disposable test copy')
+    parser.add_argument('--client-identity', type=Path,
+                        help='Directory with i30-aare-client.pem and i30-aare-client-key.pem for the disposable guest')
     parser.add_argument('--ce-ddraw-provider', type=Path, help='Add the audited SDK provider to the disposable image')
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--rom', type=Path, default=kernel.ROM_PATH)

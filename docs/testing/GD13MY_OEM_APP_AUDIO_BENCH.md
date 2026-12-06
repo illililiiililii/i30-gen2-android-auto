@@ -6,6 +6,8 @@
 
 ## 설치 후보와 무결성
 
+사용자가 지정한 헤드유닛 인증서를 포함하는 최신 **로컬 125개 후보**는 `build/oem-app-client-identity/app-only/`에 있다. 같은 상위 폴더의 `bench-metadata/`에는 이 후보 전용 매니페스트가 있다. 아래 123개 기준 후보와 123개 멤버의 경로·크기·SHA-256이 모두 같으며 NAVI 디렉터리에 클라이언트 인증서와 키 두 파일을 추가했다. 125개 후보의 APP.hdr SHA-256은 `3a5bb873e3cd50f5d2715369ca0fdb4cfcf1313bfecaa517bd55fa0675563a5d`, APP.spd.000은 `a25547cd4e4093d3cbdb15fb1624e9eca7a58545d5243ee35df5e581d6f3bd88`이다. 전체 CRC 인벤토리·APP 청크 MD5, 순정 ARM에서 헤더와 볼륨 승인·손상 볼륨 거부, INI의 APP 단독 선택을 확인했다. 전체 순정 USB 실행 로그는 123개 기준 후보를 대상으로 한다.
+
 - 기준은 `bbb2e6d`의 `experiment/internal-temp-stability`다. 중단됐다고 알려진 MICOM 버전 응답과 순정 설치기 실행 결과는 이미 커밋돼 있었다.
 - 이전 후보와 순정 APP 복원 쌍은 각각 `build/oem-app-candidate-20261206/app-only/`와 `build/oem-app-candidate-20261206/stock-app-restore/`에 있다. 새 벤치 후보는 `build/oem-app-audio-final/app-only/`, 설치 메타데이터는 같은 상위 폴더의 `bench-metadata/`다. 복원 쌍은 순정 APP 파일 119개와 일치한다. 외부 복구에 필요한 전체 순정 배포 세트는 `D:/i30_2013`이다.
 - **VERIFIED, 파일 대조.** 새 후보 123개에서 순정 대비 교체한 파일은 GDdNavi.exe, nfdNaviGui_lit.gcf, LibSystem.dll, LibVideo.dll이다. 추가한 파일은 i30aa.exe, i30nav.dll, i30usb.dll, i30ddraw.dll이다. 이전 후보 대비 바뀐 멤버는 i30usb.dll 하나다. 디코더는 스칼라 h264bsd이고 DirectDraw UYVY와 GDI 폴백을 유지했다. DSP·NEON 실험은 꺼져 있다.
@@ -17,7 +19,15 @@
 
 **VERIFIED, 후보 전체 매체로 순정 WinCE 실행.** 순정 USB 이미지의 폐기용 사본에서 APP 쌍, install.ini, install.crc, i30_2013.ver만 교체했다. `build/oem-app-audio-final/guest.json`에서 순정 UI의 동일 버전 승인, Temp 설치기 실행과 MICOM 버전 조회 뒤, 후보 매니페스트 본문 승인(0x1f694), 목록 파싱 성공(0x1f74c), 파일 순회(0x1f780), 개별 CRC 일치(0x1e5e8)를 관측했다. 최초 CRC 일치는 길이 368바이트인 ACC 헤더에 해당한다. 570초 실행 마지막 1 MiB 읽기 LBA 1714382는 COMMON/MAP.spd.000 오프셋 870,318,080이며 원본과 바이트가 일치했다. MAP 설치 플래그가 0이어도 이 전체 매니페스트의 지도 파일을 검증한다. APP, 지도, 설정 파티션 RAM 오버레이 섹터 수는 각각 0, 0, 4700이었다. 이 시험에서는 설정 파티션에만 RAM 쓰기를 허용했다. 64 MHz 예비 시험은 터치 보정 화면에서 끝났고 이전 성공 로그와 같은 4.5 MHz 조건에서 UI 재생에 성공했다.
 
-## 후보 SHA-256
+**VERIFIED, 순정 APP 디스패치의 호출 순서.** APP 생성자 0x1b4e0은 0x49d34 가상 함수 테이블을 설치한다. 공통 처리 함수의 0x181b4는 테이블 +8의 0x143b0(포맷 판단)을 호출한다. 성공 시 0x181c4의 분할 파일 처리 뒤 0x181dc가 테이블 +0x0c의 0x1a010을 호출한다. 이 함수는 헤더 +0x100의 디렉터리 수와 +0x120에서 시작하는 레코드를 따라 테이블 +0x10의 0x21b84로 전달한다. 포맷 판단이 멤버 처리보다 앞선다는 정적 근거다. 실제 매체의 flush 경계와 중단 후 원자성은 미확인이다.
+
+**VERIFIED, 123개 후보의 재시작 전 전체 검증 완료.** 동일 .061 조합, 위 전체 후보 USB, 모든 내부 쓰기를 RAM으로 수용한 `transaction.json`에서 순정 설치기가 전체 파일 루프를 완료했다(0x1f79c, 205444924틱). 이어 0x204cc에 진입했고 LCD에 ‘업그레이드 준비 완료 / 리셋후 업그레이드가 계속 됩니다’가 표시됐다. 순정 오류 분기 0x217d8와 파일 CRC 거부는 기록되지 않았다. 이 상태와 체크포인트를 확인한 뒤 호스트 모니터를 종료하고 RAM 섹터를 보존했다. 직렬 로그는 4 MiB에서 잘렸으며 마지막 판정은 네이티브 체크포인트, LCD, 저장소 대조에 근거한다.
+
+**VERIFIED, 실제 게스트 쓰기 대조.** `transaction/partition-audit.json`의 RAM 쓰기 40,799건 중 APP은 고유 4섹터, 지도는 0섹터, 설정은 10,866섹터였다. 파티션 밖 기록은 없었다. APP의 119개 기존 파일은 크기·내용이 유지됐고 /install.a가 추가됐다. 초기 설정 파티션의 파일 수는 0이었으며 보정·내비·BT·진단 등을 포함해 18개가 생겼다. 실제 사용자의 기존 설정 보존이나 재부팅 후 쓰기 범위는 여기서 판정할 수 없다. 이 관측은 재시작 전 준비 단계까지의 동일 버전 수용을 입증한다.
+
+**VERIFIED, 준비 상태에서의 일반 재부팅.** 준비 완료 시점의 RAM 쓰기를 폐기용 이미지 사본에 반영하고 같은 USB로 200초간 일반 부팅했다. 순정 SysMag가 `\DiskA\install.a exist`를 기록했고, UComH_New.up 파일을 찾지 못한 뒤 UComH_New.EXE를 실행했다. 이후 CStateSystemFault 타이머가 반복됐다. MICOM 지시로 진입하는 업데이트 부팅 모드는 재현하지 못했다. 재시작 이후 APP 교체 완료와 외부 복구 가능성은 **UNKNOWN**이다. 근거는 `build/oem-app-audio-final/ordinary-reboot.json`과 `ordinary-reboot/boot.serial.log`다.
+
+## 기준 후보 123개 SHA-256
 
 | 멤버 또는 파일 | 바이트 | SHA-256 |
 |---|---:|---|
@@ -45,6 +55,10 @@
 **UNKNOWN, 일반 실폰 인증.** 이전 진단 이미지의 첫 화면과 현재 정책을 구분해야 한다. aa35886 계열 실폰 로그에서 이전 진단 프로필은 첫 화면을 표시했다. 핀 검증 후보는 BearSSL 오류 62로 중단됐다. 현재 123개 APP에는 생산 TLS 경로가 읽는 등록 CA와 단말 자격 자료가 포함되지 않는다. `ce_aa_tls.c`는 신뢰 자료가 없으면 I30_AUTH_CONFIG로 반환한다. 승인된 기존 등록 경로와 정상 폰에서의 상호 인증·서비스 탐색·첫 화면을 검증해야 한다. 가상폰은 일회용 이미지와 시험 인증서를 사용했다.
 
 독립 GDI 폴백 시험 `build/oem-audio-yield/virtual-phone-r4-gdi/`은 같은 CE 빌드에서 DirectDraw 공급자를 생략하고 USB 클록 12 MHz를 사용했다. 게스트의 GDI 전환 로그, PCM 큐와 재시작 ACK, 14프레임, 후방카메라 선점·복귀와 지도 복귀를 확인했다. 공급자를 포함한 시험에서는 VID2, stride 1600과 UYVY 표시를 관측했다.
+
+**VERIFIED, 지정 클라이언트 신원.** 사용자가 지정한 main 커밋 `d5ba7b3e`의 cert.pem과 privkey.pem을 CE 런타임이 읽는 이름으로 준비했다. 인증서 주체는 Google-Android-Reference, 발급자는 Google Automotive Link이며 리프 SHA-256은 `e323cc6dd52d1f2a280360a0e92efa04ab3664dd68fab3dd187f03d663feed6d`다. 최종 CE 바이너리의 ARM TLS 시험에서 이 리프를 등록한 가상 상대편이 인증서와 개인키 소유 증명을 검증했고 TLS 1.2 ECDHE-RSA-AES128-GCM-SHA256, 서비스 탐색과 정상 종료를 관측했다. 다른 휴대폰 핀은 ACCESS_DENIED로 거부됐다. **UNKNOWN, 실폰.** 반대 방향의 휴대폰 CA·핀과 실제 휴대폰의 헤드유닛 인증서 수용은 별도로 검증해야 한다. 지정한 클라이언트 쌍은 확보됐으며 가상폰용 CA·핀은 125개 APP에 넣지 않았다. [사용자가 지정한 클라이언트 자료](https://github.com/illililiiililii/i30-gen2-android-auto/tree/d5ba7b3eaed7811941fefdce9983a748c3a8133e/build/local-tls-fixtures)
+
+**VERIFIED, 지정 키 쌍을 사용한 순정 WinCE 게스트.** 가상폰이 실제 수신한 리프 SHA-256은 위 값과 일치했다. GDI·12 MHz 가상 USB 조건에서 서비스 탐색, 14프레임 ACK, 터치, PCM 재생과 스트림 재시작, 후진 시 화면 선점·터치 억제·해제 후 복귀, 종료 시 순정 UI 복원을 모두 통과했다. DirectDraw·64 MHz 조건에서도 동일 리프 인증, UYVY 표시, 12프레임 ACK, 터치 피드백과 PCM 재시작을 확인했지만, 가상 후진 요청 후 10 게스트 초 안에 네이티브 포커스 응답을 받지 못했고 순정 UI 복원은 확인하지 못했다. 이전 임시 인증서 DirectDraw 통과 이력과 결과가 달라 이 모드의 선점 신뢰도는 미확인이다. 두 실행 사이에는 표시 경로와 가상 USB 클럭 차이가 있어 원인을 특정할 수 없다. 첫 시도는 터치 보정 화면에서 끝났다. 실행 결과는 `build/oem-app-client-identity/identity-gdi/virtual-phone.json`과 `virtual-phone/virtual-phone.json`에 있다.
 
 ## 중단과 복구
 
