@@ -8,6 +8,7 @@ import shutil
 from struct import unpack_from
 from tempfile import TemporaryDirectory
 from threading import Event
+from time import monotonic
 
 from pyfatfs.PyFatFS import PyFatFS
 from unicorn import UC_HOOK_CODE
@@ -33,13 +34,49 @@ class IgnoreViewerMessages:
 
 
 class OemMediaRun(WindowedRun):
-    def __init__(self, image, card, usb, frame, *, attach_marker):
+    def __init__(self, image, card, usb, frame, *, attach_marker, ui_control, assist_navigation):
         super().__init__(image, card, IgnoreViewerMessages(), SimpleQueue(), Event(), Event(),
-                         frame, display_mode=2, auto_calibrate=True, boot_trace=True, musb=usb.controller)
+                         frame, display_mode=2, auto_calibrate=True, boot_trace=True, musb=usb.controller,
+                         live_png=ui_control is not None, assist_navi_start=assist_navigation)
         self.usb = usb
         self.attach_marker = attach_marker
         self.usb_ready_ticks = None
         self.usb_attached_ticks = None
+        self.ui_control = ui_control
+        self.ui_commands = []
+        self.next_control_poll = 0
+
+    def save_lcd_snapshot(self):
+        from gd13my_display import scanout_png
+
+        live = self.output.with_suffix('.live.png')
+        staging = live.with_suffix('.tmp')
+        staging.write_bytes(scanout_png(*self.last_frame_size, self.last_frame))
+        staging.replace(live)
+
+    def service_panel(self):
+        if self.ui_control is None or monotonic() < self.next_control_poll:
+            return False
+        self.next_control_poll = monotonic() + 0.25
+        if not self.ui_control.is_file():
+            return False
+        commands = self.ui_control.read_text(encoding='utf-8-sig').splitlines()
+        if len(commands) <= len(self.ui_commands):
+            return False
+        command = commands[len(self.ui_commands)].split()
+        if command == ['menu']:
+            self.menu_button.set()
+        elif len(command) == 3 and command[0] == 'tap':
+            x, y = map(int, command[1:])
+            if not (0 <= x < 800 and 0 <= y < 480):
+                raise ValueError('Tap is outside the 800x480 virtual LCD')
+            for _ in range(12):
+                self.pointer.put((x, y, True))
+            self.pointer.put((x, y, False))
+        else:
+            raise ValueError('Expected menu or tap X Y in the UI control file')
+        self.ui_commands.append({'command': command, 'ticks': self.clock_ticks()})
+        return True
 
     def poll_devices(self, cpu):
         super().poll_devices(cpu)
@@ -155,6 +192,10 @@ def main():
     parser.add_argument('--trace-installer', type=Path, help='Trace selected native instructions using the original install.exe')
     parser.add_argument('--trace-ucomh', action='store_true', help='Observe stock system manager update and registration')
     parser.add_argument('--calibrate', action='store_true', help='Replay stock touchscreen calibration through virtual input')
+    parser.add_argument('--ui-control', type=Path, help='Read append-only menu or tap X Y commands and save live LCD frames')
+    parser.add_argument('--assist-navigation', action='store_true',
+                        help='Use the existing .061 navigation boot assist before exercising the OEM UI')
+    parser.add_argument('--software-gl-app', type=Path, help='Use the existing WinCE GLES model for the stock navigation PE')
     attach_arg = parser.add_mutually_exclusive_group()
     attach_arg.add_argument('--attach-after-calibration', dest='attach_marker', action='store_const',
                             const='Calib file write BuffLen',
@@ -175,6 +216,8 @@ def main():
         parser.error('--calibrate requires --frame for its serial log and final screen')
     if args.attach_marker and not args.calibrate:
         parser.error('Delayed attachment requires --calibrate')
+    if (args.ui_control or args.assist_navigation or args.software_gl_app) and not (args.calibrate and args.stock_launcher):
+        parser.error('UI control and navigation boot assist require --calibrate and --stock-launcher')
     if not args.stock_launcher and args.compiler is None:
         parser.error('--compiler is required for the isolated launch probe')
     emulate_gd13my.VIRTUAL_CPU_UNITS_PER_SECOND = round(args.boot_clock_mhz * 1_000_000)
@@ -217,7 +260,8 @@ def main():
             image = ROM_PATH.read_bytes()
             if args.calibrate:
                 run = OemMediaRun(image, card, usb, args.frame,
-                                  attach_marker=args.attach_marker.encode() if args.attach_marker else None)
+                                  attach_marker=args.attach_marker.encode() if args.attach_marker else None,
+                                  ui_control=args.ui_control, assist_navigation=args.assist_navigation)
             else:
                 run = KernelRun(image, 'gd13my', 'boot', card=card, guest_exceptions=True,
                                 virtual_timer=True, timer_irq=True, boot_trace=True, musb=usb.controller,
@@ -226,15 +270,35 @@ def main():
                 usb.attach_on_stock_startup(run.cpu)
             installer_trace = trace_oem_installer(run, args.trace_installer) if args.trace_installer else None
             ucomh_trace = trace_oem_ucomh(run, args.disk) if args.trace_ucomh else None
-            report = run.run_window(args.seconds) if args.calibrate else run.run(instructions=0, seconds=args.seconds)
+            renderer = None
+            if args.software_gl_app:
+                from gd13my_software_gl import GuestGL
+
+                renderer = run.stock_renderer = GuestGL(run, args.software_gl_app)
+            navi_trace = None
+            if args.ui_control:
+                with PyFatFS(str(args.disk), offset=PARTITION_OFFSET, read_only=True) as fs:
+                    navi_trace = trace_native_checkpoints(run, fs.readbytes('/Application/Navi/GDdNavi.exe'), (
+                        ('prepare_update_event', 0xe2454, None),
+                        ('confirm_update_event', 0xe24d8, None),
+                    ))
+            try:
+                report = run.run_window(args.seconds) if args.calibrate else run.run(instructions=0, seconds=args.seconds)
+            finally:
+                if renderer is not None:
+                    renderer.close()
             if installer_trace is not None:
                 report['native_installer'] = installer_trace
             if ucomh_trace is not None:
                 report['native_ucomh'] = ucomh_trace
+            if navi_trace is not None:
+                report['native_navigation'] = navi_trace
             if args.calibrate:
                 report['calibration_contacts'] = sorted(run.calibration_points)
                 report['usb_attached_ticks'] = run.usb_attached_ticks
                 report['usb_attach_marker'] = args.attach_marker
+                report['ui_commands'] = run.ui_commands
+                report['touch_samples_consumed'] = run.touch.consumed
             if args.frame:
                 report['frame'] = run.capture_frame(args.frame)
             for partition in partitions:

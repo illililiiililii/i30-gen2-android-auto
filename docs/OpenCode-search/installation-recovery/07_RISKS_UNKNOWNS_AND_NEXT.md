@@ -267,3 +267,9 @@
 - **VERIFIED (순정 ARM, stdio 대역)** — verify_gd13my_oem_gate.py의 --installed-model은 순정 0x1982c 모델 파일 파서 및 0x1d71c 비교 함수를 실행한다. 설치본과 배포 세 모델 파일에 대해 fopen, fgets, strchr, fclose와 로그 출력만 대역으로 연결했다. 순정 비교 결과는 GD13MY 1, GD 및 GD14MY 0이다. 시험은 모델 검사 플래그를 활성화한 비교 진입점에 한정한다. 같은 변종의 SW 버전 재설치를 판정하는 경로는 미확인이다. 추출한 순정 APP 실행 파일과 DLL에서는 i30_2013.ver 및 i30_2013 고정 ASCII/UTF-16LE 문자열을 찾지 못했다. 이는 문자열 검색 범위이며 동적 경로와 외부 배포 도구의 소비 여부는 미확인이다.
 - **UNKNOWN** — 실제 0x60/0x61과 0xd4/0x62 App 이벤트의 송신 프로그램, OEM UI 승인, 설치기 전체 모델·버전 검사, 동일 버전, 실제 CRC·MD5 순서 및 설치 전후 보호와 무결성. 순정 App 이벤트 송신 경로를 재현한 뒤 Temp 설치기 시작과 e4 등록부터 확인한다. 해당 이벤트나 등록 성공값을 주입한 결과는 순정 흐름의 근거로 사용하지 않는다.
 - **HOLD** — 최신 실행에서 MMC 쓰기 완료 760건과 오버레이 LBA 252개는 RAM에 허용한 설정 파티션 DiskA3에 속한다. APP과 지도에는 오버레이가 없었다. 이 결과에서 설치기의 실제 쓰기 범위를 판단할 수 없다. APP 전용 매니페스트 수용과 외부 복구는 검증되지 않았다. OpenCode의 로컬 보고서 01–09가 기존 기준이다. 이 경로에 추가 보고서는 없었다.
+
+## 2026-12-06 순정 업데이트 UI 송신 경로
+
+- **VERIFIED (순정 정적 분석)** — GDdNavi.exe의 내부 명령 0x05000000 분기 VA 0xe243c–0xe24a8은 장치 0x60·기능 0x61을 만들고, 인수 1은 USB 준비 값 1로 직렬화한다. 같은 디스패처의 명령 0x05000003 분기 0xe24ac–0xe24ec는 장치 0xd4·기능 0x62 및 전달된 선택 값을 직렬화한다. 양쪽 모두 0xe28f8에서 순정 COREDLL SendMessageW(ordinal 868)로 WM_COPYDATA를 보낸다. LibSystem.dll에도 같은 규약의 lSystemRequestUpgrade 및 lSystemSendUserChoice 래퍼가 있다. 이번 순정 내비 송신 경로는 GDdNavi 자체 명령에서 확인했다.
+- **VERIFIED (WinCE 화면·로그)** — 기존 순정 GDdNavi를 게스트에서 실행하고 가상 터치로 주행 주의 화면의 동의 버튼을 눌렀다. SysMag가 BUTTON_PUSH_AGREE_ON을 처리했다. 기존 내비 시작 보정과 호스트 GLES 모델을 사용했다. 순정 내비 로그의 SW 버전은 배포 버전과 같은 GD13MY.KOR.SOP.00.061이다. 버전 표시 대조 범위다.
+- 현대의 표준형 1·2세대 안내에 따라 시스템 정보, S/W 정보, USB 업데이트, 확인 팝업 순서로 화면을 찾는다. 실제 순정 화면과 GDdNavi·UComH 계측을 함께 확인한다. [현대 공식 업데이트 안내](https://update.hyundai.com/KR/KO/updateGuide/infotainment)

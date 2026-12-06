@@ -2,6 +2,10 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-06 순정 업데이트 메뉴 송신자
+
+- 순정 GDdNavi.exe의 VA 0xe2454와 0xe24d8에서 각각 USB 준비 0x60/0x61 및 승인 0xd4/0x62를 생성한다. 둘 다 0xe28f8의 순정 SendMessageW로 UComH에 전달한다. 순정 화면에서 가상 입력으로 주행 주의 동의를 처리했고, 표시 SW는 GD13MY.KOR.SOP.00.061이다. 다음 관측점은 내비메뉴의 시스템 정보 → S/W 정보 → USB 업데이트 및 실제 확인 팝업이다. [UI 및 송신 근거](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-순정-업데이트-ui-송신-경로)
+
 ## 2026-12-06 순정 UComH 설치 시작 계약
 
 - PATH_Av 등록 뒤 설치기를 직접 실행한 순정 WinCE에서 UComH 0x18104의 요청 ID 0xe4와 장치 목록 30개를 확인했다. 목록에 0xe4가 없고 0x18df4에서 등록이 실패했다. 두 WM_COPYDATA는 0을 반환했고 순정 매니페스트 검사 0x20af4에는 도달하지 않았다.
