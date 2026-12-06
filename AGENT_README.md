@@ -2,6 +2,12 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-06 순정 UComH 설치 시작 계약
+
+- PATH_Av 등록 뒤 설치기를 직접 실행한 순정 WinCE에서 UComH 0x18104의 요청 ID 0xe4와 장치 목록 30개를 확인했다. 목록에 0xe4가 없고 0x18df4에서 등록이 실패했다. 두 WM_COPYDATA는 0을 반환했고 순정 매니페스트 검사 0x20af4에는 도달하지 않았다.
+- 순정 경로 재개 지점은 UComH 0x22298 → 0x1da18의 App 0x60/0x61 USB 준비 요청과 ReadyUpgrade/WinOff의 App 0xd4/0x62 승인이다. 순정 코드는 DiskB 설치기를 Temp로 복사한 뒤, 승인 경로에서 Temp 설치기를 시작하고 장치 0xe4를 추가한다. 해당 App 이벤트의 실제 송신자와 UI 입력을 확인한다. 가상 USB 삽입이나 외부 CreateProcess를 정상 경로의 증거로 확장하지 않는다.
+- 원본 Model.bin을 쓰는 ARM 시험에서 GD13MY는 통과, GD와 GD14MY는 거부됐다. 이 시험에서 stdio만 대역으로 공급했다. 순정 전체 설치의 동일 버전, CRC·MD5 순서, 쓰기·복구는 미확인이고 123개 후보는 HOLD다. [순정 등록 및 모델 근거](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-순정-ucomh-설치-시작-계약)
+
 ## 2026-12-06 MUSB Mode 1 RX와 순정 설치기 로드
 
 - Mode 1 RX의 다중 패킷 DMA와 완료 IRQ를 구현했다. 호스트 시험과 순정 WinCE mode1-lba-proof.json의 LBA 5173088에서 4,096바이트 데이터와 별도 13바이트 CSW를 검증했다. 순정 WinCE의 launcher-mode1-readonly.json에서는 Mode 1 RX 248건 완료, CreateProcessW 성공, 순정 install.exe의 프로그램 시작과 정상 모드를 확인했다. 탐침이 UComH_New.exe 자리를 사용한 조건에서는 순정 설치기가 u-com 핸들러를 찾지 못했다.

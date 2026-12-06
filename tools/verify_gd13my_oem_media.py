@@ -54,38 +54,79 @@ class OemMediaRun(WindowedRun):
             self.attach_marker = None
 
 
-def trace_oem_installer(run, path):
-    data = path.read_bytes()
+def trace_native_checkpoints(run, data, checkpoints, *, inspect=None):
     image = pe(data)
     if image is None or image['machine'] not in ('0x1c0', '0x1c2') or image['image_base'] != '0x10000':
-        raise ValueError('Installer trace requires the original GD13MY ARM PE layout')
+        raise ValueError('Native trace requires the original GD13MY ARM PE layout')
     text, = (section for section in image['sections'] if section['name'] == '.text')
     reports = {}
 
     def record(cpu, address, _size, expected):
-        name, opcodes = expected
+        name, opcodes, device = expected
+        if name in reports:
+            return
         target = translate(cpu, address)
         if target and target.physical is not None and run.contains_ram(target.physical, len(opcodes)):
             if bytes(cpu.mem_read(target.physical, len(opcodes))) == opcodes:
-                reports.setdefault(name, {'va': hex(address), 'ticks': run.clock_ticks(),
-                                          'r0': hex(cpu.reg_read(RM[0])), 'r1': hex(cpu.reg_read(RM[1]))})
+                r0, r1 = cpu.reg_read(RM[0]), cpu.reg_read(RM[1])
+                if device is not None and r1 != device:
+                    return
+                report = {'va': hex(address), 'ticks': run.clock_ticks(), 'r0': hex(r0), 'r1': hex(r1)}
+                if inspect is not None and name == 'register_installer_request':
+                    report['device_ids'] = inspect(cpu, r0)
+                reports[name] = report
 
-    checkpoints = {
-        'entry': 0x10000 + int(image['entry_rva'], 16),
-        'find_ucomh_return': 0x24260,
-        'pre_init_message': 0x242c4,
-        'pre_init_message_return': 0x242c8,
-        'start_update_message': 0x24308,
-        'start_update_message_return': 0x2430c,
-        'manifest_crc_parent': 0x20af4,
-    }
-    for name, address in checkpoints.items():
+    for name, address, device in checkpoints:
+        if address is None:
+            address = 0x10000 + int(image['entry_rva'], 16)
         offset = address - 0x10000 - text['rva']
         if not 0 <= offset <= text['raw_size'] - 12:
-            raise ValueError('Installer checkpoint outside its executable section')
+            raise ValueError('Native checkpoint outside its executable section')
         start = text['raw_pointer'] + offset
-        run.cpu.hook_add(UC_HOOK_CODE, record, (name, data[start:start + 12]), begin=address, end=address)
+        run.cpu.hook_add(UC_HOOK_CODE, record, (name, data[start:start + 12], device), begin=address, end=address)
     return reports
+
+
+def trace_oem_installer(run, path):
+    return trace_native_checkpoints(run, path.read_bytes(), (
+        ('entry', None, None),
+        ('find_ucomh_return', 0x24260, None),
+        ('pre_init_message', 0x242c4, None),
+        ('pre_init_message_return', 0x242c8, None),
+        ('start_update_message', 0x24308, None),
+        ('start_update_message_return', 0x2430c, None),
+        ('model_gate', 0x1d71c, None),
+        ('model_mismatch', 0x1d7b8, None),
+        ('manifest_crc_parent', 0x20af4, None),
+    ))
+
+
+def trace_oem_ucomh(run, disk):
+    with PyFatFS(str(disk), offset=PARTITION_OFFSET, read_only=True) as fs:
+        data = fs.readbytes('/Application/uComH_New.exe')
+
+    def device_ids(cpu, state):
+        def read_word(address):
+            target = translate(cpu, address)
+            if target and target.physical is not None and run.contains_ram(target.physical, 4):
+                return int.from_bytes(cpu.mem_read(target.physical, 4), 'little')
+            return None
+
+        count, table = read_word(state + 0xd8), read_word(state + 0xe0)
+        if count is None or count > 128 or (count and not table):
+            return None
+        entries = [read_word(table + 4 * index) for index in range(count)]
+        return [read_word(entry) if entry else None for entry in entries]
+
+    return trace_native_checkpoints(run, data, (
+        ('copy_installer_from_usb', 0x1aa20, None),
+        ('usb_update_request', 0x1da5c, None),
+        ('start_ready_upgrade_app', 0x1396c, None),
+        ('start_upgrade_app', 0x19bb8, None),
+        ('add_installer_device', 0x15c00, 0xe4),
+        ('register_installer_request', 0x18104, 0xe4),
+        ('register_installer_standby_failed', 0x18df4, 0xe4),
+    ), inspect=device_ids)
 
 
 def sector_ranges(sectors):
@@ -112,6 +153,7 @@ def main():
     parser.add_argument('--boot-clock-mhz', default=64, type=float, help='Virtual CPU rate (64 MHz reaches DiskB)')
     parser.add_argument('--frame', type=Path, help='Save the final guest LCD frame to a new PNG')
     parser.add_argument('--trace-installer', type=Path, help='Trace selected native instructions using the original install.exe')
+    parser.add_argument('--trace-ucomh', action='store_true', help='Observe stock system manager update and registration')
     parser.add_argument('--calibrate', action='store_true', help='Replay stock touchscreen calibration through virtual input')
     attach_arg = parser.add_mutually_exclusive_group()
     attach_arg.add_argument('--attach-after-calibration', dest='attach_marker', action='store_const',
@@ -183,9 +225,12 @@ def main():
             if not args.attach_marker:
                 usb.attach_on_stock_startup(run.cpu)
             installer_trace = trace_oem_installer(run, args.trace_installer) if args.trace_installer else None
+            ucomh_trace = trace_oem_ucomh(run, args.disk) if args.trace_ucomh else None
             report = run.run_window(args.seconds) if args.calibrate else run.run(instructions=0, seconds=args.seconds)
             if installer_trace is not None:
                 report['native_installer'] = installer_trace
+            if ucomh_trace is not None:
+                report['native_ucomh'] = ucomh_trace
             if args.calibrate:
                 report['calibration_contacts'] = sorted(run.calibration_points)
                 report['usb_attached_ticks'] = run.usb_attached_ticks

@@ -15,6 +15,8 @@ repo = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source', type=Path, default=repo / 'firmware/original')
 parser.add_argument('--candidate', type=Path, help='Optional APP archive to check in RAM')
+parser.add_argument('--installed-model', type=Path,
+                    help='Run only the native model parser and gate with the actual installed model file')
 args = parser.parse_args()
 installer = (args.source / 'install.exe').read_bytes()
 manifest = (args.source / 'GD13MY/install.crc').read_bytes()
@@ -48,6 +50,67 @@ def wide(cpu, pointer):
             return data.decode('utf-16le')
         data.extend(pair)
     raise ValueError('Unterminated OEM string')
+
+
+def native_model_gate(installed_data, package_data):
+    cpu = machine()
+    state, name, source, slot = scratch + 0x6000, scratch + 0x300, scratch + 0x380, scratch + 0x400
+    files = {name: installed_data, source: package_data}
+    stream = None
+    remaining = b''
+
+    def stdio(cpu, pc, _size, _data):
+        nonlocal stream, remaining
+        r0 = cpu.reg_read(UC_ARM_REG_R0)
+        if pc == 0x39a40:  # fopen
+            stream = r0 if r0 in files else None
+            remaining = files.get(r0, b'')
+            result(cpu, stream or 0)
+        elif pc == 0x39a20:  # fgets
+            assert cpu.reg_read(UC_ARM_REG_R2) == stream
+            limit = cpu.reg_read(UC_ARM_REG_R1) - 1
+            line_end = remaining.find(b'\n')
+            length = min(limit, len(remaining) if line_end < 0 else line_end + 1)
+            if length:
+                cpu.mem_write(r0, remaining[:length] + b'\0')
+            remaining = remaining[length:]
+            result(cpu, r0 if length else 0)
+        elif pc == 0x399f0:  # strchr
+            data = bytes(cpu.mem_read(r0, 32)).split(b'\0', 1)[0]
+            index = data.find(bytes([cpu.reg_read(UC_ARM_REG_R1)]))
+            result(cpu, 0 if index < 0 else r0 + index)
+        elif pc == 0x39a30:  # fclose
+            assert r0 == stream
+            stream = None
+            result(cpu, 0)
+        elif pc == 0x1b89c:  # Serial logging
+            result(cpu, 0)
+
+    cpu.hook_add(UC_HOOK_CODE, stdio)
+
+    def call(address, r0, r1):
+        stop = scratch + 0x4f0
+        cpu.reg_write(UC_ARM_REG_LR, stop)
+        cpu.reg_write(UC_ARM_REG_R0, r0)
+        cpu.reg_write(UC_ARM_REG_R1, r1)
+        cpu.emu_start(address, stop, count=2000)
+        assert cpu.reg_read(UC_ARM_REG_PC) == stop
+        return cpu.reg_read(UC_ARM_REG_R0)
+
+    cpu.mem_write(name, b'/DiskA/Model.bin\0')
+    cpu.mem_write(source, b'/DiskB/model.bin\0')
+    cpu.mem_write(slot, pack('<I', source))
+    assert call(0x1982c, state + 0x128, name) == 1
+    cpu.mem_write(state + 0x1ba, b'\x01')
+    return call(0x1d71c, state, slot)
+
+
+if args.installed_model:
+    installed = args.installed_model.read_bytes()
+    models = {target: native_model_gate(installed, (args.source / target / 'model.bin').read_bytes())
+              for target in ('GD', 'GD13MY', 'GD14MY')}
+    print(json.dumps({'model_comparison_native_stdio_fixture': models}, indent=2))
+    raise SystemExit
 
 
 def manifest_crc(data, *, parent=False):
