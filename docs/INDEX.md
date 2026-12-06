@@ -6,6 +6,8 @@
 
 ## 먼저 읽을 문서
 
+- [순정 메뉴 누름 표시, 실폰 TLS 및 TFAT 배치 검증](testing/GD13MY_NATIVE_MENU_TLS_TFAT.md)
+
 - [내비 메뉴 버튼 및 물리 스마트폰 USB 후속](testing/GD13MY_MENU_USB_FOLLOWUP.md)
 
 - [최신 OEM 설치·TFAT 원인·USB 준비와 복구 판정](testing/GD13MY_OEM_RELEASE_CHECK.md)

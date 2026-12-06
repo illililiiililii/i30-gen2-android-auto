@@ -1,6 +1,6 @@
 # 현재 프로젝트 상태
 
-순정 내비 메뉴 버튼을 새로 디자인한 APP 125개는 별도 PC 후보로 보관한다. 연결된 물리 스마트폰은 WinCE에 AAP 1.7을 응답했고 폰 신뢰 CA 부재로 암호화 세션은 시작되지 않았다. 순정 독립 복구 실패로 실기 HOLD다. [메뉴와 실폰 후속](testing/GD13MY_MENU_USB_FOLLOWUP.md)
+최신 PC 후보 `build/gd13my-native-press-final/`의 APP 125개 및 OEM USB 44개를 검증했다. 순정 WinCE에서 Android Auto의 누름 강조와 취소·실행을 확인했다. 현재 폰의 승인된 신뢰 CA와 핀은 미확보다. 순정 포맷터의 고정 정렬과 기존 MBR 배치가 상대 LBA 4113을 만드는 과정은 확인했고, 독립 복구의 콜드 부팅은 미해결이라 실기 HOLD다. [최신 검증](testing/GD13MY_NATIVE_MENU_TLS_TFAT.md)
 
 최신 APP 125개 후보의 일반 OEM 설치와 USB 없는 가상 콜드 부팅을 확인했다. 비상 복구 파티션 시작 1과 순정 드라이버 보호 구간이 어긋나고, ARM·MMC 대조로 상대 LBA 4113의 거부 위치를 분리했다. 공식 외부 복구 후 DiskA 마운트 실패가 재현돼 실제 기기 설치는 HOLD다. [OEM 설치·복구 점검](testing/GD13MY_OEM_RELEASE_CHECK.md)
 

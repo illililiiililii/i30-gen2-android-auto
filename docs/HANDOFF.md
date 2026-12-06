@@ -1,6 +1,6 @@
 # 최신 인계 진입점
 
-별도 내비 버튼 후보, 가상 순정 화면 캡처, 물리 스마트폰의 AAP 1.7 및 인증 중단 로그는 [메뉴와 실폰 후속](testing/GD13MY_MENU_USB_FOLLOWUP.md)에 있다.
+최신 PC 후보 `build/gd13my-native-press-final/`에 순정 누름 화면과 입력 검증, APP 아카이브, OEM USB 이미지와 재고를 보관한다. 승인된 휴대폰 신뢰와 독립 순정 복구의 재개 지점은 [최신 시험 결과](testing/GD13MY_NATIVE_MENU_TLS_TFAT.md)에 있다.
 
 일반 OEM 설치 체크포인트와 독립 복구 결과, USB 구성 및 실기 보류 사유는 [최신 설치·복구 판정](testing/GD13MY_OEM_RELEASE_CHECK.md)에 있다. 다음 실행은 `build/oem-neon-bt-qualification/advance-status.jsonl`과 단계별 감사 결과부터 확인한다.
 

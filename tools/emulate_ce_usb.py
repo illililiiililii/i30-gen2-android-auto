@@ -2169,12 +2169,18 @@ def test_stock_touch_route(path):
     dispatch_ordinal = rom_exports()['DispatchMessageW']
     dispatch, = (item for item in pe.DIRECTORY_ENTRY_IMPORT[0].imports if item.ordinal == dispatch_ordinal)
     results = {}
-    for case, code, module, claimed in (('before-projection', 0x201, 0, 0), ('covered', 0x201, 1, 0),
-                                        ('down', 0x201, 1, 1), ('move', 0x200, 1, 1), ('up', 0x202, 1, 1),
-                                        ('popup-down', 0x201, 1, 1), ('popup-up', 0x202, 1, 1),
-                                        ('timer-auto', 0x113, 1, 0), ('paint-auto', 0x00f, 1, 0),
-                                        ('wake-auto', 0x200, 1, 1),
-                                        ('non-pointer', 0x100, 1, 0)):
+    cases = [('before-projection', 0x201, 0, 0), ('covered', 0x201, 1, 0),
+             ('down', 0x201, 1, 1), ('move', 0x200, 1, 1), ('up', 0x202, 1, 1),
+             ('popup-down', 0x201, 1, 1), ('popup-up', 0x202, 1, 1),
+             ('timer-auto', 0x113, 1, 0), ('paint-auto', 0x00f, 1, 0),
+             ('wake-auto', 0x200, 1, 1), ('non-pointer', 0x100, 1, 0)]
+    imports = next(section for section in pe.sections if section.Name.rstrip(b'\0') == b'.i30imp')
+    press_state = iat.address + 8  # Single-entry IAT, terminator, then the press latch.
+    canceled = {}
+    if press_state + 4 == base + imports.VirtualAddress + imports.Misc_VirtualSize:
+        canceled = {'cancel-mode': (0x1f, 24), 'capture-lost': (0x215, 24), 'shot-change': (0x100, 100)}
+        cases.extend((case, code, 1, 0) for case, (code, _) in canceled.items())
+    for case, code, module, claimed in cases:
         cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         image = pe.get_memory_mapped_image()
         cpu.mem_map(base, (len(image) + 0xfff) & ~0xfff)
@@ -2186,8 +2192,12 @@ def test_stock_touch_route(path):
         cpu.mem_write(RAM, struct.pack('<IIII', hwnd, code, 0, point))
         cpu.mem_write(iat.address, struct.pack('<I', STUB))
         cpu.mem_write(dispatch.address, struct.pack('<I', STUB + 8))
+        shot = 24
+        if case in canceled:
+            _, shot = canceled[case]
+            cpu.mem_write(press_state, struct.pack('<I', 1))
         cpu.reg_write(UC_ARM_REG_R0 + 9, RAM)  # ARM sb points to MSG.
-        cpu.reg_write(UC_ARM_REG_R0 + 11, 24)  # Active stock navigation menu shot.
+        cpu.reg_write(UC_ARM_REG_R0 + 11, shot)
         cpu.reg_write(UC_ARM_REG_SP, STACK)
         cpu.reg_write(UC_ARM_REG_LR, MARK)
         calls = []
@@ -2244,6 +2254,9 @@ def test_stock_touch_route(path):
             expected.append('get-module')
             if module:
                 expected.extend(('resolve', 'route'))
+        if case in canceled:
+            expected = []
+            assert cpu.mem_read(press_state, 4) == bytes(4), case
         assert calls == expected + ['consumed' if claimed else 'stock'], (case, calls)
         assert cpu.reg_read(UC_ARM_REG_R0 + 3) == code
         assert cpu.reg_read(UC_ARM_REG_SP) == STACK

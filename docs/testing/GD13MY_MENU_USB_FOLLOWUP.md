@@ -1,5 +1,7 @@
 # GD13MY 내비 메뉴 버튼과 실폰 USB 검증
 
+순정 누름 표시 구현과 새 통합 후보는 [최신 후속 검증](GD13MY_NATIVE_MENU_TLS_TFAT.md)에 있다.
+
 **실기 설치 HOLD.** 기존 일반 OEM 설치 USB와 GDI·NEON·DSP 후보를 보존했다. 이번 버튼 변경은 별도의 PC APP 후보에 적용했다.
 
 ## 순정 내비 메뉴

@@ -2,8 +2,9 @@
 
 /* ARM trampoline before GD13MY Korean .061 CNaviMain dispatches touch.
  * fp is the active shot ID, sb is MSG, and r8 is the stock state base.
- * Swallow both edges in the added controls. Stock dispatch can otherwise open
- * a different view on the press before the Android Auto release is processed.
+ * The native main-menu control uses an unbound GCF ID. Stock input paints its
+ * own pressed state and clears it; only an armed release starts projection.
+ * The legacy settings control keeps its existing input handling.
  */
 .syntax unified
 .arch armv4t
@@ -52,7 +53,7 @@ auto_done:
 route_touch:
     sub     ip, r3, #512
     cmp     ip, #2                   @ WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP
-    bhi     resume
+    bhi     menu_touch
     push    {r0-r3, r5, lr}
     mov     r5, sp
     bic     sp, sp, #7
@@ -99,6 +100,56 @@ touch_done:
     mov     sp, r5
     pop     {r0-r3, r5, lr}
     bne     consumed
+
+menu_touch:
+    push    {r0, r1}
+    adrl    r0, press_state_delta
+    ldr     r1, [r0]
+    add     r0, r0, r1
+    cmp     fp, #24
+    bne     clear_press
+    sub     ip, r3, #512
+    cmp     ip, #2
+    bhi     menu_non_pointer
+    ldrh    ip, [sb, #0xc]
+    sub     ip, ip, #(I30_MENU_X & ~3)
+    sub     ip, ip, #(I30_MENU_X & 3)
+    cmp     ip, #I30_MENU_W
+    bhs     clear_press
+    ldrh    ip, [sb, #0xe]
+    sub     ip, ip, #I30_MENU_Y
+    cmp     ip, #I30_MENU_H
+    bhs     clear_press
+    tst     r3, #1                   @ WM_LBUTTONDOWN inside the new item
+    movne   r1, #1
+    strne   r1, [r0]
+    bne     menu_resume
+    tst     r3, #2                   @ WM_LBUTTONUP, with the press still armed
+    beq     menu_resume
+    ldr     r1, [r0]
+    mov     ip, #0
+    str     ip, [r0]
+    cmp     r1, #0
+    pop     {r0, r1}
+    bne     manual_launch
+    b       resume
+menu_non_pointer:
+    cmp     r3, #0x1f                @ WM_CANCELMODE
+    beq     clear_press
+    ldr     ip, =0x215              @ WM_CAPTURECHANGED
+    cmp     r3, ip
+    bne     menu_resume
+clear_press:
+    mov     r1, #0
+    str     r1, [r0]
+    cmp     fp, #24
+    pop     {r0, r1}
+    beq     resume
+    b       legacy_touch
+menu_resume:
+    pop     {r0, r1}
+    b       resume
+legacy_touch:
 #endif
     sub     ip, r3, #512
     sub     ip, ip, #1
@@ -106,6 +157,9 @@ touch_done:
     bhi     resume
     cmp     fp, #101                 @ SHOT_NMN09, Navigation Settings > Other
     beq     settings_hit
+#ifdef I30_NATIVE_PROJECTION
+    b       resume
+#else
     cmp     fp, #24                  @ SHOT_NMN01, Navigation Menu
     bne     resume
     ldrh    ip, [sb, #0xc]
@@ -120,6 +174,7 @@ touch_done:
     tst     r3, #1
     bne     consumed                @ Down: prevent the underlying stock hit
     b       manual_launch
+#endif
 settings_hit:
     ldrh    ip, [sb, #0xc]
     sub     ip, ip, #656
@@ -227,6 +282,10 @@ launch:
 launch_done:
     mov     sp, r5
     pop     {r0-r3, r5, lr}
+#ifdef I30_NATIVE_PROJECTION
+    cmp     fp, #24                  @ Let the original control process the release.
+    beq     resume
+#endif
 consumed:
     mvn     r7, #0                   @ Stock handled-message return
     b       stock_consumed
@@ -254,6 +313,8 @@ get_proc_delta:
     .word stock_get_proc_iat - get_proc_delta
 dispatch_delta:
     .word stock_dispatch_iat - dispatch_delta
+press_state_delta:
+    .word menu_press_state - press_state_delta
 #else
     .balign 4
 manual_args:

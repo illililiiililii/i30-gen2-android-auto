@@ -2,7 +2,13 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
-## 2026-12-07 내비 버튼 및 실폰 USB 후속
+## 2026-12-07 순정 누름 표시·실폰 TLS·TFAT 초기화
+
+`build/gd13my-native-press-final/`에 최종 PC 후보를 보관한다. 주 메뉴 Android Auto 항목을 경로정보와 겹치던 ID `31`에서 `0x7f01`로 옮겼다. 헤드리스 순정 WinCE에서 청록색 누름, 영역 밖 해제 취소와 유효한 탭의 리스너 시작을 확인했다. 전체 APP 125개 중 내비 실행 파일과 GCF만 바뀌었으며 OEM USB 44개 SHA-256과 목록 43개 순정 ARM CRC가 통과했다.
+
+이전 실폰 첫 영상 성공에는 로컬 진단 프로필이 사용됐다. 같은 기존 신뢰 파일을 쓰던 엄격 검증 후보는 실제 폰의 핀과 불일치했다. 현재 지정 신원을 유지하며 해당 폰의 승인된 CA·핀 확보 뒤 재개한다. 순정 ARM 포맷터는 시작값을 0으로 두고 메타데이터 4,096섹터를 산출했다. 기존 비상 MBR의 시작 1에서 두 번째 루트 클러스터가 보호 섹터 4113에 걸린다. 순정 비상 MBR 생성과 콜드 부팅이 미확인이므로 실기 설치는 HOLD다. [검증 결과와 재개 지점](docs/testing/GD13MY_NATIVE_MENU_TLS_TFAT.md)
+
+## 2026-12-07 이전 내비 버튼 및 실폰 USB 후속
 
 `build/gd13my-menu-refresh-verified/`에 새 내비 메뉴 버튼을 넣은 125개 후보가 있다. 최신 통합 APP과 비교해 내비 실행 파일과 GCF만 바뀌었다. 가상 순정 내비에서 메뉴 표시, 새 영역의 터치와 실폰 AAP 1.7 응답을 확인했다. 누르는 동안 강조 표시는 미완성이다. ADB는 미승인이고 폰 신뢰 CA가 없는 후보는 TLS에서 중단했다. 프로브의 엔드포인트 구성과 직접 WinUSB 핸들 반환을 수정했다. OEM 벤치는 마커 삭제·MMC 쓰기 실패를 완료로 집계하지 않는다. 독립 복구 실패로 실기 설치는 HOLD다. [화면·실폰·복구 근거](docs/testing/GD13MY_MENU_USB_FOLLOWUP.md)
 

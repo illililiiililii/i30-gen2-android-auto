@@ -28,6 +28,7 @@ TITLE = 'Android Auto'
 SHOT = 'IDC_SHOT_NMN09'
 MENU_SHOT = 'NMN01'
 BUTTON_ID = 31
+MENU_BUTTON_ID = 0x7f01  # Shot 24 binds its route-information action to item 31.
 BUTTON_X, BUTTON_Y = 658, 155
 THUNKS = {
     'stock_resume': 0xab8dc, 'stock_consumed': 0xabdf4, 'stock_create_process': 0x284198,
@@ -116,6 +117,8 @@ def patch_resources(stock):
     buttons = {}
     for shot, style in ((SHOT, b' settings'), (MENU_SHOT, b' menu')):
         item = bytearray(button)
+        if shot == MENU_SHOT:
+            struct.pack_into('<I', item, 20, MENU_BUTTON_ID)
         for state, key in enumerate(old_ids):
             resource_key = (shot, key)
             if resource_key not in new_ids:
@@ -198,8 +201,11 @@ def patch_navigation(stock, compiler, *, native_projection=False):
         imports += struct.pack('<5I', lookup_rva, 0, 0, library_rva, slot_rva) + bytes(20)
         directory_size = len(imports)
         imports += struct.pack('<4I', ordinal, 0, ordinal, 0)
+        menu_press_state = base + import_rva + len(imports)
+        imports += bytes(4)
         thunks.update(stock_get_module=0x2d030c, stock_load_library=0x2cf114,
-                      stock_get_proc_iat=base + slot_rva, stock_dispatch_iat=dispatch_slot)
+                      stock_get_proc_iat=base + slot_rva, stock_dispatch_iat=dispatch_slot,
+                      menu_press_state=menu_press_state)
     with TemporaryDirectory(prefix='gd13my-android-auto-') as directory:
         elf = Path(directory) / 'menu.elf'
         linker = [f'--defsym={symbol}={address:#x}' for symbol, address in thunks.items()]
@@ -252,7 +258,8 @@ def main():
     exe, addr = patch_navigation((source / ('00d12869_' + NAVIGATION)).read_bytes(),
                                  args.compiler.resolve(strict=True), native_projection=args.native_projection)
     args.output.mkdir(parents=True, exist_ok=False)
-    report = {'target': 'GD13MY.KOR.SOP.00.061', 'shots': [MENU_SHOT, SHOT], 'item': BUTTON_ID,
+    report = {'target': 'GD13MY.KOR.SOP.00.061', 'shots': [MENU_SHOT, SHOT],
+              'item': BUTTON_ID, 'menu_item': MENU_BUTTON_ID,
               'trampoline': hex(addr), 'native_projection': args.native_projection, 'original': STOCK_HASHES,
               'modified': {}}
     for name, payload in ((RESOURCE, gcf), (NAVIGATION, exe)):
