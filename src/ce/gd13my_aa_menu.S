@@ -109,13 +109,13 @@ touch_done:
     cmp     fp, #24                  @ SHOT_NMN01, Navigation Menu
     bne     resume
     ldrh    ip, [sb, #0xc]
-    sub     ip, ip, #332
-    sub     ip, ip, #3
-    cmp     ip, #129
+    sub     ip, ip, #(I30_MENU_X & ~3)
+    sub     ip, ip, #(I30_MENU_X & 3)
+    cmp     ip, #I30_MENU_W
     bhs     resume
     ldrh    ip, [sb, #0xe]
-    sub     ip, ip, #412
-    cmp     ip, #53
+    sub     ip, ip, #I30_MENU_Y
+    cmp     ip, #I30_MENU_H
     bhs     resume
     tst     r3, #1
     bne     consumed                @ Down: prevent the underlying stock hit

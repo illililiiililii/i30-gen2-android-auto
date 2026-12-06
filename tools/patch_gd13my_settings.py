@@ -8,6 +8,7 @@ import struct
 import subprocess
 from tempfile import TemporaryDirectory
 
+from gd13my_menu_art import MENU_RECT, paint_menu_button
 from inspect_firmware import ROOT
 
 RESOURCE = 'nfdNaviGui_lit.gcf'
@@ -28,7 +29,6 @@ SHOT = 'IDC_SHOT_NMN09'
 MENU_SHOT = 'NMN01'
 BUTTON_ID = 31
 BUTTON_X, BUTTON_Y = 658, 155
-MENU_X, MENU_Y = 335, 412
 THUNKS = {
     'stock_resume': 0xab8dc, 'stock_consumed': 0xabdf4, 'stock_create_process': 0x284198,
     'stock_close_handle': 0x283f18, 'stock_find_window': 0x283ea8,
@@ -41,14 +41,22 @@ def verify_stock(name, content):
         raise ValueError(f'Unsupported stock GD13MY file: {name}')
 
 
-def label_button(resource):
-    resource = bytearray(resource)
+def settings_bitmap_layout(resource):
     data_offset = struct.unpack_from('<I', resource, 21)[0] + 11
     width, height, planes, bpp, flags = struct.unpack_from('<iiHHI', resource, 29)
     masks = struct.unpack_from('<III', resource, 65)
     if (resource[:3] != b'RC\x01' or resource[11:13] != b'BM'
             or (width, height, planes, bpp, flags, masks) != (129, 53, 1, 16, 3, (0xf800, 0x7e0, 0x1f))):
         raise ValueError('Unexpected GCF RGB565 button resource')
+    stride = (width * 2 + 3) & ~3
+    if data_offset != 81 or len(resource) != data_offset + stride * height:
+        raise ValueError('Unexpected GCF RGB565 button pixel layout')
+    return data_offset, width, height
+
+
+def label_button(resource):
+    data_offset, width, height = settings_bitmap_layout(resource)
+    resource = bytearray(resource)
     stride = (width * 2 + 3) & ~3
     scale = 2
     label_width = len(TITLE) * 5 * scale
@@ -67,14 +75,28 @@ def label_button(resource):
     return resource
 
 
+def menu_button(resource, state):
+    # The validated settings template supplies the RC and BMP container metadata.
+    data_offset, _, _ = settings_bitmap_layout(resource)
+    header = bytearray(resource[:data_offset])
+    _, _, width, height = MENU_RECT
+    pixels = paint_menu_button(state, TITLE, FONT)
+    size = len(header) + len(pixels)
+    struct.pack_into('<IHH', header, 3, size - 7, width, height)
+    struct.pack_into('<I', header, 13, size - 11)
+    struct.pack_into('<ii', header, 29, width, height)
+    struct.pack_into('<I', header, 45, len(pixels))
+    return header + pixels
+
+
 def patch_resources(stock):
     verify_stock(RESOURCE, stock)
     shots, shot_count, resources, resource_count, shot_start, resource_start = struct.unpack_from('<4H2I', stock, 12)
     if resources != shots + shot_count * 20 or shot_start != resources + resource_count * 20:
         raise ValueError('Unexpected GCF index layout')
     targets = {
-        45: (MENU_SHOT, MENU_X, MENU_Y, 29, 9264),
-        91: (SHOT, BUTTON_X, BUTTON_Y, 28, 6265),
+        45: (MENU_SHOT, MENU_RECT, 29, 9264),
+        91: (SHOT, (BUTTON_X, BUTTON_Y, 129, 53), 28, 6265),
     }
     # Item 8 on the Other tab is the RGB565 style template for both buttons.
     template = 0xd2f19
@@ -91,17 +113,23 @@ def patch_resources(stock):
     appended_index = bytearray()
     appended_resources = bytearray()
     new_ids = {}
-    for key in old_ids:
-        if key not in new_ids:
-            original = resource_start + index[key]
-            data_length, = struct.unpack_from('<I', stock, original + 3)
-            guid = sha256(b'GD13MY .061 ' + TITLE.encode('ascii') + b' settings' + key).digest()[:16]
-            if guid in index:
-                raise ValueError('GCF resource ID collision')
-            new_ids[key] = guid
-            appended_index.extend(guid + struct.pack('<I', len(stock) - resource_start + len(appended_resources)))
-            appended_resources.extend(label_button(stock[original:original + 7 + data_length]))
-        button.extend(new_ids[key])
+    buttons = {}
+    for shot, style in ((SHOT, b' settings'), (MENU_SHOT, b' menu')):
+        item = bytearray(button)
+        for state, key in enumerate(old_ids):
+            resource_key = (shot, key)
+            if resource_key not in new_ids:
+                original = resource_start + index[key]
+                data_length, = struct.unpack_from('<I', stock, original + 3)
+                payload = stock[original:original + 7 + data_length]
+                guid = sha256(b'GD13MY .061 ' + TITLE.encode('ascii') + style + key).digest()[:16]
+                if guid in index or guid in new_ids.values():
+                    raise ValueError('GCF resource ID collision')
+                new_ids[resource_key] = guid
+                appended_index.extend(guid + struct.pack('<I', len(stock) - resource_start + len(appended_resources)))
+                appended_resources.extend(menu_button(payload, state) if shot == MENU_SHOT else label_button(payload))
+            item.extend(new_ids[resource_key])
+        buttons[shot] = item
     delta_index = len(appended_index)
     prefix = bytearray(stock[:shot_start])
     appended_shots = bytearray()
@@ -113,7 +141,7 @@ def patch_resources(stock):
         struct.pack_into('<I', prefix, entry + 16, relative + growth)
         if number not in targets:
             continue
-        title, x, y, expected_count, expected_size = targets[number]
+        title, rect, expected_count, expected_size = targets[number]
         pos = shot_start + relative
         count, size = struct.unpack_from('<HI', stock, pos + 2)
         title_bytes = title.encode('utf-16-le')
@@ -121,13 +149,14 @@ def patch_resources(stock):
                 or stock[pos + 87:pos + 87 + len(title_bytes)] != title_bytes or pos < consumed):
             raise ValueError(f'Unexpected GD13MY stock shot: {title}')
         end = pos + 8 + size
-        struct.pack_into('<hh', button, 12, x, y)
+        item = buttons[title]
+        struct.pack_into('<4h', item, 12, *rect)
         appended_shots.extend(stock[consumed:pos + 2])
-        appended_shots.extend(struct.pack('<HI', count + 1, size + len(button)))
+        appended_shots.extend(struct.pack('<HI', count + 1, size + len(item)))
         appended_shots.extend(stock[pos + 8:end])
-        appended_shots.extend(button)
+        appended_shots.extend(item)
         consumed = end
-        growth += len(button)
+        growth += len(item)
     struct.pack_into('<HII', prefix, 18, resource_count + len(new_ids),
                      shot_start + delta_index, resource_start + delta_index + growth)
     return prefix + appended_index + appended_shots + stock[consumed:] + appended_resources
@@ -175,6 +204,7 @@ def patch_navigation(stock, compiler, *, native_projection=False):
         elf = Path(directory) / 'menu.elf'
         linker = [f'--defsym={symbol}={address:#x}' for symbol, address in thunks.items()]
         defines = ['-DI30_NATIVE_PROJECTION'] if native_projection else []
+        defines.extend(f'-DI30_MENU_{name}={value}' for name, value in zip(('X', 'Y', 'W', 'H'), MENU_RECT))
         subprocess.run([str(compiler), '-marm', '-march=armv4t', '-nostdlib',
                         *defines, '-Wl,' + ','.join([f'-Ttext={trampoline:#x}', *linker]), '-o', str(elf),
                         str(ROOT / 'src/ce/gd13my_aa_menu.S')], check=True, timeout=30)
