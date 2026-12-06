@@ -28,6 +28,7 @@ from gd13my_mmio import ReadOnlyHsMmc
 from gd13my_musb import INTRTX, HostMusb, UsbTransferError, UsbTransferPending
 from gd13my_software_gl import GuestGL
 from inspect_ce_pe import inspect as inspect_ce_pe, rom_exports
+from summarize_gd13my_field_log import LOG_LIMIT, summarize as summarize_field_log
 from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages, NAVIGATION_CONSENT_ENABLED,
                          NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET,
                          TOUCH_SAMPLE_TICKS, WindowedRun)
@@ -1227,8 +1228,9 @@ def load_ce_candidate(folder):
 
 
 def bench_settings(disk, staging, route, field_log, neon_bgra=False):
+    """Seed changed DiskA3 sectors in the volatile MMC overlay."""
     if route is None and not field_log and not neon_bgra:
-        return disk
+        return {}
     with disk.open('rb') as stream:
         mbr = stream.read(512)
     start, count = struct.unpack_from('<II', mbr, 454 + 2 * 16)
@@ -1244,16 +1246,32 @@ def bench_settings(disk, staging, route, field_log, neon_bgra=False):
     with PyFatFS(str(disk), offset=start * 512, read_only=True) as fs:
         changes = {name: wanted for name, wanted in markers.items() if fs.isfile(name) != wanted}
     if not changes:
-        return disk
-    copy = staging / 'settings-media.img'
-    shutil.copyfile(disk, copy)
-    with PyFatFS(str(copy), offset=start * 512, preserve_case=True) as fs:
+        return {}
+    copy = staging / 'settings-seed.img'
+    with disk.open('rb') as source, copy.open('xb') as volume:
+        source.seek(start * 512)
+        for offset in range(0, count, 2048):
+            size = min(count - offset, 2048) * 512
+            block = source.read(size)
+            if len(block) != size:
+                raise ValueError('DiskA3 image ended during the bench settings copy')
+            volume.write(block)
+    with PyFatFS(str(copy), preserve_case=True) as fs:
         for name, wanted in changes.items():
             if wanted:
                 fs.writebytes(name, b'')
             else:
                 fs.remove(name)
-    return copy
+    sectors = {}
+    with disk.open('rb') as source, copy.open('rb') as volume:
+        source.seek(start * 512)
+        for index in range(count):
+            base, changed = source.read(512), volume.read(512)
+            if len(base) != 512 or len(changed) != 512:
+                raise ValueError('DiskA3 image ended during the bench settings comparison')
+            if base != changed:
+                sectors[DISK_START_LBA + start + index] = changed
+    return sectors
 
 
 def read_field_log(disk, card, staging):
@@ -1361,13 +1379,14 @@ def verify(args):
             phone.ui_config_experiment = args.ui_config_experiment
             phone.ui_config_discovery = args.ui_config_discovery
         phone.drop_after_discovery = args.drop_after_discovery
-        audio_disk = bench_settings(args.disk, staging, args.audio_route, args.field_log, args.neon_bgra)
-        with audio_disk.open('rb') as disk, patch.open('rb') as app:
+        settings = bench_settings(args.disk, staging, args.audio_route, args.field_log, args.neon_bgra)
+        with args.disk.open('rb') as disk, patch.open('rb') as app:
             media = AppPartitionOverlay(disk, app)
             if manifest.get('emulator_utc_offset') is not None:
                 media.enable_host_utc(manifest['emulator_utc_offset'])
             card = ReadOnlyHsMmc(media, first_lba=DISK_START_LBA, writable_lbas=(
                 DISK_START_LBA, DISK_START_LBA + args.disk.stat().st_size // 512))
+            card.overlay.update(settings)
             output = args.output / 'virtual-phone'
             output.with_suffix('.serial.log').write_bytes(b'')
             runner = (NativePeerStopRun if args.peer_video_stop else NativeOutStallRun if args.stall_bulk_out else
@@ -1411,6 +1430,7 @@ def verify(args):
                       'media_acks': phone.acks, 'lcd_pixels_rgb': run.pixels,
                       'boot_clock_mhz': args.boot_clock_mhz,
                       'usb_clock_mhz': args.usb_clock_mhz,
+                      'settings_seeded_sectors': len(settings),
                       'transfers': phone.transfers, 'wall_seconds': round(monotonic() - started, 3)}
             ui_phone = getattr(run, 'phone_port', phone)
             if candidate:
@@ -1502,15 +1522,20 @@ def verify(args):
                 field_log = read_field_log(disk, card, staging)
                 (args.output / 'field-diagnostics.log').write_bytes(field_log)
                 status['field_log_bytes'] = len(field_log)
-                status['field_log_complete'] = (b' perf_ms_frames ' in field_log and
-                                                b' projection_cleanup ' in field_log)
+                summary = summarize_field_log(field_log) if len(field_log) <= LOG_LIMIT else None
+                status['field_log_complete'] = bool(summary and summary['complete_samples'] and
+                                                    summary['events'].get('projection_cleanup'))
+                if summary:
+                    status['field_log_complete_samples'] = summary['complete_samples']
+                    status['field_log_incomplete_samples'] = summary['incomplete_samples']
+                    status['field_log_malformed_lines'] = summary['malformed_lines']
                 neon_states = re.findall(rb' neon_bgra ([0-2]) 0\n', field_log)
                 status['field_neon_states'] = sorted({int(state) for state in neon_states})
     (args.output / 'virtual-phone.json').write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(status, indent=2))
     if args.client_identity and not args.startup_fault and not status['selected_client_verified']:
         return False
-    if args.field_log and (not status['field_log_complete'] or status['field_log_bytes'] > 128 * 1024):
+    if args.field_log and not status['field_log_complete']:
         return False
     if args.neon_bgra and status['field_neon_states'] not in ([1], [2]):
         return False

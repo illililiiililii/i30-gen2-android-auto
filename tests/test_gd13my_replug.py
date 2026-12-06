@@ -3,15 +3,19 @@ from hashlib import sha256
 import json
 from pathlib import Path
 from queue import SimpleQueue
+from struct import pack_into
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from pyfatfs.PyFat import PyFat
+from pyfatfs.PyFatFS import PyFatFS
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from verify_gd13my_virtual_phone import (
-    DISPLAY_RELEASED, GUEST_TICKS_PER_SECOND, NativeIntegrationRun, NativeMenuVideoRun, load_ce_candidate,
-    sample_uyvy_overlay,
+    DISK_START_LBA, DISPLAY_RELEASED, GUEST_TICKS_PER_SECOND, NativeIntegrationRun, NativeMenuVideoRun,
+    bench_settings, load_ce_candidate, read_field_log, sample_uyvy_overlay,
 )
 
 
@@ -50,6 +54,41 @@ class ReplugTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'failed hash'):
                     load_ce_candidate(folder)
                 inspect.assert_not_called()
+
+    def test_bench_settings_seed_only_changed_sectors_without_writing_source(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            volume, disk = root / 'settings.fat', root / 'original.img'
+            start, size = 16, 2 * 1024 * 1024
+            volume.touch()
+            formatter = PyFat()
+            formatter.mkfs(str(volume), PyFat.FAT_TYPE_FAT12, size=size)
+            formatter.close()
+            existing = b'100 usb_accessory_end 1 5\n'
+            with PyFatFS(str(volume), preserve_case=True) as fs:
+                fs.writebytes('/i30-aa-usb-audio.opt', b'')
+                fs.writebytes('/i30-aa-diagnostics.log', existing)
+            mbr = bytearray(512)
+            mbr[510:] = b'\x55\xaa'
+            pack_into('<II', mbr, 454 + 2 * 16, start, size // 512)
+            original = mbr + bytes((start - 1) * 512) + volume.read_bytes() + b'extra partition'
+            disk.write_bytes(original)
+
+            self.assertEqual(bench_settings(disk, root, None, False), {})
+            self.assertEqual(bench_settings(disk, root, 'aa-usb', False), {})
+            overlay = bench_settings(disk, root, 'stock-bt', True, neon_bgra=True)
+            self.assertTrue(overlay)
+            self.assertLess(len(overlay), 16)
+            self.assertTrue(all(DISK_START_LBA + start <= lba < DISK_START_LBA + start + size // 512
+                                and len(sector) == 512 for lba, sector in overlay.items()))
+            self.assertEqual((root / 'settings-seed.img').stat().st_size, size)
+            with disk.open('rb') as source:
+                self.assertEqual(read_field_log(source, SimpleNamespace(overlay=overlay), root), existing)
+            with PyFatFS(str(root / 'settings-partition.img'), read_only=True) as fs:
+                self.assertFalse(fs.isfile('/i30-aa-usb-audio.opt'))
+                self.assertTrue(fs.isfile('/i30-aa-diagnostics.opt'))
+                self.assertTrue(fs.isfile('/i30-aa-neon-bgra.opt'))
+            self.assertEqual(disk.read_bytes(), original)
 
     def test_ddraw_sample_uses_the_padded_uyvy_plane(self):
         base, stride = 0x81000000, 1632
