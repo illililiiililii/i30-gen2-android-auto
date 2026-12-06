@@ -3,7 +3,7 @@
 
 static const CE_HANDLE test_file = (CE_HANDLE)1;
 static uint32_t clock_ms, position, marker = UINT32_MAX;
-static unsigned opens, closes, rotations, lines;
+static unsigned opens, closes, rotations, lines, lines_since_rotation, writes;
 static int short_write;
 
 uint32_t GetFileAttributesW(const CE_WCHAR *path) { (void)path; return marker; }
@@ -24,6 +24,7 @@ CE_HANDLE CreateFileW(const CE_WCHAR *path, uint32_t access, uint32_t share, voi
     if (creation == CREATE_ALWAYS) {
         ++rotations;
         position = 0;
+        lines_since_rotation = 0;
     }
     return test_file;
 }
@@ -46,7 +47,13 @@ int WriteFile(CE_HANDLE file, const void *data, uint32_t size, uint32_t *written
     (void)overlapped;
     if (file != test_file || position + size > LOG_LIMIT || ((const char *)data)[size - 1] != '\n')
         return 0;
-    ++lines;
+    ++writes;
+    for (uint32_t i = 0; i < size; ++i) {
+        if (((const char *)data)[i] == '\n') {
+            ++lines;
+            ++lines_since_rotation;
+        }
+    }
     *written = size - short_write;
     position += *written;
     return 1;
@@ -75,12 +82,14 @@ int exercise(void)
     clock_ms = 5000;
     diag.dropped = 1;
     diag.suppressed = 2;
+    position = diag.bytes = LOG_LIMIT - 64;
     i30_field_sample(&diag, 60, 0);
-    if (lines != 6 || diag.pictures != 60 || diag.decode_calls || diag.dropped || diag.suppressed)
+    if (rotations != 2 || lines_since_rotation != 5 || writes != 2 || lines != 6 ||
+        diag.pictures != 60 || diag.decode_calls || diag.dropped || diag.suppressed)
         return 4;
     short_write = 1;
     i30_field_event(&diag, "test_short_write", 0, 0);
     i30_field_event(&diag, "ignored", 0, 0);
     i30_field_close(&diag);
-    return diag.file || closes != 2 || lines != 7 ? 5 : 0;
+    return diag.file || closes != 3 || lines != 7 ? 5 : 0;
 }

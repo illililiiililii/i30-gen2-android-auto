@@ -1,6 +1,7 @@
 #include "ce_aa_field_diag.h"
 
 enum { LOG_LIMIT = 128 * 1024, SAMPLE_MS = 5000, OPEN_ALWAYS = 4, CREATE_ALWAYS = 2,
+       EVENT_LINE_CAPACITY = 128,
        GENERIC_WRITE = 0x40000000U, FILE_SHARE_READ = 1, FILE_END = 2, INVALID_ATTRIBUTES = UINT32_MAX };
 
 typedef struct CeMemoryStatus {
@@ -65,7 +66,7 @@ static char *append_number(char *out, uint32_t value)
     return out;
 }
 
-static void write_line(I30FieldDiag *diag, const char *line, uint32_t size)
+static void write_records(I30FieldDiag *diag, const char *records, uint32_t size)
 {
     if (diag->bytes > LOG_LIMIT - size) {
         i30_field_close(diag);
@@ -73,18 +74,16 @@ static void write_line(I30FieldDiag *diag, const char *line, uint32_t size)
         diag->bytes = 0;
     }
     uint32_t written;
-    if (!diag->file || !WriteFile(diag->file, line, size, &written, 0) || written != size) {
+    if (!diag->file || !WriteFile(diag->file, records, size, &written, 0) || written != size) {
         i30_field_close(diag);
         return;
     }
     diag->bytes += size;
 }
 
-void i30_field_event(I30FieldDiag *diag, const char *event, uint32_t a, uint32_t b)
+static char *append_event(char *out, uint32_t tick, const char *event, uint32_t a, uint32_t b)
 {
-    if (!diag || !diag->file)
-        return;
-    char line[128], *out = append_number(line, GetTickCount());
+    out = append_number(out, tick);
     *out++ = ' ';
     /* Callers supply short fixed event names, never device or peer input. */
     out = append_text(out, event);
@@ -93,7 +92,16 @@ void i30_field_event(I30FieldDiag *diag, const char *event, uint32_t a, uint32_t
     *out++ = ' ';
     out = append_number(out, b);
     *out++ = '\n';
-    write_line(diag, line, (uint32_t)(out - line));
+    return out;
+}
+
+void i30_field_event(I30FieldDiag *diag, const char *event, uint32_t a, uint32_t b)
+{
+    if (!diag || !diag->file)
+        return;
+    char line[EVENT_LINE_CAPACITY];
+    char *end = append_event(line, GetTickCount(), event, a, b);
+    write_records(diag, line, (uint32_t)(end - line));
 }
 
 void i30_field_begin_samples(I30FieldDiag *diag)
@@ -117,11 +125,14 @@ void i30_field_sample(I30FieldDiag *diag, uint32_t pictures, int final)
                     UINT32_MAX : elapsed - idle_delta;
     CeMemoryStatus memory = { .length = sizeof(memory) };
     GlobalMemoryStatus(&memory);
-    i30_field_event(diag, "perf_ms_frames", elapsed, pictures - diag->pictures);
-    i30_field_event(diag, "decode_calls_ms", diag->decode_calls, diag->decode_ms);
-    i30_field_event(diag, "display_dropped_suppressed", diag->dropped, diag->suppressed);
-    i30_field_event(diag, "system_busy_ms_ram_free", busy, memory.avail_phys);
-    i30_field_event(diag, "ram_total_va_free", memory.total_phys, memory.avail_virtual);
+    /* Keep the sample together when the bounded log rolls over. */
+    char records[5 * EVENT_LINE_CAPACITY];
+    char *end = append_event(records, now, "perf_ms_frames", elapsed, pictures - diag->pictures);
+    end = append_event(end, now, "decode_calls_ms", diag->decode_calls, diag->decode_ms);
+    end = append_event(end, now, "display_dropped_suppressed", diag->dropped, diag->suppressed);
+    end = append_event(end, now, "system_busy_ms_ram_free", busy, memory.avail_phys);
+    end = append_event(end, now, "ram_total_va_free", memory.total_phys, memory.avail_virtual);
+    write_records(diag, records, (uint32_t)(end - records));
     diag->sample_tick = now;
     diag->idle_ms = idle;
     diag->pictures = pictures;
