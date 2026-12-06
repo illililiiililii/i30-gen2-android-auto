@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+일반 OEM 설치 체크포인트와 독립 복구 결과, USB 구성 및 실기 보류 사유는 [최신 설치·복구 판정](testing/GD13MY_OEM_RELEASE_CHECK.md)에 있다. 다음 실행은 `build/oem-neon-bt-qualification/advance-status.jsonl`과 단계별 감사 결과부터 확인한다.
+
 `build/gd13my-neon-bt-integrated/`가 순정 BT와 선택형 가속의 통합 후보다. 매체 감사, 새 진단 필드 및 실기 HOLD 조건은 [최종 검증](testing/GD13MY_NEON_BT_FINAL.md)에 있다.
 
 최신 통합 후보는 `build/gd13my-final-integrated/`다. 가상폰 결과, 진단 파일 경로, 매체 재고 및 실기 체크리스트는 [통합 시험](testing/GD13MY_INTEGRATION_QUALIFICATION.md)에 있다. 실기 설치 HOLD를 유지한다.

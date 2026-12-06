@@ -1,5 +1,7 @@
 # 다음 작업
 
+최신 USB의 OEM 검증·MICOM 인계, 다음 부팅의 APP 설치, USB 없는 콜드 부팅을 `build/oem-neon-bt-qualification/`에서 순서대로 판정한다. 독립 복구는 `SkipSector1`의 해당 OEM 프로필 적용 근거와 MBR·TFAT 마운트 증거가 필요하다. [재개 지점](testing/GD13MY_OEM_RELEASE_CHECK.md)
+
 단일 에뮬레이터의 1시간 가상폰과 최종 USB 무결성 검증을 마쳤다. 순정 설치기 UI의 재시작 준비, 물리 독립 복구 진입 및 실제 순정 콜드 부팅이 남아 있다. [통합 후보 검증](testing/GD13MY_NEON_BT_FINAL.md)
 
 독립 복구는 기종용 공식 비상 매체와 진입 조건을 확보한 뒤 재생성 결과의 MBR·TFAT 배치 및 보호 구간 일치, 콜드 부팅을 확인한다. 실제 설치는 HOLD다. [복구 판정](testing/GD13MY_RECOVERY_RECHECK.md)

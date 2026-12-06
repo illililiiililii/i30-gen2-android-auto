@@ -436,6 +436,7 @@ class Gd13myProjectionTests(unittest.TestCase):
         run.lcd_blit_active = False
         run.lcd_blit_started = None
         run.boot_started = 0
+        run.frame_poll_interval = 0.15
         run.lcd_blits = {'completed': 0, 'deferred_polls': 0, 'sampled_wall_seconds': 0.0}
         run.cpu, run.display = Mock(), Mock()
         run.display.capture_rgb.return_value = ({}, None)

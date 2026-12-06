@@ -2,6 +2,12 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-07 OEM 설치 및 순정 TFAT 판정
+
+상대 LBA 4113의 쓰기 거부는 순정 `moviDisk.dll` ARM 분기에서 재현했다. 절대 LBA 135183으로 전송한 에뮬레이터 MMC 대조는 완료됐다. `mspart.dll`의 `SkipSector1` 분기는 시작 후보 1을 2로 변경하지만 보유 ROM 기본값에서 설정 이름을 찾지 못했고, 비상 복구 MBR·TFAT의 콜드 부팅은 실패 상태다. 공식 119개 원시 내용 일치와 정상 배치 PC 대조의 순정 UI 근거는 각각 구분한다. 실기 설치 HOLD. [설치·복구 판정과 USB 구성](docs/testing/GD13MY_OEM_RELEASE_CHECK.md)
+
+최신 OEM 가상 실행 재개 위치는 `build/oem-neon-bt-qualification/`의 `advance-status.jsonl`과 각 단계의 `report.json`, `audit.json`, `host-watch.jsonl`이다. 기존 1시간 시험은 재사용했다. 실기 진단 로그를 PC에서 요약하는 `tools/summarize_gd13my_field_log.py`를 추가했다.
+
 ## 2026-12-07 순정 BT·가속 통합 후보
 
 `build/gd13my-neon-bt-integrated/`에 APP 125개와 OEM USB 44개를 별도로 검증했다. 기본값은 GDI·h264bsd·순정 BT 우선이다. GDI NEON BGRA는 DiskA3 마커와 WinCE 기능 응답이 필요하고, 비활성 DirectDraw 공급자를 선택하면 기능 응답에 따라 NEON UYVY를 사용할 수 있다. DiskA3 진단에는 표시 드롭과 의도적인 선점, USB 기한·상태·세션 종료를 추가했다. 실기 설치는 HOLD다. [최신 검증과 재개 지점](docs/testing/GD13MY_NEON_BT_FINAL.md)

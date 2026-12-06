@@ -2,6 +2,8 @@
 
 **실기 설치 HOLD.** 외부 복구로 재생성된 DiskA는 다음 WinCE 부팅에서 열리지 않는다. 공식 APP 119개와 정상 파티션 배치를 사용한 PC 대조 사본에서 순정 메뉴 복귀를 확인했다. 순정 외부 복구는 로더 누락, 손상, 루트 `/install.a`가 남은 중단 상태에서 반복했다. 부팅 불능이 재현됐고 실제 기기에 설치하지 않았다. [복구 시험과 보호 범위](GD13MY_RECOVERY_RECHECK.md)
 
+같은 후보의 후속 OEM 실행과 USB 구성, TFAT ARM·MMC 대조 및 로그 집계는 최신 점검에서 이어간다. [설치와 복구 최종 점검](GD13MY_OEM_RELEASE_CHECK.md)
+
 ## 가속과 오디오
 
 `build/gd13my-neon-bt-integrated/`에 별도 통합 후보를 둔다. 기본은 GDI, h264bsd, 순정 BT 우선이다. AA USB 오디오 설정은 기존대로 다음 연결에 반영한다.

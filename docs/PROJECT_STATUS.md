@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+순정 ARM 드라이버와 MMC 대조로 상대 LBA 4113의 거부 위치를 분리했다. 보유 ROM에서 비상 복구 파티션 시작 1과 순정 드라이버 보호 구간이 어긋난다. 최신 일반 OEM 설치와 진단, 복구 USB 판정은 [OEM 설치·복구 점검](testing/GD13MY_OEM_RELEASE_CHECK.md)에 기록한다. 실제 기기 설치는 HOLD다.
+
 별도 순정 BT·가속 통합 후보는 `build/gd13my-neon-bt-integrated/`다. 옵션형 NEON BGRA 및 DirectDraw NEON UYVY와 표시 드롭·USB 로그를 포함했다. 외부 USB 복구의 순정 콜드 부팅이 실패해 실기 HOLD를 유지한다. [최신 통합 검증](testing/GD13MY_NEON_BT_FINAL.md)
 
 `build/gd13my-final-integrated/`에 GDI·순정 BT 기본, AA USB 선택 및 선택형 DiskA3 진단을 포함한 별도 APP 125개와 USB 44개를 보관한다. 순정 DiskA의 비상 재생성 뒤 루트 4113이 드라이버의 고정 보호 범위에 걸리므로 실기 HOLD다. [통합 검증](testing/GD13MY_INTEGRATION_QUALIFICATION.md) · [복구 재검증](testing/GD13MY_RECOVERY_RECHECK.md)
