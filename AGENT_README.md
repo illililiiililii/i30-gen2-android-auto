@@ -2,6 +2,10 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-06 순정 119개 복원 시험과 선택형 NEON 후보
+
+외부 복구가 파티션을 재생성하고 순정 119개 내용을 썼다. USB 분리 후 새 WinCE 부팅에서 DiskA 순정 로더를 열지 못해 실기 HOLD다. `build/oem-first-gdi/` 기준점과 USB 44개를 보존했다. 별도 `build/accel-opt-candidate/`의 변경 멤버는 i30usb.dll 하나이며 기본 출력은 GDI다. 최종 ARM 바이너리의 NEON 정확성, DirectDraw 포커스 반환 순서와 DSP 실험용 버퍼 계약을 검증했다. DirectDraw는 선택형, DSP는 비활성이다. [수치·재현 명령·실기 판정](docs/testing/GD13MY_ACCEL_RECOVERY_RESUME.md)
+
 ## 2026-12-06 첫 실기 후보와 독립 복구 판정
 
 지정 신원 125개를 유지한 첫 시험 후보는 `build/oem-first-gdi/`이며 GDI가 기본이다. 두 125개 USB 모두 순정 전체 검증을 통과했다. GDI는 준비 상태의 재부팅 후 순정 설치 완료와 디스크 파일 125개 전부 일치를 확인했다. 설치 USB를 분리한 콜드 부팅에서 기존 내비 시작 보조와 저장 보정 인식을 사용해 Android Auto 버튼이 있는 순정 메뉴를 확인했다. 적용 단계 RAM 쓰기는 APP 331,019섹터였고 지도·설정은 0이었다. 동일 64 MHz에서 GDI는 통과하고 DirectDraw는 후진 포커스 응답을 놓쳤다. 순정 로더 누락 상태에서 외부 복구기·/emergency 진입을 관측했으나 보유한 원본 USB의 루트 install.ini가 없어 복원이 멈췄다. 물리 복구 진입과 119개 복원 완료가 미확인이라 실기 HOLD다. [최신 증거·USB·중단 기준](docs/testing/GD13MY_FIRST_UNIT_GATE.md)

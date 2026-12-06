@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+독립 복구 시험에서 순정 APP 119개의 내용은 일치했지만 USB 없는 콜드 부팅에 실패했다. 별도 125개 NEON 후보의 GDI·DirectDraw 가상 시험과 DMA 버퍼 계약을 확인했다. [가속·복구 판정](testing/GD13MY_ACCEL_RECOVERY_RESUME.md)
+
 첫 실기 GDI 기본 후보, OEM 설치 및 순정 UI 독립 복구 결과는 [최신 판정](testing/GD13MY_FIRST_UNIT_GATE.md)에 있다. 실기 HOLD.
 
 2026-12-06 APP 전용 벤치 후보와 오디오 선점 시험 결과는 [최신 통합 검증](testing/GD13MY_OEM_APP_AUDIO_BENCH.md)에 있다. 실기 설치는 HOLD다.

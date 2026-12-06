@@ -51,6 +51,8 @@ void i30_ce_entry(void)
         present(&fixture) != I30_DSP_FRAME_REJECTED ||
         !i30_dsp_frame_observe(&lease, ticket, I30_DSP_PIXELS_COMPLETE) ||
         present(&fixture) != I30_DSP_FRAME_REJECTED ||
+        i30_dsp_frame_observe(&lease, ticket, I30_DSP_CPU_VISIBLE) ||
+        !i30_dsp_frame_observe(&lease, ticket, I30_DSP_OUTPUT_DMA_DONE) ||
         !i30_dsp_frame_observe(&lease, ticket, I30_DSP_CPU_VISIBLE) ||
         i30_dsp_frame_observe(&lease, ticket, I30_DSP_NO_FRAME))
         ExitThread(3);
@@ -65,6 +67,8 @@ void i30_ce_entry(void)
         fixture.directdraw_calls != 1 || fixture.gdi_calls != 1 ||
         i30_dsp_frame_finish(&lease, ticket) ||
         !i30_dsp_frame_observe(&lease, ticket, I30_DSP_INPUT_RETURNED) ||
+        i30_dsp_frame_can_reuse_input(&lease, ticket) ||
+        !i30_dsp_frame_observe(&lease, ticket, I30_DSP_INPUT_DMA_DONE) ||
         !i30_dsp_frame_finish(&lease, ticket))
         ExitThread(4);
 
@@ -76,8 +80,9 @@ void i30_ce_entry(void)
         i30_dsp_frame_observe(&lease, fixture.ticket, I30_DSP_INPUT_RETURNED) ||
         i30_dsp_frame_can_reuse_input(&lease, fixture.ticket) ||
         present(&fixture) != I30_DSP_FRAME_REJECTED ||
-        i30_dsp_frame_quiesced(&lease, ticket) ||
-        !i30_dsp_frame_quiesced(&lease, fixture.ticket))
+        i30_dsp_frame_quiesced(&lease, ticket, I30_DSP_INPUT_DMA_DONE | I30_DSP_OUTPUT_DMA_DONE) ||
+        i30_dsp_frame_quiesced(&lease, fixture.ticket, I30_DSP_OUTPUT_DMA_DONE) ||
+        !i30_dsp_frame_quiesced(&lease, fixture.ticket, I30_DSP_INPUT_DMA_DONE | I30_DSP_OUTPUT_DMA_DONE))
         ExitThread(5);
 
     ticket = i30_dsp_frame_begin(&lease);
@@ -85,12 +90,18 @@ void i30_ce_entry(void)
         !i30_dsp_frame_observe(&lease, ticket, I30_DSP_REPLY_OK) ||
         i30_dsp_frame_finish(&lease, ticket) ||
         !i30_dsp_frame_observe(&lease, ticket, I30_DSP_INPUT_RETURNED) ||
+        i30_dsp_frame_can_reuse_input(&lease, ticket) ||
+        !i30_dsp_frame_observe(&lease, ticket, I30_DSP_INPUT_DMA_DONE) ||
+        i30_dsp_frame_finish(&lease, ticket) ||
+        !i30_dsp_frame_observe(&lease, ticket, I30_DSP_OUTPUT_DMA_DONE) ||
         !i30_dsp_frame_finish(&lease, ticket))
         ExitThread(6);
 
     fixture.ticket = i30_dsp_frame_begin(&lease);
     fixture.directdraw_accepts = 1;
     if (!i30_dsp_frame_observe(&lease, fixture.ticket, I30_DSP_PIXELS_COMPLETE) ||
+        !i30_dsp_frame_observe(&lease, fixture.ticket, I30_DSP_INPUT_DMA_DONE) ||
+        !i30_dsp_frame_observe(&lease, fixture.ticket, I30_DSP_OUTPUT_DMA_DONE) ||
         !i30_dsp_frame_observe(&lease, fixture.ticket, I30_DSP_CPU_VISIBLE) ||
         !i30_dsp_frame_observe(&lease, fixture.ticket, I30_DSP_REPLY_OK) ||
         !i30_dsp_frame_observe(&lease, fixture.ticket, I30_DSP_INPUT_RETURNED) ||

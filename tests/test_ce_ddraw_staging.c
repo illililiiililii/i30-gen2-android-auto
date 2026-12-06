@@ -8,6 +8,7 @@ static uint8_t buffers[2][64] = {{0}};
 static unsigned allocated = 0, freed = 0, yielded = 0, submitted = 0;
 static int allocation_fails = 0, reply = 1;
 static unsigned expected_size = 0;
+static unsigned focus_messages = 0;
 static const I30VideoGeometry small = {4, 2, 0, 0, 4, 2};
 static const I30VideoGeometry large = {8, 2, 0, 0, 8, 2};
 static const uint8_t frame[24] = {81};
@@ -55,11 +56,27 @@ int32_t SendMessageW(CE_HANDLE window, uint32_t msg, uint32_t wparam, int32_t lp
 int32_t SendMessageTimeout(CE_HANDLE window, unsigned message, uint32_t wparam, int32_t lparam,
                            unsigned flags, unsigned timeout, uint32_t *result)
 {
+    if (window == (CE_HANDLE)2) {
+        if (!focus_messages || message != I30_DDRAW_YIELD_MESSAGE || timeout != 100)
+            ExitThread(9);
+        --focus_messages;
+        return 0; /* The UI thread misses the release deadline. */
+    }
     if (window != (CE_HANDLE)1 || message != I30_DDRAW_YIELD_MESSAGE || wparam || lparam ||
         flags || timeout != 100 || !result)
         ExitThread(4);
     ++yielded;
     return 1;
+}
+
+static int send_focus(void *context, unsigned channel, unsigned flags, const uint8_t *data, unsigned size)
+{
+    const uint8_t expected[] = {0x80, 8, 8, NATIVE, 16, 1};
+    if (channel != VIDEO_CHANNEL || flags || size != sizeof(expected) ||
+        __builtin_memcmp(data, expected, size))
+        ExitThread(10);
+    ++focus_messages;
+    return *(int *)context;
 }
 
 void i30_ce_entry(void)
@@ -84,5 +101,16 @@ void i30_ce_entry(void)
         video.ddraw_frame || video.ddraw_capacity || !video.ddraw_disabled || submitted != 4 ||
         present_i420(&video, &small, frame) || submitted != 4)
         ExitThread(8);
+    video.window = (CE_HANDLE)2;
+    video.requested_focus = PROJECTED;
+    video.granted_focus = PROJECTED;
+    int accepted = 0;
+    I30SecureChannel wire = {.context = &accepted, .send = send_focus};
+    for (; accepted <= 1; ++accepted) {
+        video.ddraw_attempted = 1;
+        if (update_focus(&wire, &video, 1) != accepted || focus_messages || video.ddraw_attempted ||
+            video.granted_focus != (accepted ? NATIVE : PROJECTED))
+            ExitThread(11);
+    }
     ExitThread(0);
 }

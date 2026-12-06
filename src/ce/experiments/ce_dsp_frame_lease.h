@@ -18,7 +18,9 @@ enum I30DspCompletion {
     I30_DSP_INPUT_RETURNED = 2,
     I30_DSP_PIXELS_COMPLETE = 4,
     I30_DSP_CPU_VISIBLE = 8,
-    I30_DSP_NO_FRAME = 16 /* Provider has released the output without producing a frame. */
+    I30_DSP_NO_FRAME = 16, /* No output pixels for this submission. */
+    I30_DSP_INPUT_DMA_DONE = 32,
+    I30_DSP_OUTPUT_DMA_DONE = 64
 };
 
 enum I30DspFrameResult {
@@ -41,8 +43,8 @@ int i30_dsp_frame_present(I30DspFrameLease *lease, uint32_t ticket,
 int i30_dsp_frame_finish(I30DspFrameLease *lease, uint32_t ticket);
 int i30_dsp_frame_quarantine(I30DspFrameLease *lease, uint32_t ticket);
 
-/* Call only when the provider proves that the failed request has stopped
- * accessing both buffers. A timeout or an ordinary reply cannot supply this. */
-int i30_dsp_frame_quiesced(I30DspFrameLease *lease, uint32_t ticket);
+/* Call only after all provider references are retired. stopped must attest
+ * both input and output DMA completion for this ticket. */
+int i30_dsp_frame_quiesced(I30DspFrameLease *lease, uint32_t ticket, unsigned stopped);
 
 #endif

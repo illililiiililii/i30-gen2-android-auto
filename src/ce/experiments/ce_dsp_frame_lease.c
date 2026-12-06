@@ -4,7 +4,8 @@ enum { IDLE, ACTIVE, PRESENTING, CONSUMED, QUARANTINED };
 enum {
     PIXEL_EVENTS = I30_DSP_PIXELS_COMPLETE | I30_DSP_CPU_VISIBLE,
     PRESENT_EVENTS = I30_DSP_REPLY_OK | PIXEL_EVENTS,
-    REUSE_EVENTS = I30_DSP_REPLY_OK | I30_DSP_INPUT_RETURNED
+    DMA_EVENTS = I30_DSP_INPUT_DMA_DONE | I30_DSP_OUTPUT_DMA_DONE,
+    REUSE_EVENTS = I30_DSP_REPLY_OK | I30_DSP_INPUT_RETURNED | I30_DSP_INPUT_DMA_DONE
 };
 
 static int current(const I30DspFrameLease *lease, uint32_t ticket)
@@ -27,6 +28,8 @@ int i30_dsp_frame_observe(I30DspFrameLease *lease, uint32_t ticket, unsigned com
         return 0;
     switch (completion) {
     case I30_DSP_REPLY_OK:
+    case I30_DSP_INPUT_DMA_DONE:
+    case I30_DSP_OUTPUT_DMA_DONE:
     case I30_DSP_INPUT_RETURNED:
         break;
     case I30_DSP_PIXELS_COMPLETE:
@@ -34,7 +37,8 @@ int i30_dsp_frame_observe(I30DspFrameLease *lease, uint32_t ticket, unsigned com
             return 0;
         break;
     case I30_DSP_CPU_VISIBLE:
-        if (!(lease->observed & I30_DSP_PIXELS_COMPLETE))
+        if ((lease->observed & (I30_DSP_PIXELS_COMPLETE | I30_DSP_OUTPUT_DMA_DONE)) !=
+            (I30_DSP_PIXELS_COMPLETE | I30_DSP_OUTPUT_DMA_DONE))
             return 0;
         break;
     case I30_DSP_NO_FRAME:
@@ -83,7 +87,7 @@ int i30_dsp_frame_present(I30DspFrameLease *lease, uint32_t ticket,
 
 int i30_dsp_frame_finish(I30DspFrameLease *lease, uint32_t ticket)
 {
-    if (!i30_dsp_frame_can_reuse_input(lease, ticket) ||
+    if (!i30_dsp_frame_can_reuse_input(lease, ticket) || !(lease->observed & I30_DSP_OUTPUT_DMA_DONE) ||
         (lease->state != CONSUMED && !(lease->observed & I30_DSP_NO_FRAME)))
         return 0;
     lease->state = IDLE;
@@ -98,9 +102,9 @@ int i30_dsp_frame_quarantine(I30DspFrameLease *lease, uint32_t ticket)
     return 1;
 }
 
-int i30_dsp_frame_quiesced(I30DspFrameLease *lease, uint32_t ticket)
+int i30_dsp_frame_quiesced(I30DspFrameLease *lease, uint32_t ticket, unsigned stopped)
 {
-    if (!current(lease, ticket) || lease->state != QUARANTINED)
+    if (!current(lease, ticket) || lease->state != QUARANTINED || (stopped & DMA_EVENTS) != DMA_EVENTS)
         return 0;
     lease->state = IDLE;
     return 1;

@@ -394,12 +394,15 @@ static int update_focus(const I30SecureChannel *wire, Projection *video, unsigne
     unsigned focus = i30_projection_surface() == video->window ? video->requested_focus : NATIVE;
     if (unsolicited && focus == video->granted_focus)
         return 1;
+    const uint8_t reply[] = {0x80, 8, 8, (uint8_t)focus, 16, (uint8_t)unsolicited};
+    /* The owner hides its overlay independently on stock priority changes.
+     * Notify the phone before synchronously contacting that same UI thread. */
+    int sent = wire->send(wire->context, VIDEO_CHANNEL, 0, reply, sizeof(reply));
 #ifdef I30_CE_DDRAW_OUTPUT
     if (focus == NATIVE)
         yield_ddraw(video);
 #endif
-    const uint8_t reply[] = {0x80, 8, 8, (uint8_t)focus, 16, (uint8_t)unsolicited};
-    if (!wire->send(wire->context, VIDEO_CHANNEL, 0, reply, sizeof(reply)))
+    if (!sent)
         return 0;
     if (unsolicited) {
         OutputDebugStringW(focus == NATIVE ? L"i30 CE projection yielded to the stock display.\r\n" :
@@ -858,7 +861,6 @@ static int microphone_message(Projection *video, unsigned flags, unsigned code,
 }
 #endif
 
-#if defined(I30_PROJECTION_NIGHT_SENSOR) || defined(I30_CE_WAVE_CAPTURE) || defined(I30_CE_WAVE_NATIVE)
 static int poll_projection(void *context)
 {
     Projection *video = context;
@@ -879,7 +881,6 @@ static int poll_projection(void *context)
 #endif
     return poll_touch(video);
 }
-#endif
 
 static int control(const I30SecureChannel *wire, Projection *video, unsigned code,
                    uint8_t *message, unsigned length)
@@ -1045,7 +1046,7 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
     while (update_focus(wire, &video, 1) && poll_touch(&video)) {
         unsigned channel, flags, code;
         uint8_t *message;
-        I30ReadPoll poll = video.input_bound ? poll_touch : 0;
+        I30ReadPoll poll = video.requested_focus ? poll_projection : (video.input_bound ? poll_touch : 0);
 #ifdef I30_CE_WAVE_NATIVE
         if (video.audio_focused || video.requested_focus) {
             if (!yield_preempted_audio(&video))

@@ -242,10 +242,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           local_mtls_test=False, custom_peer_validation=None, custom_key_type='all', aa_diagnostics=False,
           night_sensor=False, audio_playback=False, audio_capture=False, neon_bgra=False,
           h264_neon_chroma=False, directdraw_output=False):
-    if neon_bgra and (not virtual_lcd_bench or not h264_source or not bearssl_source):
-        raise ValueError('The NEON converter requires the isolated virtual LCD bench with native video')
-    if h264_neon_chroma and (not virtual_lcd_bench or not h264_source or not bearssl_source):
-        raise ValueError('The NEON chroma experiment requires the isolated virtual LCD bench with native video')
+    if (neon_bgra or h264_neon_chroma) and (not h264_source or not bearssl_source):
+        raise ValueError('The optional NEON build requires native video and BearSSL')
     if directdraw_output and (virtual_lcd_bench or not h264_source or not bearssl_source):
         raise ValueError('DirectDraw output requires a native-window build with h264bsd and BearSSL')
     source = ROOT / 'src/ce'
@@ -464,7 +462,7 @@ def main():
     parser.add_argument('--video-decoder', choices=('h264bsd', 'dsp'), default='h264bsd',
                         help='Request a video decoder. DSP is gated until its driver contract is verified.')
     parser.add_argument('--neon-bgra', action='store_true',
-                        help='Use the Cortex-A8 NEON BGRA converter in the isolated LCD bench')
+                        help='Use the Cortex-A8 NEON BGRA converter in an opt-in projection build')
     parser.add_argument('--video-format', choices=('bgra', 'rgb565'), default='bgra',
                         help='Select the WinCE DIB color path; BGRA remains the validated fallback')
     parser.add_argument('--codegen', choices=tuple(CODEGEN_FLAGS), default='armv4t-os',
@@ -474,7 +472,7 @@ def main():
     parser.add_argument('--h264-fast-copy', action='store_true',
                         help='Opt-in inline aligned memcpy specialization for h264bsd reference rows')
     parser.add_argument('--h264-neon-chroma', action='store_true',
-                        help='Use experimental 8-wide NEON chroma interpolation in the isolated LCD bench')
+                        help='Use experimental 8-wide NEON chroma interpolation in an opt-in projection build')
     parser.add_argument('--aoa-model', choices=('Android Auto', 'Android Open Automotive Protocol'),
                         default='Android Auto',
                         help='AOA model string; AARE v1.6.0 accepts both values; default preserves the stable identity')
@@ -520,10 +518,8 @@ def main():
         parser.error('--h264-source needs an h264bsd source tree and --bearssl-source')
     if args.virtual_lcd_bench and not args.h264_source:
         parser.error('--virtual-lcd-bench requires --h264-source')
-    if args.neon_bgra and not args.virtual_lcd_bench:
-        parser.error('--neon-bgra requires --virtual-lcd-bench')
-    if args.h264_neon_chroma and not args.virtual_lcd_bench:
-        parser.error('--h264-neon-chroma requires --virtual-lcd-bench')
+    if (args.neon_bgra or args.h264_neon_chroma) and not args.h264_source:
+        parser.error('NEON requires --h264-source')
     if args.aa_diagnostics and (not args.h264_source or not args.bearssl_source):
         parser.error('--aa-diagnostics requires both --bearssl-source and --h264-source')
     if args.night_sensor and not args.h264_source:

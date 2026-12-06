@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+기존 GDI 후보와 USB는 `build/oem-first-gdi/`, 별도 NEON 125개 후보는 `build/accel-opt-candidate/`다. 순정 복구가 콜드 부팅을 통과하지 못해 실기 HOLD다. [최신 복구·가속 증거](testing/GD13MY_ACCEL_RECOVERY_RESUME.md)
+
 첫 실기 후보 인계는 [GDI 후보, 동일 클록 비교, 설치·복구 게이트](testing/GD13MY_FIRST_UNIT_GATE.md)에서 재개한다.
 
 [APP 전용 벤치 후보·오디오 선점·외부 복구 검증](testing/GD13MY_OEM_APP_AUDIO_BENCH.md)이 최신 인계다. 아래는 이전 단계의 근거다.
