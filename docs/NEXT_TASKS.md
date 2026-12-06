@@ -1,5 +1,7 @@
 # 다음 작업
 
+독립 복구는 기종용 공식 비상 매체와 진입 조건을 확보한 뒤 재생성 결과의 MBR·TFAT 배치 및 보호 구간 일치, 콜드 부팅을 확인한다. 실제 설치는 HOLD다. [복구 판정](testing/GD13MY_RECOVERY_RECHECK.md)
+
 실기 오디오 계측은 순정 A2DP·HFP와 AA 화면의 동시 사용, 안내·음성인식 경로, BT 해제·USB 재연결 순서다. [확인 항목](testing/GD13MY_STOCK_BT_AUDIO.md)
 
 순정 VID1 실험 후보의 실기 계측 범위는 성공 프레임, 타임아웃과 DMA·DPB 반환, WinCE의 캐시·화면 동작이다. 독립 복구가 검증될 때까지 실기 설치 HOLD를 유지한다. [실험 후보와 확인 범위](testing/GD13MY_VID1_EXPERIMENT.md)

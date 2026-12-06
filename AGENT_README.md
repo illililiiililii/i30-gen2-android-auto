@@ -2,6 +2,12 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-06 통합 후보·실기 진단·복구 재검증
+
+`build/gd13my-final-integrated/`에 별도 APP 125개 및 OEM USB 44개를 구성했다. 기본은 GDI·h264bsd·순정 BT 우선이다. AA USB 오디오의 온전한 PCM 블록 복사를 한 번 줄였고 DiskA3에 선택형 128 KiB 진단을 추가했다. 가상폰 장시간·재연결, 매체 감사 및 실기 체크리스트는 [통합 검증](docs/testing/GD13MY_INTEGRATION_QUALIFICATION.md)에 있다.
+
+`moviDisk.dll`의 고정 보호 범위가 비상 포맷의 첫 TFAT 루트 클러스터보다 한 섹터 뒤에서 끝난다. 순정 USB 복구가 다음 루트 클러스터의 첫 쓰기를 거부하는 이유다. 공식 APP 119개를 정상 MBR이 있는 PC 사본에 겹치면 USB 없이 순정 메뉴를 확인할 수 있다. 외부 USB 경로의 DiskA 콜드 부팅은 여전히 실패하므로 실기 HOLD를 유지한다. [복구 증거](docs/testing/GD13MY_RECOVERY_RECHECK.md)
+
 ## 2026-12-06 순정 블루투스 우선 오디오 후보
 
 `build/stock-bt-audio-candidate/`의 125개 별도 후보는 기본값 순정 블루투스 우선과 선택형 AA USB 오디오를 제공한다. DiskA3의 선택값을 다음 서비스 검색에서 읽고, BT 우선에서 USB PCM·마이크 없이 영상과 터치를 연다. 최종 화면·음성의 물리 라우팅과 BT 자동 폴백에 필요한 프로필 상태는 실기 확인 대상이다. 기존 GDI·NEON·DSP 후보와 GDI·DSP USB 해시를 확인했다. 실기 HOLD. [오디오 선택과 확인 항목](docs/testing/GD13MY_STOCK_BT_AUDIO.md)

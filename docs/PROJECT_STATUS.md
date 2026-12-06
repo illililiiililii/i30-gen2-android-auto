@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+`build/gd13my-final-integrated/`에 GDI·순정 BT 기본, AA USB 선택 및 선택형 DiskA3 진단을 포함한 별도 APP 125개와 USB 44개를 보관한다. 순정 DiskA의 비상 재생성 뒤 루트 4113이 드라이버의 고정 보호 범위에 걸리므로 실기 HOLD다. [통합 검증](testing/GD13MY_INTEGRATION_QUALIFICATION.md) · [복구 재검증](testing/GD13MY_RECOVERY_RECHECK.md)
+
 순정 BT 우선과 선택형 AA USB 오디오를 별도 125개 후보에 적용했다. 기존 가속 후보를 보존했고 실기 HOLD다. [오디오 검증](testing/GD13MY_STOCK_BT_AUDIO.md)
 
 순정 VID1을 실제 호출하는 선택형 DSP·NEON UYVY 후보 125개를 별도로 제작했다. ARM 환경에서 호출과 폴백을 검증했다. 실기 HOLD. [실험 후보](testing/GD13MY_VID1_EXPERIMENT.md)
