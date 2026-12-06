@@ -14,8 +14,9 @@ from pyfatfs.PyFatFS import PyFatFS
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from verify_gd13my_virtual_phone import (
-    DISK_START_LBA, DISPLAY_RELEASED, GUEST_TICKS_PER_SECOND, NativeIntegrationRun, NativeMenuVideoRun,
-    bench_settings, load_ce_candidate, read_field_log, sample_uyvy_overlay,
+    AV_PATH, DISK_START_LBA, DISPLAY_RELEASED, GUEST_TICKS_PER_SECOND,
+    NativeIntegrationRun, NativeMenuVideoRun, bench_settings, load_ce_candidate,
+    read_field_log, sample_uyvy_overlay, verify_display_publishers,
 )
 
 
@@ -90,6 +91,17 @@ class ReplugTests(unittest.TestCase):
                 self.assertTrue(fs.isfile('/i30-aa-neon-bgra.opt'))
             self.assertEqual(disk.read_bytes(), original)
 
+    def test_native_navigation_requires_matching_display_publisher_files(self):
+        data = {AV_PATH + name: name.encode('ascii') for name in ('LibSystem.dll', 'LibVideo.dll')}
+        files = SimpleNamespace(isfile=data.__contains__, readbytes=data.__getitem__)
+        expected = {Path(path).name: sha256(content).hexdigest() for path, content in data.items()}
+        verify_display_publishers(files, {'stock_display_sha256': expected})
+        with self.assertRaisesRegex(ValueError, 'both stock display publishers'):
+            verify_display_publishers(files, {'stock_display_sha256': {'LibSystem.dll': expected['LibSystem.dll']}})
+        data[AV_PATH + 'LibVideo.dll'] = b'different'
+        with self.assertRaisesRegex(ValueError, 'mismatch: LibVideo'):
+            verify_display_publishers(files, {'stock_display_sha256': expected})
+
     def test_ddraw_sample_uses_the_padded_uyvy_plane(self):
         base, stride = 0x81000000, 1632
         size = 479 << 16 | 799
@@ -158,6 +170,16 @@ class ReplugTests(unittest.TestCase):
         with patch.object(NativeMenuVideoRun, 'service_usb_test'):
             run.service_usb_test()
         run.inspect_projection.assert_called_once_with()
+
+    def test_unavailable_guest_time_finishes_normal_streaming_trial_early(self):
+        self.run.stage = 'frame'
+        self.run.phone_port = SimpleNamespace(version=True, tls=SimpleNamespace(ready=False))
+        self.run.uart.output = b'i30 CE TLS guest UTC unavailable or invalid.\r\n'
+        self.run.closing, self.run.log_milestone = Mock(), Mock()
+        self.run.publish_frame()
+        self.assertEqual(self.run.startup_error, 'guest-utc-unavailable')
+        self.run.closing.set.assert_called_once_with()
+        self.run.log_milestone.assert_called_once_with('projection-startup-failed', reason='guest-utc-unavailable')
 
     def test_scripted_contact_waits_for_outstanding_frame(self):
         run = self.run

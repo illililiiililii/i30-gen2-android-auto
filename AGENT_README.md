@@ -8,6 +8,8 @@ Windows 직접 WinUSB 제어 요청은 시간 초과 또는 대기 실패 뒤 �
 
 WinCE 진단 표본은 회전 경계에서 한 번에 쓰고, 헤드리스 진단 시험은 64 MiB 설정 파티션의 변경 섹터만 RAM 오버레이에 시드한다. 호스트 WinUSB 함수 바인딩을 재사용한다. 엄격한 TLS는 LF와 CRLF PEM을 모두 읽고 틀린 피어 핀을 거부했다. `mspart.dll`의 기본 유형 선택에서 복구 길이 524,287섹터가 `0x06`을 반환하는 것을 확인했다. [시험과 남은 복구 조건](docs/testing/GD13MY_AUTONOMOUS_STABILITY.md)
 
+최신 PC용 APP은 `build/gd13my-autonomous-20261207/app-stability/`다. 직전 125개에서 `i30usb.dll`만 바뀌었고 매니페스트와 OEM ARM 검증이 있다. 헤드리스 시험은 입력 이미지의 표시 DLL 해시를 확인하고, 승인된 가상 시각 설정이 빠져 TLS가 중단되거나 CA가 올바르지 않으면 원인을 남긴다.
+
 ## 2026-12-07 순정 누름 표시·실폰 TLS·TFAT 초기화
 
 `build/gd13my-native-press-final/`에 최종 PC 후보를 보관한다. 주 메뉴 Android Auto 항목을 경로정보와 겹치던 ID `31`에서 `0x7f01`로 옮겼다. 헤드리스 순정 WinCE에서 청록색 누름, 영역 밖 해제 취소와 유효한 탭의 리스너 시작을 확인했다. 전체 APP 125개 중 내비 실행 파일과 GCF만 바뀌었으며 OEM USB 44개 SHA-256과 목록 43개 순정 ARM CRC가 통과했다.

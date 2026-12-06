@@ -22,12 +22,15 @@ from pyfatfs.PyFatFS import PyFatFS
 
 import emulate_gd13my as kernel
 from build_ce_minimal import import_assembly, native_sections, pe_image
+from build_gd13my_aa_lab import AV_PATH
 from build_gd13my_diska import PARTITION_OFFSET
 from gd13my_display import RGB565
 from gd13my_mmio import ReadOnlyHsMmc
 from gd13my_musb import INTRTX, HostMusb, UsbTransferError, UsbTransferPending
 from gd13my_software_gl import GuestGL
 from inspect_ce_pe import inspect as inspect_ce_pe, rom_exports
+from patch_gd13my_display import DISPLAY_HASHES
+from patch_gd13my_settings import NAVIGATION, verify_stock
 from summarize_gd13my_field_log import LOG_LIMIT, summarize as summarize_field_log
 from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages, NAVIGATION_CONSENT_ENABLED,
                          NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET,
@@ -853,6 +856,8 @@ class ReplugNativeAutoRun(ReplugNativeMenuRun):
 class NativeIntegrationRun(NativeMenuVideoRun):
     """Use actual guest touch sampling, a changing stream and USB re-enumeration."""
 
+    startup_error = None
+
     def __init__(self, *args, cycles, camera, restore_map, reopen=False, soak_seconds=0, **kwargs):
         super().__init__(*args, **kwargs)
         self.cycles = cycles
@@ -918,6 +923,16 @@ class NativeIntegrationRun(NativeMenuVideoRun):
 
     def publish_frame(self):
         phone = self.phone_port
+        if self.stage in ('frame', 'map-reopen-frame') and phone.version and not phone.tls.ready:
+            recent = self.uart.output[-4096:]
+            for marker, reason in (
+                    (b'i30 CE TLS guest UTC unavailable or invalid.', 'guest-utc-unavailable'),
+                    (b'i30 CE TLS trust CA missing, unreadable or invalid.', 'guest-trust-ca-invalid')):
+                if marker in recent:
+                    self.startup_error = reason
+                    self.log_milestone('projection-startup-failed', reason=reason)
+                    self.closing.set()
+                    return
         if (isinstance(phone, GearheadStartupPhone) and phone.focus_wait_started is not None and
                 not phone.video_started and monotonic() - phone.focus_wait_started >= 8):
             self.log_milestone('focus-wait-without-video', bulk_in_pending=bool(phone.controller.pending_reads))
@@ -1227,6 +1242,17 @@ def load_ce_candidate(folder):
     return result
 
 
+def verify_display_publishers(files, manifest):
+    expected = manifest.get('stock_display_sha256')
+    if not isinstance(expected, dict) or expected.keys() != DISPLAY_HASHES.keys():
+        raise ValueError('Native navigation requires a manifest for both stock display publishers')
+    for name, original in DISPLAY_HASHES.items():
+        path = AV_PATH + name
+        if (not files.isfile(path) or expected[name] == original or
+                sha256(files.readbytes(path)).hexdigest() != expected[name]):
+            raise ValueError(f'Native navigation display publisher mismatch: {name}')
+
+
 def bench_settings(disk, staging, route, field_log, neon_bgra=False):
     """Seed changed DiskA3 sectors in the volatile MMC overlay."""
     if route is None and not field_log and not neon_bgra:
@@ -1294,6 +1320,11 @@ def verify(args):
     with progress_path.open('a', encoding='utf-8') as log:
         print(json.dumps({'stage': 'harness-started', 'host_monotonic': monotonic()}), file=log)
     manifest = json.loads(args.manifest.read_text(encoding='utf-8-sig'))
+    native_navigation = args.native_menu or args.native_auto
+    if native_navigation:
+        verify_stock(NAVIGATION, native_navigation.read_bytes())
+        with PyFatFS(str(args.image), offset=PARTITION_OFFSET, read_only=True) as files:
+            verify_display_publishers(files, manifest)
     candidate = load_ce_candidate(args.ce_build) if args.ce_build else {}
     if args.ce_ddraw_provider:
         from build_ce_sdk_probes import audit
@@ -1328,7 +1359,6 @@ def verify(args):
             ctx.load_cert_chain(cert, key)
         patch = staging / 'virtual-phone.img'
         shutil.copyfile(args.image, patch)
-        native_navigation = args.native_menu or args.native_auto
         startup = None if native_navigation else build_probe(
             args.compiler, staging, args.lcd_bench, args.owned_window, args.calibrate, args.audio_query)
         with PyFatFS(str(patch), offset=PARTITION_OFFSET, preserve_case=True) as files:
@@ -1531,8 +1561,12 @@ def verify(args):
                     status['field_log_malformed_lines'] = summary['malformed_lines']
                 neon_states = re.findall(rb' neon_bgra ([0-2]) 0\n', field_log)
                 status['field_neon_states'] = sorted({int(state) for state in neon_states})
+            if args.stream_frames and run.startup_error:
+                status['projection_startup_error'] = run.startup_error
     (args.output / 'virtual-phone.json').write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(status, indent=2))
+    if status.get('projection_startup_error'):
+        return False
     if args.client_identity and not args.startup_fault and not status['selected_client_verified']:
         return False
     if args.field_log and not status['field_log_complete']:
@@ -1698,8 +1732,6 @@ def main():
     if args.startup_fault and (not args.native_menu or not args.stock_ui or args.auto_preferences != 'both' or
                                args.stream_frames or args.replug_after_frame or args.drop_after_discovery):
         parser.error('--startup-fault requires standalone --native-menu, --stock-ui and --auto-preferences both')
-    if native_navigation and not json.loads(args.manifest.read_text(encoding='utf-8-sig')).get('stock_display_sha256'):
-        parser.error('Native navigation mode requires an image with the stock display publisher')
     if args.replug_after_frame and not native_navigation:
         parser.error('--replug-after-frame requires --native-menu or --native-auto')
     if args.stream_frames and (not args.native_menu or args.native_auto or args.replug_after_frame or args.stream_frames < 12):
