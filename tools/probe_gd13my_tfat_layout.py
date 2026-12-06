@@ -70,6 +70,46 @@ def driver_ioctl_dispatch(driver, ioctl):
     return outcomes[rva]
 
 
+def partition_type_selection(index, read, bytes_per_sector, lengths):
+    """Run mspart's default MBR type selection with only its division import stubbed."""
+    module, = (row for row in index['contents'] if row['name'].casefold() == 'mspart.dll')
+    _, _, sections = module_headers(module, read)
+    size, rva, raw_size, source, address, _, _ = next(section for section in sections if section[1] == 0x1000)
+    base = address - rva
+    code = read(source, min(size, raw_size))[0]
+    division_slot, = unpack_from('<I', code, 0x2c04 - rva)
+    if not base + 0x6000 <= division_slot < base + 0x7000:
+        raise ValueError('Unexpected mspart division import')
+    cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+    cpu.mem_map(address, 0x6000)
+    cpu.mem_write(address, code)
+    scratch = 0x20000000
+    cpu.mem_map(scratch, 0x2000)
+    store, result, divide, stop = (scratch + offset for offset in (0x40, 0x100, 0x1f00, 0x1f04))
+    cpu.mem_write(division_slot, pack('<I', divide))
+    cpu.mem_write(store + 0x2c, pack('<I', bytes_per_sector))
+
+    def divide_unsigned(cpu, _address, _size, _unused):
+        quotient, remainder = divmod(cpu.reg_read(UC_ARM_REG_R1), cpu.reg_read(UC_ARM_REG_R0))
+        cpu.reg_write(UC_ARM_REG_R0, quotient)
+        cpu.reg_write(UC_ARM_REG_R1, remainder)
+        cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
+
+    cpu.hook_add(UC_HOOK_CODE, divide_unsigned, begin=divide, end=divide)
+    selected = {}
+    for length in lengths:
+        cpu.mem_write(result, b'\xff')
+        for register, value in ((UC_ARM_REG_R0, store), (UC_ARM_REG_R1, length), (UC_ARM_REG_R2, 0),
+                                (UC_ARM_REG_R3, result), (UC_ARM_REG_SP, scratch + 0x1e00),
+                                (UC_ARM_REG_LR, stop)):
+            cpu.reg_write(register, value)
+        cpu.emu_start(base + 0x2a48, stop, count=1800)
+        if cpu.reg_read(UC_ARM_REG_PC) != stop:
+            raise ValueError('The stock partition type selector did not return')
+        selected[length] = cpu.mem_read(result, 1)[0]
+    return selected
+
+
 def run_formatter(address, code, total_sectors, bytes_per_sector, cluster_sectors, reserved, fats):
     if address != 0xc02f1000:
         raise ValueError('Unexpected stock k.fatutil.dll mapping')
@@ -146,6 +186,10 @@ def main():
     args = parser.parse_args()
     geometry = journal_geometry(args.journal)
     index, read = inspect_rom(ROM_PATH.read_bytes(), include_reader=True)
+    selected_types = partition_type_selection(index, read, geometry['bytes'],
+                                              (4096, 65536, geometry['length'], geometry['length'] + 1, 2097152))
+    if selected_types[geometry['length']] != geometry['mbr_type']:
+        raise ValueError(f'Default partition type does not match the journal: {selected_types}')
     address, code = formatter_text(index, read)
     observed = run_formatter(address, code, geometry['length'], geometry['bytes'], geometry['cluster_sectors'],
                              geometry['reserved'], geometry['fats'])
@@ -164,6 +208,7 @@ def main():
     if reserved_prefixes != [DISK_START_LBA] * 2:
         raise ValueError(f'Unexpected high-capacity device prefix: {reserved_prefixes}')
     print(json.dumps({'formatter_text_sha256': sha256(code).hexdigest(), 'mbr_bpb': geometry,
+                      'default_mbr_types_by_sector_count': {size: hex(value) for size, value in selected_types.items()},
                       'native_formatter': observed, 'native_driver_dispatch': control,
                       'capacity_inputs': capacities, 'driver_reserved_prefixes': reserved_prefixes,
                       'recorded_root_first_sector': root,
