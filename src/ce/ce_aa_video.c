@@ -9,6 +9,9 @@
 #endif
 
 #include "h264bsd_decoder.h"
+#ifdef I30_FIELD_DIAGNOSTICS
+#include "ce_aa_field_diag.h"
+#endif
 
 #ifdef I30_CE_DSP_VIDEO
 #include "experiments/ce_dsp_video.h"
@@ -45,6 +48,9 @@ int StretchDIBits(CE_HANDLE, int, int, int, int, int, int, int, int,
 
 struct I30Video {
     storage_t decoder;
+#ifdef I30_FIELD_DIAGNOSTICS
+    I30FieldDiag *diag;
+#endif
     unsigned picture;
 #ifdef I30_CE_DSP_VIDEO
     I30DspVideo *dsp;
@@ -100,8 +106,24 @@ I30Video *i30_video_open(void)
     video->dsp_i420 = 0;
     video->dsp_i420_bytes = 0;
 #endif
+#ifdef I30_FIELD_DIAGNOSTICS
+    video->diag = 0;
+#endif
     return video;
 }
+
+#ifdef I30_FIELD_DIAGNOSTICS
+void i30_video_measure(I30Video *video, I30FieldDiag *diag)
+{
+    video->diag = diag;
+#ifdef I30_CE_DSP_VIDEO
+    if (video->dsp)
+        i30_dsp_video_measure(video->dsp, diag);
+    else
+        i30_field_event(diag, "dsp_fallback", I30_DSP_STATE_ALLOC_FAILED, 0);
+#endif
+}
+#endif
 
 #ifdef I30_VIDEO_DDRAW_EXPERIMENT
 void i30_video_yield_overlay(I30Video *video)
@@ -296,7 +318,14 @@ static int decode_software(I30Video *video, const I30VideoTarget *target, uint8_
 #endif
     while (size) {
         u32 used = 0;
+#ifdef I30_FIELD_DIAGNOSTICS
+        uint32_t started = video->diag ? i30_field_decode_start(video->diag) : 0;
+#endif
         u32 result = h264bsdDecode(&video->decoder, bytes, size, video->picture, &used);
+#ifdef I30_FIELD_DIAGNOSTICS
+        if (video->diag)
+            i30_field_decode_end(video->diag, started);
+#endif
         if (result > H264BSD_HDRS_RDY || used > size || (!used && ++stalled > 2U))
             return I30_VIDEO_PUSH_ERROR(video);
         if (result == H264BSD_HDRS_RDY &&

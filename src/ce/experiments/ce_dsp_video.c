@@ -1,5 +1,6 @@
 #include "ce_dsp_video.h"
 #include "../ce_minimal.h"
+#include "../ce_aa_field_diag.h"
 #include "h264bsd_byte_stream.h"
 #include "h264bsd_nal_unit.h"
 #include "h264bsd_seq_param_set.h"
@@ -48,6 +49,9 @@ struct I30DspVideo {
     uint8_t sps[PARAMETER_CAPACITY], pps[PARAMETER_CAPACITY];
     unsigned sps_size, pps_size;
     int active, software_only, quarantined;
+#ifdef I30_FIELD_DIAGNOSTICS
+    I30FieldDiag *diag;
+#endif
 };
 
 static int ioctl_call(I30DspVideo *video, unsigned command, void *buffer, unsigned size, uint32_t *status)
@@ -230,9 +234,14 @@ static int inspect_packet(I30DspVideo *video, const uint8_t *data, unsigned size
 }
 
 static int fallback(I30DspVideo *video, void *context, I30DspSoftwareDecode software,
-                    uint8_t *bytes, unsigned size)
+                    uint8_t *bytes, unsigned size, enum I30DspFallback reason)
 {
     stop(video);
+#ifdef I30_FIELD_DIAGNOSTICS
+    i30_field_event(video->diag, "dsp_fallback", reason, video->quarantined);
+#else
+    (void)reason;
+#endif
     OutputDebugStringW(video->quarantined ?
         L"i30 DSP buffers quarantined. Switching to h264bsd.\r\n" :
         L"i30 DSP switching to h264bsd.\r\n");
@@ -253,11 +262,22 @@ I30DspVideo *i30_dsp_video_open(void)
     return video;
 }
 
+#ifdef I30_FIELD_DIAGNOSTICS
+void i30_dsp_video_measure(I30DspVideo *video, I30FieldDiag *diag)
+{
+    video->diag = diag;
+}
+#endif
+
 void i30_dsp_video_close(I30DspVideo *video)
 {
     if (!video)
         return;
     stop(video);
+#ifdef I30_FIELD_DIAGNOSTICS
+    if (video->quarantined && !video->software_only)
+        i30_field_event(video->diag, "dsp_fallback", I30_DSP_CLOSE_QUARANTINED, 1);
+#endif
     /* After an ambiguous completion the retained CE handles keep the driver
      * mappings and the named claim alive until the process/target resets. */
     free(video->history);
@@ -272,7 +292,7 @@ int i30_dsp_video_push(I30DspVideo *video, uint8_t *bytes, unsigned size, void *
 
     unsigned kinds = 0;
     if (!inspect_packet(video, bytes, size, &kinds))
-        return fallback(video, context, software, bytes, size);
+        return fallback(video, context, software, bytes, size, I30_DSP_UNSUPPORTED_PACKET);
 
     const unsigned headers = (1U << SPS) | (1U << PPS);
     const int keyframe = (kinds & (1U << IDR)) != 0;
@@ -283,7 +303,7 @@ int i30_dsp_video_push(I30DspVideo *video, uint8_t *bytes, unsigned size, void *
     if (!video->history)
         video->history = malloc(HISTORY_CAPACITY);
     if (!video->history || size > HISTORY_CAPACITY - history_needed)
-        return fallback(video, context, software, bytes, size);
+        return fallback(video, context, software, bytes, size, I30_DSP_HISTORY_LIMIT);
     if (!picture) {
         memcpy(video->history + video->history_size, bytes, size);
         video->history_size += size;
@@ -291,9 +311,14 @@ int i30_dsp_video_push(I30DspVideo *video, uint8_t *bytes, unsigned size, void *
     }
     const unsigned prefix = video->active ? video->pending_offset : 0;
     const unsigned pending = video->history_size - prefix;
-    if (size > INPUT_CAPACITY || pending > INPUT_CAPACITY - size ||
-        (!video->active && (!can_restart || !start(video))))
-        return fallback(video, context, software, bytes, size);
+    if (size > INPUT_CAPACITY || pending > INPUT_CAPACITY - size)
+        return fallback(video, context, software, bytes, size, I30_DSP_INPUT_LIMIT);
+    if (!video->active) {
+        if (!can_restart)
+            return fallback(video, context, software, bytes, size, I30_DSP_NO_RANDOM_ACCESS);
+        if (!start(video))
+            return fallback(video, context, software, bytes, size, I30_DSP_START_FAILED);
+    }
 
     uint8_t *input = (uint8_t *)(uintptr_t)video->input.va;
     memcpy(input, video->history + prefix, pending);
@@ -311,10 +336,21 @@ int i30_dsp_video_push(I30DspVideo *video, uint8_t *bytes, unsigned size, void *
      * ordinary successful synchronous DECODE is the same ownership boundary
      * at which DMB unlocks the display surface. Never treat an error that way. */
     uint32_t status;
-    if (!ioctl_call(video, VID_DECODE, request, sizeof(*request), &status) ||
+#ifdef I30_FIELD_DIAGNOSTICS
+    uint32_t started = video->diag ? i30_field_decode_start(video->diag) : 0;
+#endif
+    int completed = ioctl_call(video, VID_DECODE, request, sizeof(*request), &status);
+#ifdef I30_FIELD_DIAGNOSTICS
+    if (video->diag)
+        i30_field_decode_end(video->diag, started);
+#endif
+    if (!completed ||
         status || (request->status != 0U && request->status != 0x65U)) {
         video->quarantined = 1;
-        return fallback(video, context, software, bytes, size);
+#ifdef I30_FIELD_DIAGNOSTICS
+        i30_field_event(video->diag, "dsp_decode_status", status, request->status);
+#endif
+        return fallback(video, context, software, bytes, size, I30_DSP_DECODE_FAILED);
     }
     if (can_restart) {
         if (restart_size) {

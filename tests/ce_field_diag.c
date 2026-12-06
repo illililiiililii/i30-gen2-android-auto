@@ -1,0 +1,84 @@
+/* Exercise the CE logger's quota and disabled/error paths without a device. */
+#include "../src/ce/ce_aa_field_diag.c"
+
+static const CE_HANDLE test_file = (CE_HANDLE)1;
+static uint32_t clock_ms, position, marker = UINT32_MAX;
+static unsigned opens, closes, rotations, lines;
+static int short_write;
+
+uint32_t GetFileAttributesW(const CE_WCHAR *path) { (void)path; return marker; }
+uint32_t GetTickCount(void) { return clock_ms; }
+uint32_t GetIdleTime(void) { return clock_ms / 2; }
+
+void GlobalMemoryStatus(CeMemoryStatus *value)
+{
+    value->total_phys = 32768;
+    value->avail_phys = 10240;
+}
+
+CE_HANDLE CreateFileW(const CE_WCHAR *path, uint32_t access, uint32_t share, void *security,
+                     uint32_t creation, uint32_t flags, CE_HANDLE template_file)
+{
+    (void)path; (void)access; (void)share; (void)security; (void)flags; (void)template_file;
+    ++opens;
+    if (creation == CREATE_ALWAYS) {
+        ++rotations;
+        position = 0;
+    }
+    return test_file;
+}
+
+int CloseHandle(CE_HANDLE file)
+{
+    if (file != test_file)
+        return 0;
+    ++closes;
+    return 1;
+}
+
+uint32_t SetFilePointer(CE_HANDLE file, int32_t distance, int32_t *high, uint32_t method)
+{
+    return file == test_file && !distance && !*high && method == FILE_END ? position : UINT32_MAX;
+}
+
+int WriteFile(CE_HANDLE file, const void *data, uint32_t size, uint32_t *written, void *overlapped)
+{
+    (void)overlapped;
+    if (file != test_file || position + size > LOG_LIMIT || ((const char *)data)[size - 1] != '\n')
+        return 0;
+    ++lines;
+    *written = size - short_write;
+    position += *written;
+    return 1;
+}
+
+int exercise(void)
+{
+    I30FieldDiag diag = {0};
+    i30_field_open(&diag);
+    i30_field_event(&diag, "ignored", 1, 2);
+    if (diag.file || opens || lines)
+        return 1;
+    marker = 0x10;
+    i30_field_open(&diag);
+    if (diag.file || opens)
+        return 2;
+
+    marker = 0;
+    position = LOG_LIMIT - 1;
+    i30_field_open(&diag);
+    clock_ms = 1200;
+    i30_field_decode_end(&diag, 1190);
+    i30_field_event(&diag, "route_aa_usb", 1, 1);
+    if (opens != 2 || closes != 1 || rotations != 1 || lines != 1 || diag.decode_ms != 10)
+        return 3;
+    clock_ms = 5000;
+    i30_field_sample(&diag, 60);
+    if (lines != 5 || diag.pictures != 60 || diag.decode_calls)
+        return 4;
+    short_write = 1;
+    i30_field_event(&diag, "test_short_write", 0, 0);
+    i30_field_event(&diag, "ignored", 0, 0);
+    i30_field_close(&diag);
+    return diag.file || closes != 2 || lines != 6 ? 5 : 0;
+}

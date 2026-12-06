@@ -3,6 +3,12 @@
 
 #include "ce_aa_video.h"
 #include "ce_aa_native_win.h"
+#ifdef I30_FIELD_DIAGNOSTICS
+#include "ce_aa_field_diag.h"
+#define FIELD_EVENT(video, name, a, b) i30_field_event(&(video)->diag, name, a, b)
+#else
+#define FIELD_EVENT(video, name, a, b) ((void)0)
+#endif
 #ifdef I30_CE_DDRAW_OUTPUT
 #include "ce_aa_ddraw.h"
 int32_t SendMessageW(CE_HANDLE, uint32_t, uint32_t, int32_t);
@@ -64,6 +70,10 @@ typedef struct Projection {
     CE_HANDLE window;
     CE_HANDLE video_stopped;
     I30Video *decoder;
+#ifdef I30_FIELD_DIAGNOSTICS
+    I30FieldDiag diag;
+    unsigned diag_presented;
+#endif
 #ifdef I30_CE_DDRAW_OUTPUT
     uint8_t *ddraw_frame;
     unsigned ddraw_capacity;
@@ -421,6 +431,8 @@ static int update_focus(const I30SecureChannel *wire, Projection *video, unsigne
         OutputDebugStringW(focus == NATIVE ? L"i30 CE projection yielded to the stock display.\r\n" :
                                              L"i30 CE projection resumed on its authorized surface.\r\n");
     }
+    if (video->granted_focus != focus)
+        FIELD_EVENT(video, "video_focus", focus, unsolicited);
     video->granted_focus = focus;
     return 1;
 }
@@ -660,8 +672,10 @@ static void release_audio(Projection *video)
     video->audio_focused = 0;
     video->audio_used = 0;
     if (video->audio_output) {
-        if (i30_playback_release(video->audio_output) != MMSYSERR_NOERROR)
+        MMRESULT result = i30_playback_release(video->audio_output);
+        if (result != MMSYSERR_NOERROR)
             OutputDebugStringW(L"i30 CE playback close pending; retaining wave buffers.\r\n");
+        FIELD_EVENT(video, "waveout_close", result, 0);
         video->audio_output = 0;
     }
 }
@@ -689,6 +703,7 @@ static int audio_focus(Projection *video, const uint8_t *message, unsigned lengt
         release_audio(video);
     }
     const uint8_t reply[] = {0, 19, 8, video->audio_focused ? (request == 1U ? 6U : 2U) : 3U, 16, 0};
+    FIELD_EVENT(video, "aa_audio_focus", request, reply[3]);
     return video->wire->send(video->wire->context, 0, 0, reply, sizeof(reply));
 }
 
@@ -744,8 +759,10 @@ static int audio_message(Projection *video, unsigned flags, unsigned code,
                 OutputDebugStringW(L"I30_AA_DIAG event=first_pcm_playback_queued\r\n");
             }
 #endif
-            if (result != MMSYSERR_NOERROR && result != WAVERR_STILLPLAYING)
+            if (result != MMSYSERR_NOERROR && result != WAVERR_STILLPLAYING) {
+                FIELD_EVENT(video, "waveout_error", result, 0);
                 release_audio(video);
+            }
         }
         uint8_t ack[10] = {0x80, 4, 8};
         uint8_t *end = put_varint(ack + 3, video->audio_session);
@@ -784,8 +801,10 @@ static void stop_microphone(Projection *video)
 {
     video->mic_active = video->mic_pending = 0;
     if (video->mic_input) {
-        if (i30_capture_release(video->mic_input) != MMSYSERR_NOERROR)
+        MMRESULT result = i30_capture_release(video->mic_input);
+        if (result != MMSYSERR_NOERROR)
             OutputDebugStringW(L"i30 CE capture close pending; retaining wave buffers.\r\n");
+        FIELD_EVENT(video, "wavein_close", result, 0);
         video->mic_input = 0;
     }
 }
@@ -802,7 +821,9 @@ static int pump_microphone(Projection *video)
         return 1;
     uint8_t frame[10U + I30_CAPTURE_BYTES] = {0, 0};
     DWORD recorded;
-    if (i30_capture_read(video->mic_input, frame + 10U, I30_CAPTURE_BYTES, &recorded) != MMSYSERR_NOERROR) {
+    MMRESULT result = i30_capture_read(video->mic_input, frame + 10U, I30_CAPTURE_BYTES, &recorded);
+    if (result != MMSYSERR_NOERROR) {
+        FIELD_EVENT(video, "wavein_error", result, 0);
         stop_microphone(video);
         return 1;
     }
@@ -872,6 +893,7 @@ static int microphone_message(Projection *video, unsigned flags, unsigned code,
         }
     }
     uint8_t reply[13] = {0x80, 6, 8};
+    FIELD_EVENT(video, "aa_microphone", one, accepted);
     uint8_t *end = put_varint(reply + 3, accepted ? 0 : (uint64_t)-254);
     if (accepted && video->mic_active) {
         *end++ = 16;
@@ -940,9 +962,14 @@ static int paint_packet(const I30SecureChannel *wire, Projection *video, unsigne
 #endif
     int can_paint = video->granted_focus != NATIVE && i30_projection_surface() == video->window;
     int rendered = i30_video_push(video->decoder, can_paint ? &target : 0, message + prefix, length - prefix);
-    if (rendered < 0)
+    if (rendered < 0) {
+        FIELD_EVENT(video, "video_packet_error", code, length - prefix);
         return 0;
+    }
     if (rendered > 0) {
+#ifdef I30_FIELD_DIAGNOSTICS
+        video->diag_presented += (unsigned)rendered;
+#endif
         ++video->frames_presented;
 #if I30_AA_DIAGNOSTICS
         if (video->frames_presented == 1U || video->frames_presented % 30U == 0U) {
@@ -1004,6 +1031,10 @@ static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
         video->decoder = i30_video_open();
         if (!video->decoder)
             return 0;
+#ifdef I30_FIELD_DIAGNOSTICS
+        if (video->diag.file)
+            i30_video_measure(video->decoder, &video->diag);
+#endif
         video->session = one;
         video->state = STREAMING;
         if (video->video_stopped)
@@ -1058,12 +1089,19 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
 #endif
     if (!video_buffer)
         return 0;
+#ifdef I30_FIELD_DIAGNOSTICS
+    i30_field_open(&video.diag);
+    FIELD_EVENT(&video, playback ? "route_aa_usb" : "route_stock_bt", playback, microphone);
+#endif
     video.video_stopped = CreateEventW(0, 1, 0, I30_AA_VIDEO_STOPPED);
 #if I30_AA_DIAGNOSTICS
     OutputDebugStringW(L"I30_AA_DIAG event=projection_receive_loop_started\r\n");
     debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
 #endif
     while (update_focus(wire, &video, 1) && offer_stock_focus(&video) && poll_touch(&video)) {
+#ifdef I30_FIELD_DIAGNOSTICS
+        i30_field_sample(&video.diag, video.diag_presented);
+#endif
         unsigned channel, flags, code;
         uint8_t *message;
         I30ReadPoll poll = video.requested_focus || video.stock_focus_pending ? poll_projection :
@@ -1174,6 +1212,7 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
     }
     if (!exit_reason)
         exit_reason = 8U; /* Focus/touch poll stopped before a peer message was handled. */
+    FIELD_EVENT(&video, "projection_exit", exit_reason, graceful);
 #if I30_AA_DIAGNOSTICS
     OutputDebugStringW(L"I30_AA_DIAG event=projection_receive_loop_exit\r\n");
     debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
@@ -1194,5 +1233,9 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
     stop_microphone(&video);
 #endif
     LocalFree(video_buffer);
+#ifdef I30_FIELD_DIAGNOSTICS
+    FIELD_EVENT(&video, "projection_cleanup", video.diag_presented, video.granted_focus);
+    i30_field_close(&video.diag);
+#endif
     return graceful;
 }

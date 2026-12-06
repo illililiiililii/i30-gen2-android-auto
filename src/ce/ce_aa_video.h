@@ -32,6 +32,10 @@ void i30_video_yield_overlay(I30Video *video);
 
 I30Video *i30_video_open(void);
 void i30_video_close(I30Video *video);
+#ifdef I30_FIELD_DIAGNOSTICS
+struct I30FieldDiag;
+void i30_video_measure(I30Video *video, struct I30FieldDiag *diag);
+#endif
 
 /* Decode mutable Annex B data. A null target updates the decoder without presenting.
  * Return the number of pictures consumed by the target, or -1 on error. */

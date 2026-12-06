@@ -1,0 +1,134 @@
+#include "ce_aa_field_diag.h"
+
+enum { LOG_LIMIT = 128 * 1024, SAMPLE_MS = 5000, OPEN_ALWAYS = 4, CREATE_ALWAYS = 2,
+       GENERIC_WRITE = 0x40000000U, FILE_SHARE_READ = 1, FILE_END = 2, INVALID_ATTRIBUTES = UINT32_MAX };
+
+typedef struct CeMemoryStatus {
+    uint32_t length, load, total_phys, avail_phys, total_page, avail_page, total_virtual, avail_virtual;
+} CeMemoryStatus;
+
+uint32_t GetFileAttributesW(const CE_WCHAR *);
+uint32_t SetFilePointer(CE_HANDLE, int32_t, int32_t *, uint32_t);
+uint32_t GetIdleTime(void);
+void GlobalMemoryStatus(CeMemoryStatus *);
+int WriteFile(CE_HANDLE, const void *, uint32_t, uint32_t *, void *);
+
+static const CE_WCHAR log_path[] = L"\\DiskA3\\i30-aa-diagnostics.log";
+
+static CE_HANDLE open_log(unsigned disposition)
+{
+    CE_HANDLE file = CreateFileW(log_path, GENERIC_WRITE, FILE_SHARE_READ, 0, disposition, 0, 0);
+    return file == (CE_HANDLE)-1 ? 0 : file;
+}
+
+void i30_field_close(I30FieldDiag *diag)
+{
+    if (diag->file)
+        CloseHandle(diag->file);
+    diag->file = 0;
+}
+
+void i30_field_open(I30FieldDiag *diag)
+{
+    uint32_t mode = GetFileAttributesW(L"\\DiskA3\\i30-aa-diagnostics.opt");
+    if (mode == INVALID_ATTRIBUTES || (mode & 0x10U))
+        return;
+    diag->file = open_log(OPEN_ALWAYS);
+    if (!diag->file)
+        return;
+    int32_t high = 0;
+    diag->bytes = SetFilePointer(diag->file, 0, &high, FILE_END);
+    if (diag->bytes == UINT32_MAX || high != 0) {
+        i30_field_close(diag);
+        return;
+    }
+    diag->sample_tick = GetTickCount();
+    diag->idle_ms = GetIdleTime();
+}
+
+static char *append_text(char *out, const char *value)
+{
+    while (*value)
+        *out++ = *value++;
+    return out;
+}
+
+static char *append_number(char *out, uint32_t value)
+{
+    char reversed[10];
+    unsigned count = 0;
+    do {
+        reversed[count++] = '0' + value % 10U;
+        value /= 10U;
+    } while (value);
+    while (count)
+        *out++ = reversed[--count];
+    return out;
+}
+
+static void write_line(I30FieldDiag *diag, const char *line, uint32_t size)
+{
+    if (diag->bytes > LOG_LIMIT - size) {
+        i30_field_close(diag);
+        diag->file = open_log(CREATE_ALWAYS);
+        diag->bytes = 0;
+    }
+    uint32_t written;
+    if (!diag->file || !WriteFile(diag->file, line, size, &written, 0) || written != size) {
+        i30_field_close(diag);
+        return;
+    }
+    diag->bytes += size;
+}
+
+void i30_field_event(I30FieldDiag *diag, const char *event, uint32_t a, uint32_t b)
+{
+    if (!diag || !diag->file)
+        return;
+    char line[128], *out = append_number(line, GetTickCount());
+    *out++ = ' ';
+    /* Callers supply short fixed event names, never device or peer input. */
+    out = append_text(out, event);
+    *out++ = ' ';
+    out = append_number(out, a);
+    *out++ = ' ';
+    out = append_number(out, b);
+    *out++ = '\n';
+    write_line(diag, line, (uint32_t)(out - line));
+}
+
+void i30_field_sample(I30FieldDiag *diag, uint32_t pictures)
+{
+    if (!diag->file)
+        return;
+    uint32_t now = GetTickCount(), elapsed = now - diag->sample_tick;
+    if (elapsed < SAMPLE_MS)
+        return;
+    uint32_t idle = GetIdleTime();
+    uint32_t idle_delta = idle - diag->idle_ms;
+    uint32_t busy = idle == UINT32_MAX || diag->idle_ms == UINT32_MAX || idle_delta > elapsed ?
+                    UINT32_MAX : elapsed - idle_delta;
+    CeMemoryStatus memory = { .length = sizeof(memory) };
+    GlobalMemoryStatus(&memory);
+    i30_field_event(diag, "perf_ms_frames", elapsed, pictures - diag->pictures);
+    i30_field_event(diag, "decode_calls_ms", diag->decode_calls, diag->decode_ms);
+    i30_field_event(diag, "system_busy_ms_ram_free", busy, memory.avail_phys);
+    i30_field_event(diag, "ram_total_va_free", memory.total_phys, memory.avail_virtual);
+    diag->sample_tick = now;
+    diag->idle_ms = idle;
+    diag->pictures = pictures;
+    diag->decode_calls = diag->decode_ms = 0;
+}
+
+uint32_t i30_field_decode_start(const I30FieldDiag *diag)
+{
+    return diag && diag->file ? GetTickCount() : 0;
+}
+
+void i30_field_decode_end(I30FieldDiag *diag, uint32_t start)
+{
+    if (diag && diag->file) {
+        ++diag->decode_calls;
+        diag->decode_ms += GetTickCount() - start;
+    }
+}

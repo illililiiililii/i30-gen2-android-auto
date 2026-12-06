@@ -26,6 +26,7 @@ TLS_API = ('CreateFileW', 'ReadFile', 'LocalAlloc', 'LocalFree',
 VIDEO_API = ('FindWindowW', 'GetForegroundWindow', 'GetDC', 'ReleaseDC', 'StretchDIBits',
              'GetProcessHeap', 'HeapAlloc', 'HeapFree', 'GetDCEx', 'GetClipBox',
              'GetWindow', 'IsWindowVisible', 'GetWindowLongW', 'GetClientRect', 'SendMessageTimeout')
+FIELD_DIAG_API = ('GetIdleTime', 'GlobalMemoryStatus', 'SetFilePointer', 'WriteFile')
 WAVE_PLAYBACK_API = ('waveOutOpen', 'waveOutPrepareHeader', 'waveOutWrite', 'waveOutReset',
                      'waveOutUnprepareHeader', 'waveOutClose', 'InterlockedCompareExchange', 'InterlockedExchange')
 WAVE_CAPTURE_API = ('waveInOpen', 'waveInPrepareHeader', 'waveInAddBuffer', 'waveInStart',
@@ -297,6 +298,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
             video = tls and h264_source is not None
             if video:
                 api = (*api, *VIDEO_API)
+                if not virtual_lcd_bench:
+                    api = (*api, *FIELD_DIAG_API)
                 if dsp_video:
                     api = (*api, 'DeviceIoControl', 'SetLastError')
                 if night_sensor:
@@ -351,6 +354,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 if video:
                     units.extend(('-DI30_NATIVE_VIDEO', f'-I{h264_source / "src"}', source / 'ce_aa_video.c',
                                   source / 'ce_aa_projection.c', decoder))
+                    if not virtual_lcd_bench:
+                        units.extend(('-DI30_FIELD_DIAGNOSTICS', source / 'ce_aa_field_diag.c'))
                     if directdraw_output:
                         units.extend(('-DI30_CE_DDRAW_OUTPUT', '-DI30_VIDEO_UYVY_STAGING'))
                     if dsp_video:
