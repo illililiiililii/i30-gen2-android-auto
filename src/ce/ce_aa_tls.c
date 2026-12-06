@@ -323,6 +323,14 @@ static int decode_credentials(Session *s, CE_HANDLE file, uint8_t *bytes, size_t
         objects[0] = (br_x509_certificate){bytes, length};
         return 1;
     }
+    /* BearSSL's PEM decoder expects LF. Accept Windows text files without
+     * changing their decoded bytes, certificate chain, or peer pin. */
+    unsigned normalized = 0;
+    for (unsigned i = 0; i < length; ++i) {
+        if (s->encoded[i] != '\r' || i + 1U == length || s->encoded[i + 1U] != '\n')
+            s->encoded[normalized++] = s->encoded[i];
+    }
+    length = normalized;
     s->decoded = (Credential){bytes, 0, capacity, 0};
     unsigned count = 0;
     int open = 0;

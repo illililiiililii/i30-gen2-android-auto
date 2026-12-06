@@ -1123,12 +1123,14 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
         assert not malformed.authenticated and result['debug'][-1] == (
             'i30 CE TLS invalid Android Auto handshake frame.'), result
         report['fragmented_handshake'] = 'Split message ID and TLS record accepted; inconsistent total rejected'
-        pem = cert.read_bytes()
+        pem = cert.read_bytes().replace(b'\r\n', b'\n')
         pem_files = {'i30-ca.pem': pem, 'i30-peer.txt': files['i30-peer.txt'], 'i30-client.pem': pem.rstrip(),
-                     'i30-client-key.pem': key.read_bytes()}
-        pem_client = AareTlsUsbClient(path, pem_files, context)
-        assert pem_client.attach()['debug'][-1] == good['debug'][-1] and pem_client.authenticated
-        report['pem'] = 'PEM CA, client certificate and key accepted'
+                     'i30-client-key.pem': key.read_bytes().replace(b'\r\n', b'\n')}
+        for newline in (b'\n', b'\r\n'):
+            material = {name: content.replace(b'\n', newline) for name, content in pem_files.items()}
+            pem_client = AareTlsUsbClient(path, material, context)
+            assert pem_client.attach()['debug'][-1] == good['debug'][-1] and pem_client.authenticated
+        report['pem'] = 'PEM CA, client certificate and key accepted with LF and CRLF'
 
         intermediate, intermediate_key = issue_test_certificate(openssl, cert.parent, cert, key, 'test-intermediate', (
             'basicConstraints=critical,CA:TRUE,pathlen:0', 'keyUsage=critical,keyCertSign,cRLSign'))
