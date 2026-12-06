@@ -648,6 +648,15 @@ static void release_audio(Projection *video)
     }
 }
 
+static int yield_preempted_audio(Projection *video)
+{
+    if (!video->audio_focused || i30_projection_surface() == video->window)
+        return 1;
+    release_audio(video);
+    const uint8_t loss[] = {0, 19, 8, 3, 16, 1};
+    return video->wire->send(video->wire->context, 0, 0, loss, sizeof(loss));
+}
+
 static int audio_focus(Projection *video, const uint8_t *message, unsigned length)
 {
     uint32_t request = 0, ignored = 0;
@@ -691,7 +700,11 @@ static int audio_message(Projection *video, unsigned flags, unsigned code,
         if (video->audio_state != STREAMING || length <= 10U || (length - 10U) % 4U)
             return 0;
         unsigned offset = 10U;
-        while (video->audio_focused && i30_projection_surface() == video->window && offset < length) {
+        while (video->audio_focused && offset < length) {
+            if (!yield_preempted_audio(video))
+                return 0;
+            if (!video->audio_focused)
+                break;
             unsigned count = length - offset;
             if (count > I30_PLAYBACK_BYTES - video->audio_used)
                 count = I30_PLAYBACK_BYTES - video->audio_used;
@@ -845,10 +858,17 @@ static int microphone_message(Projection *video, unsigned flags, unsigned code,
 }
 #endif
 
-#if defined(I30_PROJECTION_NIGHT_SENSOR) || defined(I30_CE_WAVE_CAPTURE)
+#if defined(I30_PROJECTION_NIGHT_SENSOR) || defined(I30_CE_WAVE_CAPTURE) || defined(I30_CE_WAVE_NATIVE)
 static int poll_projection(void *context)
 {
     Projection *video = context;
+    /* Yield the overlay before a wave driver can block in reset or close. */
+    if (!update_focus(video->wire, video, 1))
+        return 0;
+#ifdef I30_CE_WAVE_NATIVE
+    if (!yield_preempted_audio(video))
+        return 0;
+#endif
 #ifdef I30_PROJECTION_NIGHT_SENSOR
     if (video->sensor_subscribed && !sample_night_mode(video, 0))
         return 0;
@@ -1026,6 +1046,13 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
         unsigned channel, flags, code;
         uint8_t *message;
         I30ReadPoll poll = video.input_bound ? poll_touch : 0;
+#ifdef I30_CE_WAVE_NATIVE
+        if (video.audio_focused || video.requested_focus) {
+            if (!yield_preempted_audio(&video))
+                break;
+            poll = poll_projection;
+        }
+#endif
 #ifdef I30_PROJECTION_NIGHT_SENSOR
         if (video.sensor_subscribed)
             poll = poll_projection;

@@ -277,6 +277,8 @@ class VirtualPhone:
             self.touch_report(event)
         elif channel == 0 and code == 15:
             self.send(16)
+        elif channel == 0 and code == 19 and data == b'\x08\x03\x10\x01':
+            self.audio_released = True
         elif channel == 0 and code == 19 and data in (b'\x08\x03\x10\x00', b'\x08\x06\x10\x00'):
             self.audio_released = data[1] == 3
             self.send(7, b'\x08\x00\x10\x03', channel=3, flags=CONTROL | ENCRYPTED)
@@ -465,7 +467,9 @@ class GearheadStartupPhone(StreamingPhone):
         elif (channel, code) == (0, 19):
             self.audio_released = True  # The existing report uses this for a received focus decision.
             self.steps.append(f'audio-focus-{data[1]}')
-            self.open_next()
+            # Only the solicited startup decision starts channel discovery.
+            if data[2:] == b'\x10\x00':
+                self.open_next()
         elif code == self.OPENED and channel in (1, 2, 3, 4, 5):
             assert data == b'\x08\x00'
             self.steps.append(f'open-{channel}')

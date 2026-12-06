@@ -1,0 +1,35 @@
+"""Run the native projection preemption regression with ARM GNU and Unicorn."""
+import os
+from pathlib import Path
+import struct
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP
+
+ROOT = Path(__file__).resolve().parents[1]
+CC = Path(os.environ.get('LOCALAPPDATA', '')) / 'i30-phase5-tools/arm-gnu-14.2/bin/arm-none-eabi-gcc.exe'
+
+
+class AudioPreemption(unittest.TestCase):
+    @unittest.skipUnless(CC.is_file(), 'ARM GNU compiler required')
+    def test_native_pcm_and_focus_after_stock_preemption(self):
+        with TemporaryDirectory() as folder:
+            elf = Path(folder) / 'audio.elf'
+            binary = elf.with_suffix('.bin')
+            subprocess.run([CC, '-mcpu=cortex-a8', '-marm', '-Os', '-ffunction-sections',
+                            '-fdata-sections', '-fshort-wchar', '-nostartfiles',
+                            '-Wl,--gc-sections,-e,exercise,-Ttext=0x10000',
+                            ROOT / 'tests/ce_audio_preemption.c', '-o', elf], check=True)
+            subprocess.run([CC.with_name('arm-none-eabi-objcopy.exe'), '-O', 'binary', elf, binary], check=True)
+            entry, = struct.unpack_from('<I', elf.read_bytes(), 24)
+            cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+            cpu.mem_map(0x10000, 0x100000)
+            cpu.mem_write(0x10000, binary.read_bytes())
+            cpu.reg_write(UC_ARM_REG_SP, 0xff000)
+            cpu.reg_write(UC_ARM_REG_LR, 0xfe000)
+            cpu.emu_start(entry, 0xfe000, count=100000)
+            self.assertEqual(cpu.reg_read(UC_ARM_REG_PC), 0xfe000)
+            self.assertEqual(cpu.reg_read(UC_ARM_REG_R0), 0)
