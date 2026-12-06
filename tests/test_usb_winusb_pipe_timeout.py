@@ -33,8 +33,9 @@ class WinUsbPipeTimeoutTests(unittest.TestCase):
 
         self.winusb.WinUsb_ReadPipe.side_effect = read
         with patch('ctypes.get_last_error', return_value=ERROR_SEM_TIMEOUT, create=True):
-            with self.assertRaises(Timeout):
+            with self.assertRaises(Timeout) as failed:
                 self.handle.read(0x81, 512, timeout=15)
+        self.assertEqual(failed.exception.native_error, ERROR_SEM_TIMEOUT)
         self.assertEqual(self.handle.read(0x81, 512, timeout=15), b'v')
         self.winusb.WinUsb_SetPipePolicy.assert_called_once()
         self.assertEqual(self.winusb.WinUsb_ReadPipe.call_count, 2)
@@ -80,8 +81,10 @@ class WinUsbPipeTimeoutTests(unittest.TestCase):
                 self.kernel.GetOverlappedResult.side_effect = finish
                 with patch('ctypes.get_last_error', side_effect=[ERROR_IO_PENDING, 6] if wait != WAIT_TIMEOUT
                            else [ERROR_IO_PENDING], create=True):
-                    with self.assertRaises(failure):
+                    with self.assertRaises(failure) as failed:
                         self.handle.control_transfer(0x40, 52, 0, 0, 1, b'x', timeout=4)
+                if wait != WAIT_TIMEOUT:
+                    self.assertEqual(failed.exception.native_error, 6)
                 self.assertEqual([call[0] for call in self.kernel.mock_calls],
                                  ['CreateEventW', 'WaitForSingleObject', 'CancelIoEx',
                                   'GetOverlappedResult', 'CloseHandle'])
@@ -91,8 +94,9 @@ class WinUsbPipeTimeoutTests(unittest.TestCase):
         self.kernel.WaitForSingleObject.return_value = WAIT_OBJECT_0
         self.kernel.GetOverlappedResult.return_value = False
         with patch('ctypes.get_last_error', side_effect=[ERROR_IO_PENDING, ERROR_DEVICE_NOT_CONNECTED], create=True):
-            with self.assertRaises(Disconnected):
+            with self.assertRaises(Disconnected) as failed:
                 self.handle.control_transfer(0xc0, 51, 0, 0, 2)
+        self.assertEqual(failed.exception.native_error, ERROR_DEVICE_NOT_CONNECTED)
         self.kernel.CancelIoEx.assert_not_called()
         self.kernel.CloseHandle.assert_called_once_with(123)
 

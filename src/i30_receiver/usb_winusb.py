@@ -291,27 +291,20 @@ class WinUsbBulkHandle:
                                            ctypes.sizeof(timeout),
                                            ctypes.byref(timeout)):
             error = ctypes.get_last_error()
-            failure = TransportError(f'WinUSB pipe timeout setup failed on endpoint '
-                                     f'{endpoint:#04x} at {timeout.value} ms [native={error}]')
-            failure.native_error = error
-            raise failure
+            raise TransportError(f'WinUSB pipe timeout setup failed on endpoint '
+                                 f'{endpoint:#04x} at {timeout.value} ms [native={error}]',
+                                 native_error=error)
         self._pipe_timeouts[endpoint] = timeout.value
 
-    def _failure(self, operation, endpoint, error):
+    @staticmethod
+    def _transfer_failure(operation, error, endpoint=None):
         detail = f' [native={error}]'
         if error in (ERROR_SEM_TIMEOUT, ERROR_OPERATION_ABORTED):
-            return Timeout(f'USB bulk {operation} timed out{detail}')
+            return Timeout(f'USB {operation} timed out{detail}', native_error=error)
         if error in (ERROR_GEN_FAILURE, ERROR_DEVICE_NOT_CONNECTED):
-            return Disconnected(f'USB device removed during bulk {operation}{detail}')
-        return TransportError(f'USB bulk {operation} failed on endpoint {endpoint:#04x}{detail}')
-
-    def _control_failure(self, error):
-        detail = f' [native={error}]'
-        if error in (ERROR_SEM_TIMEOUT, ERROR_OPERATION_ABORTED):
-            return Timeout(f'USB control transfer timed out{detail}')
-        if error in (ERROR_GEN_FAILURE, ERROR_DEVICE_NOT_CONNECTED):
-            return Disconnected(f'USB device removed during control transfer{detail}')
-        return TransportError(f'USB control transfer failed{detail}')
+            return Disconnected(f'USB device removed during {operation}{detail}', native_error=error)
+        pipe = '' if endpoint is None else f' on endpoint {endpoint:#04x}'
+        return TransportError(f'USB {operation} failed{pipe}{detail}', native_error=error)
 
     def control_transfer(self, kind, request, value, index, length, data=b'',
                          timeout=DEFAULT_TIMEOUT_MS, **_kwargs):
@@ -338,7 +331,7 @@ class WinUsbBulkHandle:
         event = kernel32.CreateEventW(None, True, False, None)
         if not event or event == invalid:
             error = ctypes.get_last_error()
-            raise self._control_failure(error)
+            raise self._transfer_failure('control transfer', error)
         overlapped = _Overlapped()
         overlapped.hEvent = event
         transferred = ctypes.c_uint32(0)
@@ -350,20 +343,20 @@ class WinUsbBulkHandle:
             if not started:
                 error = ctypes.get_last_error()
                 if error != ERROR_IO_PENDING:
-                    raise self._control_failure(error)
+                    raise self._transfer_failure('control transfer', error)
                 pending = True
                 wait = kernel32.WaitForSingleObject(event, timeout_ms)
                 if wait == WAIT_TIMEOUT:
                     raise Timeout('USB control transfer timed out')
                 if wait != WAIT_OBJECT_0:
                     error = ctypes.get_last_error()
-                    raise TransportError(f'USB control transfer wait failed [native={error}]')
+                    raise TransportError(f'USB control transfer wait failed [native={error}]', native_error=error)
                 completed = kernel32.GetOverlappedResult(
                     self._file_handle, ctypes.byref(overlapped), ctypes.byref(transferred), True)
                 pending = False
                 if not completed:
                     error = ctypes.get_last_error()
-                    raise self._control_failure(error)
+                    raise self._transfer_failure('control transfer', error)
             if kind & 0x80:
                 return bytes(buffer.raw[:transferred.value])
             return transferred.value
@@ -385,7 +378,7 @@ class WinUsbBulkHandle:
         _, winusb = self._api()
         if not winusb.WinUsb_ReadPipe(self._interface_handle, endpoint, buffer, size,
                                       ctypes.byref(transferred), None):
-            raise self._failure('read', endpoint, ctypes.get_last_error())
+            raise self._transfer_failure('bulk read', ctypes.get_last_error(), endpoint)
         return bytes(buffer.raw[:transferred.value])
 
     def write(self, endpoint, data, timeout=DEFAULT_TIMEOUT_MS, **_kwargs):
@@ -398,7 +391,7 @@ class WinUsbBulkHandle:
         _, winusb = self._api()
         if not winusb.WinUsb_WritePipe(self._interface_handle, endpoint, buffer, len(payload),
                                        ctypes.byref(transferred), None):
-            raise self._failure('write', endpoint, ctypes.get_last_error())
+            raise self._transfer_failure('bulk write', ctypes.get_last_error(), endpoint)
         return transferred.value
 
     def close(self):
