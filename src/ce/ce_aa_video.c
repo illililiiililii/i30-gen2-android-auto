@@ -23,6 +23,11 @@
 #ifdef I30_VIDEO_NEON_BGRA
 void i30_yuv420_bgra_neon(unsigned width, unsigned height, const uint8_t *data, uint8_t *out);
 #endif
+#ifdef I30_VIDEO_NEON_BGRA_OPT_IN
+int IsProcessorFeaturePresent(uint32_t feature);
+uint32_t GetFileAttributesW(const CE_WCHAR *path);
+enum { NEON_BGRA_OFF, NEON_BGRA_ENABLED, NEON_BGRA_UNAVAILABLE };
+#endif
 
 typedef struct BitmapHeader {
     uint32_t size;
@@ -52,6 +57,9 @@ struct I30Video {
     I30FieldDiag *diag;
 #endif
     unsigned picture;
+#ifdef I30_VIDEO_NEON_BGRA_OPT_IN
+    unsigned neon_bgra;
+#endif
 #ifdef I30_CE_DSP_VIDEO
     I30DspVideo *dsp;
     uint8_t *dsp_i420;
@@ -88,6 +96,13 @@ I30Video *i30_video_open(void)
     if (!video)
         return 0;
     video->picture = 0;
+#ifdef I30_VIDEO_NEON_BGRA_OPT_IN
+    uint32_t marker = GetFileAttributesW(L"\\DiskA3\\i30-aa-neon-bgra.opt");
+    video->neon_bgra = NEON_BGRA_OFF;
+    if (marker != UINT32_MAX && !(marker & 0x10U))
+        video->neon_bgra = IsProcessorFeaturePresent(I30_PF_ARM_NEON) ?
+                           NEON_BGRA_ENABLED : NEON_BGRA_UNAVAILABLE;
+#endif
 #ifdef I30_VIDEO_DDRAW_EXPERIMENT
     video->overlay = 0;
 #endif
@@ -116,6 +131,9 @@ I30Video *i30_video_open(void)
 void i30_video_measure(I30Video *video, I30FieldDiag *diag)
 {
     video->diag = diag;
+#ifdef I30_VIDEO_NEON_BGRA_OPT_IN
+    i30_field_event(diag, "neon_bgra", video->neon_bgra, 0);
+#endif
 #ifdef I30_CE_DSP_VIDEO
     if (video->dsp)
         i30_dsp_video_measure(video->dsp, diag);
@@ -196,7 +214,11 @@ static int paint_from_yuv_bgra(I30Video *video, const I30VideoTarget *target,
     if (!pixels)
         return -1;
 #ifdef I30_VIDEO_NEON_BGRA
-    if (geometry->coded_w % 8U == 0)
+    if (
+#ifdef I30_VIDEO_NEON_BGRA_OPT_IN
+        video->neon_bgra == NEON_BGRA_ENABLED &&
+#endif
+        geometry->coded_w % 8U == 0)
         i30_yuv420_bgra_neon(geometry->coded_w, geometry->coded_h, data, (uint8_t *)pixels);
     else
 #endif
@@ -275,14 +297,29 @@ static int paint_i420(I30Video *video, const I30VideoTarget *target,
     return paint_from_yuv_bgra(video, target, geometry, data);
 }
 
-static int paint(I30Video *video, const I30VideoTarget *target)
+static int account_picture(I30Video *video, const I30VideoTarget *target, int painted, int replay)
+{
+#ifdef I30_FIELD_DIAGNOSTICS
+    if (video->diag && !replay) {
+        video->diag->suppressed += target == 0;
+        video->diag->dropped += target != 0 && painted <= 0;
+    }
+#else
+    (void)video;
+    (void)target;
+    (void)replay;
+#endif
+    return painted;
+}
+
+static int paint(I30Video *video, const I30VideoTarget *target, int replay)
 {
     storage_t *decoder = &video->decoder;
     I30VideoGeometry geometry = {h264bsdPicWidth(decoder) * 16U, h264bsdPicHeight(decoder) * 16U, 0, 0, 0, 0};
     unsigned cropped, id, keyframe, errors;
     if (!geometry.coded_w || !geometry.coded_h ||
         geometry.coded_w > I30_VIDEO_WIDTH || geometry.coded_h > I30_VIDEO_HEIGHT)
-        return -1;
+        return account_picture(video, target, -1, replay);
     h264bsdCroppingParams(decoder, &cropped, &geometry.left, &geometry.width,
                           &geometry.top, &geometry.height);
     if (!cropped) {
@@ -293,11 +330,11 @@ static int paint(I30Video *video, const I30VideoTarget *target)
     if (!geometry.width || !geometry.height || geometry.left >= geometry.coded_w ||
         geometry.width > geometry.coded_w - geometry.left || geometry.top >= geometry.coded_h ||
         geometry.height > geometry.coded_h - geometry.top)
-        return -1;
+        return account_picture(video, target, -1, replay);
     const uint8_t *data = h264bsdNextOutputPicture(decoder, &id, &keyframe, &errors);
-    if (!target || !data)
+    if (!data)
         return 0;
-    return paint_i420(video, target, &geometry, data);
+    return account_picture(video, target, target ? paint_i420(video, target, &geometry, data) : 0, replay);
 }
 
 #ifdef I30_VIDEO_DDRAW_EXPERIMENT
@@ -306,7 +343,7 @@ static int paint(I30Video *video, const I30VideoTarget *target)
 #define I30_VIDEO_PUSH_ERROR(video) (-1)
 #endif
 
-static int decode_software(I30Video *video, const I30VideoTarget *target, uint8_t *bytes, unsigned size)
+static int decode_software(I30Video *video, const I30VideoTarget *target, uint8_t *bytes, unsigned size, int replay)
 {
     int pictures = 0;
     unsigned stalled = 0;
@@ -334,7 +371,7 @@ static int decode_software(I30Video *video, const I30VideoTarget *target, uint8_
              h264bsdPicHeight(&video->decoder) > I30_VIDEO_HEIGHT / 16U))
             return I30_VIDEO_PUSH_ERROR(video);
         if (result == H264BSD_PIC_RDY) {
-            int frame = paint(video, target);
+            int frame = paint(video, target, replay);
             if (frame < 0)
                 return I30_VIDEO_PUSH_ERROR(video);
             pictures += frame;
@@ -358,7 +395,7 @@ typedef struct DspOutput {
 static int software_fallback(void *context, uint8_t *bytes, unsigned size, int display)
 {
     DspOutput *out = context;
-    return decode_software(out->video, display ? out->target : 0, bytes, size);
+    return decode_software(out->video, display ? out->target : 0, bytes, size, !display);
 }
 
 static int display_dsp(void *context, const I30VideoGeometry *geometry, const uint8_t *uyvy)
@@ -366,7 +403,7 @@ static int display_dsp(void *context, const I30VideoGeometry *geometry, const ui
     DspOutput *out = context;
     I30Video *video = out->video;
     if (!out->target)
-        return 0;
+        return account_picture(video, 0, 0, 0);
 #ifdef I30_CE_DDRAW_OUTPUT
     if (out->target->present_uyvy && out->target->present_uyvy(out->target->context, geometry, uyvy))
         return 1;
@@ -378,7 +415,7 @@ static int display_dsp(void *context, const I30VideoGeometry *geometry, const ui
     if (bytes > video->dsp_i420_bytes) {
         uint8_t *frame = malloc(bytes);
         if (!frame)
-            return -1;
+            return account_picture(video, out->target, -1, 0);
         free(video->dsp_i420);
         video->dsp_i420 = frame;
         video->dsp_i420_bytes = bytes;
@@ -402,7 +439,7 @@ static int display_dsp(void *context, const I30VideoGeometry *geometry, const ui
 #ifdef I30_CE_DDRAW_OUTPUT
     target.present_yuv = 0;
 #endif
-    return paint_i420(video, &target, geometry, y);
+    return account_picture(video, &target, paint_i420(video, &target, geometry, y), 0);
 }
 #endif
 
@@ -414,5 +451,5 @@ int i30_video_push(I30Video *video, const I30VideoTarget *target, uint8_t *bytes
         return i30_dsp_video_push(video->dsp, bytes, size, &output, software_fallback, display_dsp);
     }
 #endif
-    return decode_software(video, target, bytes, size);
+    return decode_software(video, target, bytes, size, 0);
 }

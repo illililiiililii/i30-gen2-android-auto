@@ -2,6 +2,10 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-07 순정 BT·가속 통합 후보
+
+`build/gd13my-neon-bt-integrated/`에 APP 125개와 OEM USB 44개를 별도로 검증했다. 기본값은 GDI·h264bsd·순정 BT 우선이다. GDI NEON BGRA는 DiskA3 마커와 WinCE 기능 응답이 필요하고, 비활성 DirectDraw 공급자를 선택하면 기능 응답에 따라 NEON UYVY를 사용할 수 있다. DiskA3 진단에는 표시 드롭과 의도적인 선점, USB 기한·상태·세션 종료를 추가했다. 실기 설치는 HOLD다. [최신 검증과 재개 지점](docs/testing/GD13MY_NEON_BT_FINAL.md)
+
 ## 2026-12-06 통합 후보·실기 진단·복구 재검증
 
 `build/gd13my-final-integrated/`에 별도 APP 125개 및 OEM USB 44개를 구성했다. 기본은 GDI·h264bsd·순정 BT 우선이다. AA USB 오디오의 온전한 PCM 블록 복사를 한 번 줄였고 DiskA3에 선택형 128 KiB 진단을 추가했다. 가상폰 장시간·재연결, 매체 감사 및 실기 체크리스트는 [통합 검증](docs/testing/GD13MY_INTEGRATION_QUALIFICATION.md)에 있다.

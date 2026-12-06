@@ -5,7 +5,7 @@
 #include "ce_aa_native_win.h"
 #ifdef I30_FIELD_DIAGNOSTICS
 #include "ce_aa_field_diag.h"
-#define FIELD_EVENT(video, name, a, b) i30_field_event(&(video)->diag, name, a, b)
+#define FIELD_EVENT(video, name, a, b) i30_field_event((video)->diag, name, a, b)
 #else
 #define FIELD_EVENT(video, name, a, b) ((void)0)
 #endif
@@ -71,7 +71,7 @@ typedef struct Projection {
     CE_HANDLE video_stopped;
     I30Video *decoder;
 #ifdef I30_FIELD_DIAGNOSTICS
-    I30FieldDiag diag;
+    I30FieldDiag *diag;
     unsigned diag_presented;
 #endif
 #ifdef I30_CE_DDRAW_OUTPUT
@@ -1032,8 +1032,8 @@ static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
         if (!video->decoder)
             return 0;
 #ifdef I30_FIELD_DIAGNOSTICS
-        if (video->diag.file)
-            i30_video_measure(video->decoder, &video->diag);
+        if (video->diag->file)
+            i30_video_measure(video->decoder, video->diag);
 #endif
         video->session = one;
         video->state = STREAMING;
@@ -1069,7 +1069,7 @@ static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
 }
 
 int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int input,
-                         int playback, int microphone, int stock_focus)
+                         int playback, int microphone, int stock_focus, struct I30FieldDiag *diag)
 {
     const unsigned capacity = I30_VIDEO_INPUT_LIMIT + 10U;
     uint8_t *video_buffer = LocalAlloc(0, capacity);
@@ -1090,8 +1090,10 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
     if (!video_buffer)
         return 0;
 #ifdef I30_FIELD_DIAGNOSTICS
-    i30_field_open(&video.diag);
-    FIELD_EVENT(&video, playback ? "route_aa_usb" : "route_stock_bt", playback, microphone);
+    video.diag = diag;
+    i30_field_begin_samples(diag);
+#else
+    (void)diag;
 #endif
     video.video_stopped = CreateEventW(0, 1, 0, I30_AA_VIDEO_STOPPED);
 #if I30_AA_DIAGNOSTICS
@@ -1100,7 +1102,7 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
 #endif
     while (update_focus(wire, &video, 1) && offer_stock_focus(&video) && poll_touch(&video)) {
 #ifdef I30_FIELD_DIAGNOSTICS
-        i30_field_sample(&video.diag, video.diag_presented);
+        i30_field_sample(video.diag, video.diag_presented, 0);
 #endif
         unsigned channel, flags, code;
         uint8_t *message;
@@ -1234,8 +1236,8 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
 #endif
     LocalFree(video_buffer);
 #ifdef I30_FIELD_DIAGNOSTICS
+    i30_field_sample(video.diag, video.diag_presented, 1);
     FIELD_EVENT(&video, "projection_cleanup", video.diag_presented, video.granted_focus);
-    i30_field_close(&video.diag);
 #endif
     return graceful;
 }

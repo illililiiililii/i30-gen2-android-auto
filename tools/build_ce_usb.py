@@ -242,13 +242,14 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           ui_config_margins=None, ui_config_content=None, ui_config_stable=None,
           local_mtls_test=False, custom_peer_validation=None, custom_key_type='all', aa_diagnostics=False,
           night_sensor=False, audio_playback=False, audio_capture=False, neon_bgra=False,
-          h264_neon_chroma=False, directdraw_output=False, video_decoder='h264bsd', neon_uyvy=False):
+          h264_neon_chroma=False, directdraw_output=False, video_decoder='h264bsd', neon_uyvy=False,
+          neon_bgra_opt_in=False):
     dsp_video = video_decoder == 'dsp'
     if dsp_video and (virtual_lcd_bench or not h264_source or not bearssl_source):
         raise ValueError('The DSP experiment requires a native-window h264bsd fallback build')
     if neon_uyvy and not directdraw_output:
         raise ValueError('NEON UYVY requires the DirectDraw window path')
-    if (neon_bgra or h264_neon_chroma) and (not h264_source or not bearssl_source):
+    if (neon_bgra or neon_bgra_opt_in or h264_neon_chroma) and (not h264_source or not bearssl_source):
         raise ValueError('The optional NEON build requires native video and BearSSL')
     if directdraw_output and (virtual_lcd_bench or not h264_source or not bearssl_source):
         raise ValueError('DirectDraw output requires a native-window build with h264bsd and BearSSL')
@@ -300,6 +301,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 api = (*api, *VIDEO_API)
                 if not virtual_lcd_bench:
                     api = (*api, *FIELD_DIAG_API)
+                if neon_bgra_opt_in:
+                    api = (*api, 'IsProcessorFeaturePresent')
                 if dsp_video:
                     api = (*api, 'DeviceIoControl', 'SetLastError')
                 if night_sensor:
@@ -360,9 +363,11 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                         units.extend(('-DI30_CE_DDRAW_OUTPUT', '-DI30_VIDEO_UYVY_STAGING'))
                     if dsp_video:
                         units.extend(('-DI30_CE_DSP_VIDEO', source / 'experiments/ce_dsp_video.c'))
-                    if neon_bgra:
+                    if neon_bgra or neon_bgra_opt_in:
                         units.extend(('-DI30_VIDEO_NEON_BGRA',
                                       compile_neon(source / 'ce_aa_bgra_neon.c', 'bgra-neon.o')))
+                    if neon_bgra_opt_in:
+                        units.append('-DI30_VIDEO_NEON_BGRA_OPT_IN')
                     if h264_neon_chroma:
                         units.append(compile_neon(source / 'experiments/h264_chroma_neon.c', 'chroma-neon.o'))
                     if night_sensor:
@@ -436,6 +441,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 report[target]['ui_config_discovery'] = bool(ui_config_discovery)
                 if neon_bgra:
                     report[target]['neon_bgra_bench'] = True
+                if neon_bgra_opt_in:
+                    report[target]['neon_bgra_opt_in'] = True
                 if h264_neon_chroma:
                     report[target]['h264_neon_chroma_bench'] = True
                 sample_symbols = {'h264bsdDecode', 'h264bsdNextOutputPictureBGRA', 'i30_yuv420_bgra_neon',
@@ -495,6 +502,8 @@ def main():
                         help='Use NEON for I420-to-UYVY in the optional DirectDraw provider')
     parser.add_argument('--neon-bgra', action='store_true',
                         help='Use the Cortex-A8 NEON BGRA converter in an opt-in projection build')
+    parser.add_argument('--neon-bgra-opt-in', action='store_true',
+                        help='Enable NEON BGRA only with the DiskA3 marker and an OS feature check')
     parser.add_argument('--video-format', choices=('bgra', 'rgb565'), default='bgra',
                         help='Select the WinCE DIB color path; BGRA remains the validated fallback')
     parser.add_argument('--codegen', choices=tuple(CODEGEN_FLAGS), default='armv4t-os',
@@ -552,7 +561,9 @@ def main():
         parser.error('--h264-source needs an h264bsd source tree and --bearssl-source')
     if args.virtual_lcd_bench and not args.h264_source:
         parser.error('--virtual-lcd-bench requires --h264-source')
-    if (args.neon_bgra or args.h264_neon_chroma) and not args.h264_source:
+    if args.neon_bgra and args.neon_bgra_opt_in:
+        parser.error('Choose forced NEON BGRA for a bench or runtime opt-in')
+    if (args.neon_bgra or args.neon_bgra_opt_in or args.h264_neon_chroma) and not args.h264_source:
         parser.error('NEON requires --h264-source')
     if args.aa_diagnostics and (not args.h264_source or not args.bearssl_source):
         parser.error('--aa-diagnostics requires both --bearssl-source and --h264-source')
@@ -601,7 +612,8 @@ def main():
                    night_sensor=args.night_sensor, audio_playback=args.audio_playback,
                    audio_capture=args.audio_capture, neon_bgra=args.neon_bgra,
                    h264_neon_chroma=args.h264_neon_chroma, directdraw_output=args.directdraw_output,
-                   video_decoder=args.video_decoder, neon_uyvy=args.neon_uyvy)
+                   video_decoder=args.video_decoder, neon_uyvy=args.neon_uyvy,
+                   neon_bgra_opt_in=args.neon_bgra_opt_in)
     print(json.dumps(report, indent=2))
 
 

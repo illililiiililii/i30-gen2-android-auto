@@ -6,6 +6,7 @@
 typedef struct I30FieldDiag {
     CE_HANDLE file;
     uint32_t bytes, sample_tick, idle_ms, pictures, decode_ms, decode_calls;
+    uint32_t dropped, suppressed;
 } I30FieldDiag;
 
 enum I30DspFallback {
@@ -17,7 +18,8 @@ enum I30DspFallback {
 void i30_field_open(I30FieldDiag *diag);
 void i30_field_close(I30FieldDiag *diag);
 void i30_field_event(I30FieldDiag *diag, const char *event, uint32_t a, uint32_t b);
-void i30_field_sample(I30FieldDiag *diag, uint32_t pictures);
+void i30_field_begin_samples(I30FieldDiag *diag);
+void i30_field_sample(I30FieldDiag *diag, uint32_t pictures, int final);
 uint32_t i30_field_decode_start(const I30FieldDiag *diag);
 void i30_field_decode_end(I30FieldDiag *diag, uint32_t start);
 

@@ -42,8 +42,7 @@ void i30_field_open(I30FieldDiag *diag)
         i30_field_close(diag);
         return;
     }
-    diag->sample_tick = GetTickCount();
-    diag->idle_ms = GetIdleTime();
+    i30_field_begin_samples(diag);
 }
 
 static char *append_text(char *out, const char *value)
@@ -97,12 +96,20 @@ void i30_field_event(I30FieldDiag *diag, const char *event, uint32_t a, uint32_t
     write_line(diag, line, (uint32_t)(out - line));
 }
 
-void i30_field_sample(I30FieldDiag *diag, uint32_t pictures)
+void i30_field_begin_samples(I30FieldDiag *diag)
+{
+    if (diag->file) {
+        diag->sample_tick = GetTickCount();
+        diag->idle_ms = GetIdleTime();
+    }
+}
+
+void i30_field_sample(I30FieldDiag *diag, uint32_t pictures, int final)
 {
     if (!diag->file)
         return;
     uint32_t now = GetTickCount(), elapsed = now - diag->sample_tick;
-    if (elapsed < SAMPLE_MS)
+    if (!final && elapsed < SAMPLE_MS)
         return;
     uint32_t idle = GetIdleTime();
     uint32_t idle_delta = idle - diag->idle_ms;
@@ -112,12 +119,14 @@ void i30_field_sample(I30FieldDiag *diag, uint32_t pictures)
     GlobalMemoryStatus(&memory);
     i30_field_event(diag, "perf_ms_frames", elapsed, pictures - diag->pictures);
     i30_field_event(diag, "decode_calls_ms", diag->decode_calls, diag->decode_ms);
+    i30_field_event(diag, "display_dropped_suppressed", diag->dropped, diag->suppressed);
     i30_field_event(diag, "system_busy_ms_ram_free", busy, memory.avail_phys);
     i30_field_event(diag, "ram_total_va_free", memory.total_phys, memory.avail_virtual);
     diag->sample_tick = now;
     diag->idle_ms = idle;
     diag->pictures = pictures;
     diag->decode_calls = diag->decode_ms = 0;
+    diag->dropped = diag->suppressed = 0;
 }
 
 uint32_t i30_field_decode_start(const I30FieldDiag *diag)

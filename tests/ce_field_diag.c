@@ -73,12 +73,14 @@ int exercise(void)
     if (opens != 2 || closes != 1 || rotations != 1 || lines != 1 || diag.decode_ms != 10)
         return 3;
     clock_ms = 5000;
-    i30_field_sample(&diag, 60);
-    if (lines != 5 || diag.pictures != 60 || diag.decode_calls)
+    diag.dropped = 1;
+    diag.suppressed = 2;
+    i30_field_sample(&diag, 60, 0);
+    if (lines != 6 || diag.pictures != 60 || diag.decode_calls || diag.dropped || diag.suppressed)
         return 4;
     short_write = 1;
     i30_field_event(&diag, "test_short_write", 0, 0);
     i30_field_event(&diag, "ignored", 0, 0);
     i30_field_close(&diag);
-    return diag.file || closes != 2 || lines != 6 ? 5 : 0;
+    return diag.file || closes != 2 || lines != 7 ? 5 : 0;
 }

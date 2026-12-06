@@ -13,6 +13,7 @@ typedef uint16_t CE_WCHAR;
 #endif
 typedef void *CE_HANDLE;
 typedef uint32_t (*CE_THREAD)(void *context);
+#define I30_PF_ARM_NEON 0x8000001bU
 
 void OutputDebugStringW(const CE_WCHAR *text);
 uint32_t GetLastError(void);

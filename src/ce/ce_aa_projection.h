@@ -20,6 +20,7 @@ typedef struct I30SecureChannel {
                    unsigned capacity, uint8_t **message, I30ReadPoll poll, void *poll_context);
     void (*presented)(void *context);
 } I30SecureChannel;
+struct I30FieldDiag;
 
 /* Returns a verified projection target while the stock display permits drawing. */
 CE_HANDLE i30_projection_surface(void);
@@ -27,6 +28,6 @@ CE_HANDLE i30_projection_surface(void);
 CE_HANDLE i30_projection_target(void);
 int i30_projection_has_input(CE_HANDLE window);
 int i30_projection_video(const I30SecureChannel *transport, CE_HANDLE window, int input,
-                         int playback, int microphone, int stock_focus);
+                         int playback, int microphone, int stock_focus, struct I30FieldDiag *diag);
 
 #endif

@@ -1,5 +1,7 @@
 # 다음 작업
 
+가상폰과 순정 OEM 설치기의 최종 연속 시험은 [통합 후보 검증](testing/GD13MY_NEON_BT_FINAL.md)에서 이어간다. 물리 검증은 독립 순정 복구의 입증 이후로 유지한다.
+
 독립 복구는 기종용 공식 비상 매체와 진입 조건을 확보한 뒤 재생성 결과의 MBR·TFAT 배치 및 보호 구간 일치, 콜드 부팅을 확인한다. 실제 설치는 HOLD다. [복구 판정](testing/GD13MY_RECOVERY_RECHECK.md)
 
 실기 오디오 계측은 순정 A2DP·HFP와 AA 화면의 동시 사용, 안내·음성인식 경로, BT 해제·USB 재연결 순서다. [확인 항목](testing/GD13MY_STOCK_BT_AUDIO.md)

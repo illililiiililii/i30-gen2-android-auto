@@ -68,6 +68,10 @@ class Vid1(Machine):
     def GetProcessHeap(self, *_):
         return HEAP
 
+    def GetFileAttributesW(self, path, *_):
+        assert self.text(path) == r'\DiskA3\i30-aa-neon-bgra.opt'
+        return 0xffffffff
+
     def SetLastError(self, value, *_):
         self.error = value
         return 0

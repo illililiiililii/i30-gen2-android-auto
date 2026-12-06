@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+별도 순정 BT·가속 통합 후보는 `build/gd13my-neon-bt-integrated/`다. 옵션형 NEON BGRA 및 DirectDraw NEON UYVY와 표시 드롭·USB 로그를 포함했다. 외부 USB 복구의 순정 콜드 부팅이 실패해 실기 HOLD를 유지한다. [최신 통합 검증](testing/GD13MY_NEON_BT_FINAL.md)
+
 `build/gd13my-final-integrated/`에 GDI·순정 BT 기본, AA USB 선택 및 선택형 DiskA3 진단을 포함한 별도 APP 125개와 USB 44개를 보관한다. 순정 DiskA의 비상 재생성 뒤 루트 4113이 드라이버의 고정 보호 범위에 걸리므로 실기 HOLD다. [통합 검증](testing/GD13MY_INTEGRATION_QUALIFICATION.md) · [복구 재검증](testing/GD13MY_RECOVERY_RECHECK.md)
 
 순정 BT 우선과 선택형 AA USB 오디오를 별도 125개 후보에 적용했다. 기존 가속 후보를 보존했고 실기 HOLD다. [오디오 검증](testing/GD13MY_STOCK_BT_AUDIO.md)

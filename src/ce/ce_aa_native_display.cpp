@@ -266,8 +266,7 @@ int ddraw_frame(CE_HANDLE window, Projection *state, const I30DdrawCopy *copy)
 #if defined(I30_CE_DSP_VIDEO) || defined(I30_CE_NEON_UYVY)
     I30DdrawPack pack = nullptr;
 #ifdef I30_CE_NEON_UYVY
-    constexpr uint32_t pf_arm_neon = 0x8000001b;
-    if (IsProcessorFeaturePresent(pf_arm_neon))
+    if (IsProcessorFeaturePresent(I30_PF_ARM_NEON))
         pack = i30_neon_pack_uyvy;
 #endif
 #ifdef I30_CE_DSP_VIDEO

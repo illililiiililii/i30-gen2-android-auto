@@ -2,6 +2,9 @@
 #include "ce_minimal.h"
 #include "ce_aa_usb.h"
 #include "bearssl.h"
+#ifdef I30_FIELD_DIAGNOSTICS
+#include "ce_aa_field_diag.h"
+#endif
 #ifdef I30_NATIVE_VIDEO
 #include "ce_aa_projection.h"
 #include "ce_startup_pref.h"
@@ -1607,7 +1610,7 @@ static unsigned append_discovery_uiconfig(uint8_t *service, unsigned length, uns
 #endif
 
 static int discover(Session *s, const I30Link *link, void (*start_video)(void *),
-                    void (*video_presented)(void *))
+                    void (*video_presented)(void *), struct I30FieldDiag *diag)
 {
     static const uint8_t verified[] = {0, 3, 0, 4, 0, 4, 8, 0}; /* AuthResponse(status=0). */
     /* ServiceDiscoveryResponse with GD13MY identity and no advertised media channels. */
@@ -1649,6 +1652,8 @@ static int discover(Session *s, const I30Link *link, void (*start_video)(void *)
         const int usb_audio = preference != UINT32_MAX && !(preference & 0x10U);
         OutputDebugStringW(usb_audio ? L"i30 CE audio route: Android Auto USB.\r\n" :
                                       L"i30 CE audio route: stock Bluetooth.\r\n");
+#elif defined(I30_FIELD_DIAGNOSTICS)
+        const int usb_audio = 0;
 #endif
         unsigned end = sizeof(identity);
         s->control[0] = 0;
@@ -1714,15 +1719,19 @@ static int discover(Session *s, const I30Link *link, void (*start_video)(void *)
 #endif
         OutputDebugStringW(L"i30 CE authenticated service discovery completed.\r\n");
         start_video(link->context);
+#ifdef I30_FIELD_DIAGNOSTICS
+        i30_field_event(diag, usb_audio ? "route_aa_usb" : "route_stock_bt", playback, microphone);
+#endif
         MediaLink media = {s, link, video_presented};
         I30SecureChannel transport = {&media, send_media, receive_media, present_media};
-        if (!i30_projection_video(&transport, surface, input, playback, microphone, stock_focus))
+        if (!i30_projection_video(&transport, surface, input, playback, microphone, stock_focus, diag))
             OutputDebugStringW(L"i30 CE projection released the display.\r\n");
         return 1;
     }
 #endif
     (void)start_video;
     (void)video_presented;
+    (void)diag;
     if (!secure_write(s, link, 0, 0, identity, sizeof(identity)))
         return 0;
     OutputDebugStringW(L"i30 CE authenticated service discovery completed.\r\n");
@@ -1836,7 +1845,7 @@ static void notify_aare_untrusted_phone(Session *s, const I30Link *link)
 }
 
 enum I30AuthResult i30_ce_authenticate(const I30Link *link, void (*start_video)(void *),
-                                      void (*video_presented)(void *))
+                                      void (*video_presented)(void *), struct I30FieldDiag *diag)
 {
 #if !I30_LOCAL_MTLS_TEST
     CE_HANDLE ca_file = open_credential(TLS_PATH L"i30-aare-ca.der", TLS_PATH L"i30-aare-ca.pem");
@@ -1877,7 +1886,7 @@ enum I30AuthResult i30_ce_authenticate(const I30Link *link, void (*start_video)(
             result = I30_AUTH_PHONE_REFUSED;
         if (!status) {
             result = I30_AUTH_ENDED;
-            if (!discover(session, link, start_video, video_presented)) {
+            if (!discover(session, link, start_video, video_presented, diag)) {
                 status = L"i30 CE service discovery incomplete.\r\n";
                 result = I30_AUTH_MEDIA_FAILED;
             }
