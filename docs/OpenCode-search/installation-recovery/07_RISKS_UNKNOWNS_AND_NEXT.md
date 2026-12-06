@@ -288,3 +288,5 @@
 - 순정 부팅 로그에서 독립 실기 e0/92 원시 캡처는 찾지 못했다. 근거는 순정 송신·수신 코드, 검증된 공식 V850 이미지 및 에뮬레이터 전송이다.
 
 - **VERIFIED (순정 WinCE 부팅)** — oem-micom-retry.json은 순정 게스트의 e0 01 82 요청을 기록했다. 같은 실행의 순정 SysMag가 e0/92 및 시작 바이트 47 44를 처리했고, GDdNavi는 기능 72의 펌웨어 버전 필드로 GD13_I.K0R.SOP.150226.013을 출력했다. 부팅·주변장치·뷰어 집중 시험 56개를 통과했다. 준비 입력 전에 제한 시간이 종료된 이 실행은 설치기 파싱 근거에서 제외한다.
+
+- **VERIFIED (순정 설치기 게스트)** — oem-micom-install 실행의 순정 S/W 정보 화면에 펌웨어 필드가 표시됐다. 순정 팝업에서 예를 눌러 실행한 install.exe가 모델 검사 뒤 ver: GD13_I.K0R.SOP.150226.013, 이어 오디오 설정과 verifying...를 출력했다. oem-micom-install-version.png와 oem-micom-install-verifying.png에 화면을 보관했다. 저장매체는 순정 USB이며 MCU 버전 응답만 검증된 순정 이미지에서 모델링했다. 내부 쓰기는 DiskA3 RAM 범위로 제한했다.
