@@ -51,6 +51,7 @@ class HostMusb(ResetBank):
         self.setup = None
         self.control_data = bytearray()
         self.pending_reads = set()
+        self.dma_requests = set()
         self.dma_memory = None
         self.trace_dma = Counter() if trace_dma else None
 
@@ -74,6 +75,7 @@ class HostMusb(ResetBank):
         self.setup = None
         self.control_data.clear()
         pending, self.pending_reads = self.pending_reads, set()
+        self.dma_requests.clear()
         pending_tx = super().read(INTRTX, 2) & ~1
         pending_rx = (super().read(INTRRX, 2) & ~1) | sum(1 << number for number in pending)
         for endpoint in self.endpoints:
@@ -89,16 +91,18 @@ class HostMusb(ResetBank):
             read = super().read
             dma_registers = [read(DMA_CONTROL + DMA_STRIDE * channel, 2)
                              for channel in range(DMA_CHANNELS)]
-            self.data[DMA_INTR:DMA_INTR + DMA_STRIDE * DMA_CHANNELS] = bytes(DMA_STRIDE * DMA_CHANNELS)
+            self.data[DMA_INTR] = 0
             # Detach can interrupt DMA after filling the TX FIFO but before
             # the guest consumes the DMA interrupt or sets TXPKTRDY.
             for channel, control in enumerate(dma_registers):
                 bit = 1 << channel
+                reg = DMA_CONTROL + DMA_STRIDE * channel
                 if dma_irq & bit or control & DMA_ENABLE:
                     if dma_irq & bit or control & DMA_IRQ_ENABLE:
                         self.data[DMA_INTR] |= bit
-                    super().write(DMA_CONTROL + DMA_STRIDE * channel, 2,
-                                  (control & ~DMA_ENABLE) | DMA_BUS_ERROR)
+                    super().write(reg, 2, (control & ~DMA_ENABLE) | DMA_BUS_ERROR)
+                else:
+                    self.data[reg:reg + 12] = bytes(12)
             # A completed token may still be waiting for the CE driver to
             # service its interrupt. Return an error when discarding its FIFO.
             for number, endpoint in enumerate(self.endpoints[1:], start=1):
@@ -196,16 +200,32 @@ class HostMusb(ResetBank):
             elif reg in (2, 3, 6, 7) and number:
                 self.bulk(endpoint, number, reg < 6)
             return
-        super().write(offset, size, value)
+        previous = None
         if DMA_CONTROL <= offset < DMA_CONTROL + DMA_STRIDE * DMA_CHANNELS:
             channel, reg = divmod(offset - DMA_CONTROL, DMA_STRIDE)
-            if reg < 2 and self.data[DMA_CONTROL + DMA_STRIDE * channel] & DMA_ENABLE:
-                self.service_dma(channel)
+            if reg < 2:
+                base = offset - reg
+                previous = super().read(base, 2)
+        super().write(offset, size, value)
+        if previous is not None:
+            control = super().read(base, 2)
+            number = (control >> 4) & 15
+            if control & DMA_ENABLE:
+                if self.service_dma(channel):
+                    self.bulk(self.endpoints[number], number, out=False)
+            elif previous & DMA_ENABLE:
+                old_number = (previous >> 4) & 15
+                if old_number in self.dma_requests:
+                    endpoint = self.endpoints[old_number]
+                    endpoint.write(6, endpoint.read(6) & ~REQUEST)
+                    self.dma_requests.discard(old_number)
+                    self.pending_reads.discard(old_number)
         if offset == self.reset and value & 2:
             self.endpoints = [Endpoint() for _ in range(16)]
             self.setup = None
             self.control_data.clear()
             self.pending_reads.clear()
+            self.dma_requests.clear()
 
     def retry_bulk_reads(self):
         pending = self.pending_reads.copy()
@@ -220,13 +240,15 @@ class HostMusb(ResetBank):
         address, count = super().read(reg + 4, 4), super().read(reg + 8, 4)
         number = (control >> 4) & 15
         out = bool(control & DMA_TRANSMIT)
+        mode_one = bool(control & DMA_MODE1)
         endpoint = self.endpoints[number]
         csr = endpoint.read(2 if out else 6)
         packet_size = endpoint.read(0 if out else 4) & 0x7ff
         # WinCE can start mode-zero DMA for a USB zero-length receive packet.
-        empty_packet = not out and not count and csr & RX_READY and endpoint.read(8) == 0
-        fault = (not self.connected or not number or bool(control & DMA_MODE1) or self.dma_memory is None or
-                 (not 0 < count <= packet_size and not empty_packet) or address & 3)
+        empty_packet = not mode_one and not out and not count and csr & RX_READY and endpoint.read(8) == 0
+        valid_count = packet_size and count > 0 and (mode_one or count <= packet_size)
+        fault = (not self.connected or not number or (mode_one and out) or self.dma_memory is None or
+                 (not valid_count and not empty_packet) or address & 3)
         if not fault and not empty_packet:
             contains, read, write = self.dma_memory
             fault = not contains(address, count)
@@ -238,13 +260,18 @@ class HostMusb(ResetBank):
             endpoint.write(2, csr | TX_FIFO_NOT_EMPTY)
             address, count = address + count, 0
         elif csr & RX_READY:
+            received = endpoint.read(8)
+            if mode_one and received < packet_size:
+                # Short packets stay in the FIFO for the endpoint ISR. The
+                # driver can stop Mode 1 and drain the tail with Mode 0 or PIO.
+                endpoint.write(6, csr & ~(RX_AUTO_REQUEST | REQUEST))
+                return False
             data = endpoint.input[:count]
             del endpoint.input[:len(data)]
             if data:
                 write(address, bytes(data))
             address, count = address + len(data), count - len(data)
             if not endpoint.input:
-                received = endpoint.read(8)
                 endpoint.short_dma_count = received if 0 < received < packet_size and len(data) == received else 0
                 if received < packet_size:
                     csr &= ~(RX_AUTO_REQUEST | REQUEST)
@@ -252,6 +279,14 @@ class HostMusb(ResetBank):
                 if csr & RX_AUTO_CLEAR and (received + 3) // 4 == (packet_size + 3) // 4:
                     csr &= ~RX_READY
                 endpoint.write(6, csr)
+            if mode_one and count:
+                super().write(reg + 4, 4, address)
+                super().write(reg + 8, 4, count)
+                if csr & RX_AUTO_REQUEST and not csr & RX_READY:
+                    endpoint.write(6, csr | REQUEST)
+                    self.dma_requests.add(number)
+                    return True
+                return False
         else:
             return
         if self.trace_dma is not None:
@@ -312,6 +347,10 @@ class HostMusb(ResetBank):
         self.interrupt(INTRTX, 1)
 
     def bulk(self, endpoint, number, out):
+        while self.bulk_packet(endpoint, number, out):
+            pass
+
+    def bulk_packet(self, endpoint, number, out):
         reg, packet, flush = (2, 1, 8) if out else (6, REQUEST, 16)
         if not out:
             self.pending_reads.discard(number)
@@ -320,9 +359,12 @@ class HostMusb(ResetBank):
             (endpoint.output if out else endpoint.input).clear()
             if not out:
                 endpoint.short_dma_count = 0
+                self.dma_requests.discard(number)
             endpoint.write(reg, flags & ~(flush | packet | RX_READY))
             return
         if not flags & packet:
+            if not out:
+                self.dma_requests.discard(number)
             return
         result = flags & ~packet
         try:
@@ -349,9 +391,14 @@ class HostMusb(ResetBank):
             result |= HOST_BULK_ERROR
             endpoint.output.clear()
         endpoint.write(reg, result)
-        self.interrupt(INTRTX if out else INTRRX, 1 << number)
+        if not out:
+            self.dma_requests.discard(number)
         if not out and result & RX_READY:
             for channel in range(DMA_CHANNELS):
                 control = super().read(DMA_CONTROL + DMA_STRIDE * channel, 2)
                 if control & DMA_ENABLE and not control & DMA_TRANSMIT and (control >> 4) & 15 == number:
-                    self.service_dma(channel)
+                    more = self.service_dma(channel)
+                    if control & DMA_MODE1 and not endpoint.read(6) & RX_READY:
+                        return more
+                    break
+        self.interrupt(INTRTX if out else INTRRX, 1 << number)

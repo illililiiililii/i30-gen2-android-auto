@@ -247,3 +247,9 @@
 
 - 로컬 build/oem-full-execution의 stock-usb.img는 순정 배포 폴더의 파일 44개를 같은 상대 경로로 복사한 3 GiB MBR/FAT32 이미지다. 초기 JSON은 launcher-readonly.json, launcher-stock-clock.json, launcher-long-readonly.json이다. DiskB 마운트와 CreateProcessW 호출은 launcher-extended-64mhz.json에 있고, 전송·DMA 상세 근거는 launcher-bot-dma.json에 있다.
 - tools/verify_gd13my_oem_media.py에 stock-diska.img, gd13my-media-v2.img, stock-usb.img 및 기존 CE ARM 컴파일러를 넘긴다. 기본값은 내부와 외부 모두 읽기 전용이다. --volatile-writes는 내부 MMC를 RAM으로 계측하며 외부 USB와 기존 파일은 계속 읽기 전용이다. DiskB 마운트에 도달한 64 MHz와 호스트 실행 제한 140초를 기본으로 적용했다. 초기 비교에 사용한 느린 게스트 시계는 --boot-clock-mhz 4.5로 설정한다.
+
+## 2026-12-06 MUSB Mode 1 RX와 순정 설치기 로드
+
+- **VERIFIED (호스트 모델)** — MUSB의 수신 DMA가 패킷별로 DMA 주소와 잔여량을 갱신한다. AUTOCLEAR가 설정된 전체 패킷을 비우고 AUTOREQ로 추가 IN을 요청한다. DMA 잔여량이 0이 되면 완료 IRQ를 기록한다. 짧은 패킷은 RXPKTRDY 및 잔여량을 유지하고 endpoint IRQ로 처리하며, 대기 중 취소와 분리는 자동 IN 요청을 해제한다. BOT 시험은 4,096바이트와 별도의 13바이트 CSW를 대조했다. [TI OMAP35x TRM §23.1.4](https://www.ti.com/lit/ug/spruf98y/spruf98y.pdf) · [Linux MUSB host RX](https://github.com/torvalds/linux/blob/master/drivers/usb/musb/musb_host.c#L1404-L1436) · [Linux Inventra DMA](https://github.com/torvalds/linux/blob/master/drivers/usb/musb/musbhsdma.c#L298-L316)
+- **VERIFIED (순정 WinCE, 교체 탐침)** — build/oem-full-execution/launcher-mode1-readonly.json에서 Mode 1 RX 완료 248건과 CreateProcessW 성공을 관측했다. 순정 install.exe가 프로그램 시작과 normal mode를 기록했다. 이어서 u-com handler를 찾지 못했으며 탐침은 설치기 종료를 확인하지 못했다. 내부 MMC 오버레이에 반영된 섹터는 0건이다.
+- **UNKNOWN (정상 OEM 흐름)** — 모델·현재 버전 조회, 동일 버전, 실제 CRC·MD5 순서, MMC 쓰기, 보호 복원 및 중단 후 복구. 순정 시작 앱으로 시험한 뒤 판단한다. 123개 APP 후보는 HOLD이고 순정 무결성 검증 경로를 유지한다.

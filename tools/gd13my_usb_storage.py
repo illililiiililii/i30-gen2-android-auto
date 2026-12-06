@@ -26,6 +26,7 @@ class ReadOnlyUsbStorage:
         self.reads = deque(maxlen=32)
         self.incoming = deque()
         self.transfers = deque(maxlen=32)
+        self.block_transfers = deque(maxlen=128)
 
     def reset(self):
         self.configuration = 0
@@ -47,7 +48,8 @@ class ReadOnlyUsbStorage:
     def report(self):
         return {'connected': self.controller.connected, 'configuration': self.configuration,
                 'controls': dict(self.controls), 'scsi': dict(self.commands), 'recent_reads': list(self.reads),
-                'recent_transfers': list(self.transfers), 'pending_in': sorted(self.controller.pending_reads),
+                'recent_transfers': list(self.transfers), 'recent_block_transfers': list(self.block_transfers),
+                'pending_in': sorted(self.controller.pending_reads),
                 'bulk_dma': dict(self.controller.trace_dma)}
 
     def control(self, setup, _payload):
@@ -134,6 +136,10 @@ class ReadOnlyUsbStorage:
         transferred = (payload or b'')[:size]
         self.transfers.append({'tag': tag, 'opcode': f'{cdb[0]:02x}', 'requested_bytes': size,
                                'data_sent': 0, 'status_sent': 0})
+        if cdb[0] in (0x28, 0xA8):
+            transfer = self.transfers[-1]
+            transfer['lba'] = int.from_bytes(cdb[2:6], 'big')
+            self.block_transfers.append(transfer)
         if size and (transferred or payload is None):
             self.incoming.append(transferred)
         self.incoming.append(struct.pack('<4sIIB', b'USBS', tag, size - len(transferred), int(payload is None)))

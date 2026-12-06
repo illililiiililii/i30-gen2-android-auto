@@ -2,6 +2,11 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-06 MUSB Mode 1 RX와 순정 설치기 로드
+
+- Mode 1 RX의 다중 패킷 DMA와 완료 IRQ를 구현했다. 호스트 시험에서 4,096바이트 데이터와 별도 13바이트 CSW를 검증했다. 순정 WinCE의 launcher-mode1-readonly.json에서는 Mode 1 RX 248건 완료, CreateProcessW 성공, 순정 install.exe의 프로그램 시작과 정상 모드를 확인했다. 탐침이 UComH_New.exe 자리를 사용한 조건에서는 순정 설치기가 u-com 핸들러를 찾지 못했다.
+- 다음 재개 지점은 tools/verify_gd13my_oem_media.py --stock-launcher로 순정 UComH_New.exe를 유지한 USB 삽입 시험이다. 설치기의 모델·버전·CRC·MD5와 저장소 호출은 전체 순정 경로에 도달한 뒤 확인한다. APP 123개 후보는 HOLD다. [DMA 및 설치 근거](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-musb-mode-1-rx와-순정-설치기-로드)
+
 ## 2026-12-06 순정 OEM 전체 실행 재개 지점
 
 - WinCE에서 읽기 전용 가상 USB MSC를 열거했다. 순정 USBMSC는 장치 용량과 FAT32 섹터를 읽었고, 임시 DiskA의 탐침은 순정 API로 Model.bin 59바이트를 읽었다. 64 MHz 장시간 실행에서 DiskB의 순정 설치기 MZ, 버전 파일, CRC 목록을 읽었다. WinCE CreateProcessW가 호출됐으나 반환이나 설치기 엔트리는 관측하지 못했다. 내부 쓰기 명령은 0건이다.
