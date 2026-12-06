@@ -2,6 +2,10 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-07 무인 안정화
+
+Windows 직접 WinUSB 제어 요청은 시간 초과 또는 대기 실패 뒤 실제 I/O 완료를 확인하고 이벤트와 버퍼를 반환한다. 관련 시험 31건과 이미 연결된 폰의 읽기 전용 제어 요청 8회를 확인했다. 실기 설치는 HOLD다. [가설·변경·검증](docs/testing/GD13MY_AUTONOMOUS_STABILITY.md)
+
 ## 2026-12-07 순정 누름 표시·실폰 TLS·TFAT 초기화
 
 `build/gd13my-native-press-final/`에 최종 PC 후보를 보관한다. 주 메뉴 Android Auto 항목을 경로정보와 겹치던 ID `31`에서 `0x7f01`로 옮겼다. 헤드리스 순정 WinCE에서 청록색 누름, 영역 밖 해제 취소와 유효한 탭의 리스너 시작을 확인했다. 전체 APP 125개 중 내비 실행 파일과 GCF만 바뀌었으며 OEM USB 44개 SHA-256과 목록 43개 순정 ARM CRC가 통과했다.

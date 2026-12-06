@@ -6,8 +6,9 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
-from i30_receiver.transport import Timeout, TransportError
-from i30_receiver.usb_winusb import ERROR_SEM_TIMEOUT, WinUsbBulkHandle
+from i30_receiver.transport import Disconnected, Timeout, TransportError
+from i30_receiver.usb_winusb import (ERROR_DEVICE_NOT_CONNECTED, ERROR_IO_PENDING, ERROR_SEM_TIMEOUT,
+                                     WAIT_OBJECT_0, WAIT_TIMEOUT, WinUsbBulkHandle, _Overlapped)
 
 
 class WinUsbPipeTimeoutTests(unittest.TestCase):
@@ -16,8 +17,11 @@ class WinUsbPipeTimeoutTests(unittest.TestCase):
             self.handle = WinUsbBulkHandle('test', 1, 0x81, 0x01)
         self.handle._closed = False
         self.handle._interface_handle = object()
+        self.handle._file_handle = object()
+        self.kernel = Mock()
+        self.kernel.CreateEventW.return_value = 123
         self.winusb = Mock()
-        self.handle._api = Mock(return_value=(Mock(), self.winusb))
+        self.handle._api = Mock(return_value=(self.kernel, self.winusb))
 
     def test_input_polls_keep_reading_after_timeout_without_resetting_policy(self):
         def read(_handle, _endpoint, buffer, _length, transferred, _overlapped):
@@ -48,6 +52,49 @@ class WinUsbPipeTimeoutTests(unittest.TestCase):
         self.handle._set_timeout(0x81, 20)
         self.handle._set_timeout(0x81, 20)
         self.assertEqual(self.winusb.WinUsb_SetPipePolicy.call_count, 4)
+
+    def test_pending_control_transfer_is_drained_before_closing_event(self):
+        for wait, failure, cancel_result, completed in (
+                (WAIT_TIMEOUT, Timeout, True, False), (WAIT_TIMEOUT, Timeout, False, True),
+                (0xffffffff, TransportError, True, False)):
+            with self.subTest(wait=wait, cancel_result=cancel_result):
+                self.kernel.reset_mock()
+                buffers = []
+
+                def start(_interface, _packet, buffer, _size, _count, condition):
+                    buffers.extend((ctypes.addressof(buffer), ctypes.addressof(condition._obj)))
+                    return False
+
+                def finish(file, condition, _count, blocking):
+                    self.assertIs(file, self.handle._file_handle)
+                    self.assertTrue(blocking)
+                    self.assertEqual(ctypes.addressof(condition._obj), buffers[1])
+                    self.assertEqual(ctypes.cast(condition, ctypes.POINTER(_Overlapped)).contents.hEvent, 123)
+                    self.assertEqual(ctypes.string_at(buffers[0], 1), b'x')
+                    self.kernel.CloseHandle.assert_not_called()
+                    return completed
+
+                self.winusb.WinUsb_ControlTransfer.side_effect = start
+                self.kernel.WaitForSingleObject.return_value = wait
+                self.kernel.CancelIoEx.return_value = cancel_result
+                self.kernel.GetOverlappedResult.side_effect = finish
+                with patch('ctypes.get_last_error', side_effect=[ERROR_IO_PENDING, 6] if wait != WAIT_TIMEOUT
+                           else [ERROR_IO_PENDING], create=True):
+                    with self.assertRaises(failure):
+                        self.handle.control_transfer(0x40, 52, 0, 0, 1, b'x', timeout=4)
+                self.assertEqual([call[0] for call in self.kernel.mock_calls],
+                                 ['CreateEventW', 'WaitForSingleObject', 'CancelIoEx',
+                                  'GetOverlappedResult', 'CloseHandle'])
+
+    def test_pending_control_disconnect_returns_after_completion_without_cancel(self):
+        self.winusb.WinUsb_ControlTransfer.return_value = False
+        self.kernel.WaitForSingleObject.return_value = WAIT_OBJECT_0
+        self.kernel.GetOverlappedResult.return_value = False
+        with patch('ctypes.get_last_error', side_effect=[ERROR_IO_PENDING, ERROR_DEVICE_NOT_CONNECTED], create=True):
+            with self.assertRaises(Disconnected):
+                self.handle.control_transfer(0xc0, 51, 0, 0, 2)
+        self.kernel.CancelIoEx.assert_not_called()
+        self.kernel.CloseHandle.assert_called_once_with(123)
 
 
 if __name__ == '__main__':

@@ -328,6 +328,7 @@ class WinUsbBulkHandle:
             buffer_length = len(payload)
         packet = _SetupPacket(kind & 0xff, request & 0xff, value & 0xffff,
                               index & 0xffff, length & 0xffff)
+        timeout_ms = max(0, int(timeout))
         kernel32, winusb = self._api()
         invalid = ctypes.c_void_p(-1).value
         event = kernel32.CreateEventW(None, True, False, None)
@@ -337,6 +338,7 @@ class WinUsbBulkHandle:
         overlapped = _Overlapped()
         overlapped.hEvent = event
         transferred = ctypes.c_uint32(0)
+        pending = False
         try:
             started = winusb.WinUsb_ControlTransfer(
                 self._interface_handle, packet, buffer, buffer_length,
@@ -345,21 +347,29 @@ class WinUsbBulkHandle:
                 error = ctypes.get_last_error()
                 if error != ERROR_IO_PENDING:
                     raise self._control_failure(error)
-                wait = kernel32.WaitForSingleObject(event, max(0, int(timeout)))
+                pending = True
+                wait = kernel32.WaitForSingleObject(event, timeout_ms)
                 if wait == WAIT_TIMEOUT:
-                    kernel32.CancelIoEx(self._file_handle, ctypes.byref(overlapped))
                     raise Timeout('USB control transfer timed out')
                 if wait != WAIT_OBJECT_0:
-                    raise TransportError(f'USB control transfer wait failed [native={wait}]')
-                if not kernel32.GetOverlappedResult(
-                        self._file_handle, ctypes.byref(overlapped),
-                        ctypes.byref(transferred), True):
+                    error = ctypes.get_last_error()
+                    raise TransportError(f'USB control transfer wait failed [native={error}]')
+                completed = kernel32.GetOverlappedResult(
+                    self._file_handle, ctypes.byref(overlapped), ctypes.byref(transferred), True)
+                pending = False
+                if not completed:
                     error = ctypes.get_last_error()
                     raise self._control_failure(error)
             if kind & 0x80:
                 return bytes(buffer.raw[:transferred.value])
             return transferred.value
         finally:
+            if pending:
+                # Cancellation only requests completion. Keep the buffer, event,
+                # and OVERLAPPED alive even if the request completed before cancel.
+                kernel32.CancelIoEx(self._file_handle, ctypes.byref(overlapped))
+                kernel32.GetOverlappedResult(self._file_handle, ctypes.byref(overlapped),
+                                             ctypes.byref(transferred), True)
             kernel32.CloseHandle(event)
 
     def read(self, endpoint, size, timeout=DEFAULT_TIMEOUT_MS, **_kwargs):
