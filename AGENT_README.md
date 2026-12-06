@@ -4,7 +4,8 @@
 
 ## 2026-12-06 순정 업데이트 메뉴 송신자
 
-- 순정 GDdNavi.exe의 VA 0xe2454와 0xe24d8에서 각각 USB 준비 0x60/0x61 및 승인 0xd4/0x62를 생성한다. 둘 다 0xe28f8의 순정 SendMessageW로 UComH에 전달한다. 순정 화면에서 가상 입력으로 주행 주의 동의를 처리했고, 표시 SW는 GD13MY.KOR.SOP.00.061이다. 다음 관측점은 내비메뉴의 시스템 정보 → S/W 정보 → USB 업데이트 및 실제 확인 팝업이다. [UI 및 송신 근거](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-순정-업데이트-ui-송신-경로)
+- 순정 GDdNavi 가상 터치로 시스템정보 → SW정보 → USB 업데이트 → 예를 처리했다. oem-ui-gl.json에서 준비·승인, Temp 설치기 CreateProcessW, UComH 0x15c00의 0xe4 추가와 upgrade 등록을 확인했다. 기존 내비 시작 보정과 GLES 모델을 사용했다. 순정 설치기에서 모델 검사 0x1d71c를 거쳐 MICOM 버전 조회로 갔으며 CRC 상위 0x20af4에는 도달하지 못했다.
+- 다음 재개 지점은 install.exe 0x1d8e0의 MIM e0 01 82 요청, 0x1d978 읽기 반환 및 기대 응답 e0/92의 0x1da28이다. 기존 가상 MICOM의 호스트 시험에서는 전송 ACK만 나왔다. 순정 응답 근거와 게스트 읽기를 대조하고 설치기 검증을 계속한다. APP 123개 후보와 실기는 HOLD다. [UI·등록 및 MICOM 근거](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-순정-업데이트-ui-송신-경로)
 
 ## 2026-12-06 순정 UComH 설치 시작 계약
 

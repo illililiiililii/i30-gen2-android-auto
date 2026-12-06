@@ -134,6 +134,9 @@ def trace_oem_installer(run, path):
         ('start_update_message_return', 0x2430c, None),
         ('model_gate', 0x1d71c, None),
         ('model_mismatch', 0x1d7b8, None),
+        ('micom_version_query', 0x1d8e0, None),
+        ('micom_version_read_return', 0x1d978, None),
+        ('micom_version_payload', 0x1da28, None),
         ('manifest_crc_parent', 0x20af4, None),
     ))
 
@@ -299,6 +302,7 @@ def main():
                 report['usb_attach_marker'] = args.attach_marker
                 report['ui_commands'] = run.ui_commands
                 report['touch_samples_consumed'] = run.touch.consumed
+                report['recent_micom_requests'] = list(run.micom.exchanges)
             if args.frame:
                 report['frame'] = run.capture_frame(args.frame)
             for partition in partitions:
