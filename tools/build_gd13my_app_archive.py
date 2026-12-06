@@ -18,6 +18,7 @@ from patch_gd13my_startup import verify_stock_startup
 
 ARCHIVE_NAMES = ('APP.hdr', 'APP.spd.000')
 DDRAW_PATH = NAVI_PATH + 'i30ddraw.dll'
+INACTIVE_DDRAW_PATH = NAVI_PATH + 'i30ddraw.bak'
 PROTECTED_PACKAGE_ROLES = ('X-Loader', 'EBOOT', 'CE kernel/BSP', 'MICOM', 'MBR/partition table',
                            'MAP', 'ACC', 'stock recovery area')
 ARCHIVE_HASHES = (
@@ -48,12 +49,15 @@ def stock_members(header, payload):
 
 
 def repack(header, payload, patch_dir, launcher, *, usb_client=None, startup_patch=None,
-           native_projection=None, stock_display=None, ddraw_provider=None, client_identity=None):
+           native_projection=None, stock_display=None, ddraw_provider=None, client_identity=None,
+           gdi_default=False):
     stock_files = stock_members(header, payload)
     if (native_projection is None) != (stock_display is None) or native_projection is not None and usb_client is None:
         raise ValueError('Native projection requires both the USB driver and the OEM display patches')
     if ddraw_provider is not None and native_projection is None:
         raise ValueError('The DirectDraw provider requires the native projection build')
+    if gdi_default and ddraw_provider is None:
+        raise ValueError('The GDI-default profile requires the optional DirectDraw provider')
     patches = {NAVI_PATH + name: (patch_dir / name).read_bytes() for name in STOCK_HASHES}
     additions = {NATIVE_SETTINGS_PATH: launcher}
     if usb_client is not None:
@@ -61,7 +65,7 @@ def repack(header, payload, patch_dir, launcher, *, usb_client=None, startup_pat
     if native_projection is not None:
         additions[NATIVE_PROJECTION_PATH] = native_projection
     if ddraw_provider is not None:
-        additions[DDRAW_PATH] = ddraw_provider
+        additions[INACTIVE_DDRAW_PATH if gdi_default else DDRAW_PATH] = ddraw_provider
     if client_identity is not None:
         if usb_client is None:
             raise ValueError('A head-unit identity requires the native USB client')
@@ -170,6 +174,8 @@ def main():
     parser.add_argument('--stock-display', type=Path)
     parser.add_argument('--stock', type=Path, default=SOURCE, help='Directory holding the audited .061 APP pair')
     parser.add_argument('--ddraw-provider', type=Path, help='Audited CE6 DirectDraw output DLL')
+    parser.add_argument('--gdi-default', action='store_true',
+                        help='Keep the optional provider under an inactive filename in the local APP')
     parser.add_argument('--client-identity', type=Path,
                         help='Include the local head-unit PEM pair in the private bench APP')
     args = parser.parse_args()
@@ -187,7 +193,8 @@ def main():
     rebuilt = repack(header, payload, args.patch_dir, read_ce_app(args.launcher), usb_client=driver,
                      startup_patch=startup,
                      native_projection=read_ce_app(args.native_projection, dll=True) if args.native_projection else None,
-                     stock_display=args.stock_display, ddraw_provider=provider, client_identity=args.client_identity)
+                     stock_display=args.stock_display, ddraw_provider=provider, client_identity=args.client_identity,
+                     gdi_default=args.gdi_default)
     output.mkdir(parents=True, exist_ok=False)
     for name, content in zip(ARCHIVE_NAMES, rebuilt):
         (output / name).write_bytes(content)
@@ -206,7 +213,7 @@ def main():
         report['native_projection'] = NATIVE_PROJECTION_PATH
         report['changed_stock_files'].extend(AV_PATH + name for name in DISPLAY_HASHES)
     if args.ddraw_provider:
-        report['ddraw_provider'] = DDRAW_PATH
+        report['ddraw_provider'] = INACTIVE_DDRAW_PATH if args.gdi_default else DDRAW_PATH
     if args.client_identity:
         report['contains_client_private_key'] = True
     (output / 'scope.json').write_text(json.dumps(report, indent=2), encoding='utf-8')

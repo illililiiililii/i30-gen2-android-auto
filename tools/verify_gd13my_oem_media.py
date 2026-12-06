@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from queue import SimpleQueue
 import shutil
-from struct import unpack_from
+from struct import pack, unpack_from
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic
@@ -36,7 +36,9 @@ class IgnoreViewerMessages:
 
 
 class OemMediaRun(WindowedRun):
-    def __init__(self, image, card, usb, frame, *, attach_marker, ui_control, assist_navigation, micom_version):
+    def __init__(self, image, card, usb, frame, *, attach_marker, ui_control, assist_navigation, micom_version,
+                 virtual_recovery_input=False):
+        self.virtual_recovery_input = virtual_recovery_input
         super().__init__(image, card, IgnoreViewerMessages(), SimpleQueue(), Event(), Event(),
                          frame, display_mode=2, auto_calibrate=True, boot_trace=True, musb=usb.controller,
                          live_png=ui_control is not None, assist_navi_start=assist_navigation,
@@ -48,6 +50,13 @@ class OemMediaRun(WindowedRun):
         self.ui_control = ui_control
         self.ui_commands = []
         self.next_control_poll = 0
+
+    def read_mmio(self, cpu, offset, size, target):
+        _, name, bank = target
+        if self.virtual_recovery_input and name == 'GPIO1' and offset == 0x38 and size == 4:
+            # Hold the external DATAIN line sampled by the stock GIO driver.
+            bank.write(offset, size, bank.read(offset, size) | (1 << 2))
+        return super().read_mmio(cpu, offset, size, target)
 
     def save_lcd_snapshot(self):
         from gd13my_display import scanout_png
@@ -159,8 +168,20 @@ def trace_oem_installer(run, path):
         ('file_crc_match', 0x1e5e8, None),
         ('file_crc_reject', 0x1e64c, None),
         ('files_verified', 0x1f79c, None),
-        ('verify_error', 0x217d8, None),
+        ('manifest_failure_status', 0x20b08, None),
+        ('apply_common_return_one', 0x217d8, None),
         ('prepare_after_checks', 0x204cc, None),
+        ('handoff_first_send', 0x20534, None),
+        ('handoff_first_return', 0x20538, None),
+        ('handoff_second_send', 0x20558, None),
+        ('handoff_kernel_ioctl', 0x20580, None),
+        ('apply_after_marker', 0x20b8c, None),
+        ('component_dispatch', 0x21124, None),
+        ('app_format_decision', 0x143b0, None),
+        ('app_member_dispatch', 0x1a010, None),
+        ('component_cleanup', 0x21654, None),
+        ('marker_delete_return', 0x2166c, None),
+        ('apply_completion_status', 0x217b8, None),
     ))
 
 
@@ -183,6 +204,10 @@ def trace_oem_ucomh(run, disk):
 
     return trace_native_checkpoints(run, data, (
         ('copy_installer_from_usb', 0x1aa20, None),
+        ('resume_usb_directory_attrs', 0x162ac, None),
+        ('resume_usb_copy_return', 0x162cc, None),
+        ('resume_temp_launch', 0x16330, None),
+        ('resume_fault', 0x16354, None),
         ('usb_update_request', 0x1da5c, None),
         ('start_ready_upgrade_app', 0x1396c, None),
         ('start_upgrade_app', 0x19bb8, None),
@@ -212,7 +237,11 @@ def main():
     launch_arg.add_argument('--stock-launcher', action='store_true', help='Boot with the stock DiskA applications')
     launch_arg.add_argument('--probe-with-stock-handler', action='store_true',
                             help='Replace only SAFPlayer in a disposable DiskA to probe while stock UComH runs')
-    parser.add_argument('--seconds', default=140, type=int, choices=range(1, 601), metavar='1..600')
+    parser.add_argument('--seconds', default=140, type=int, choices=range(1, 2401), metavar='1..2400')
+    parser.add_argument('--ram-journal', type=Path,
+                        help='Save final volatile sectors as little-endian LBA32 plus 512 bytes each')
+    parser.add_argument('--virtual-recovery-input', action='store_true',
+                        help='Hold GPIO1 DATAIN bit 2 high on the disposable WinCE board')
     parser.add_argument('--boot-clock-mhz', default=64, type=float, help='Virtual CPU rate (64 MHz reaches DiskB)')
     parser.add_argument('--frame', type=Path, help='Save the final guest LCD frame to a new PNG')
     parser.add_argument('--trace-installer', type=Path, help='Trace selected native instructions using the original install.exe')
@@ -239,10 +268,15 @@ def main():
         parser.error('Choose a virtual boot rate from 0.5 to 64 MHz')
     if args.frame and args.frame.exists():
         parser.error('--frame requires a new output path')
+    if args.ram_journal and (args.ram_journal.exists() or
+                             not (args.volatile_writes or args.volatile_partition is not None)):
+        parser.error('--ram-journal requires a new output file and volatile writes')
     if args.calibrate and not args.frame:
         parser.error('--calibrate requires --frame for its serial log and final screen')
     if args.attach_marker and not args.calibrate:
         parser.error('Delayed attachment requires --calibrate')
+    if args.virtual_recovery_input and not (args.calibrate and args.stock_launcher):
+        parser.error('--virtual-recovery-input requires --calibrate and --stock-launcher')
     if (args.ui_control or args.assist_navigation or args.software_gl_app) and not (args.calibrate and args.stock_launcher):
         parser.error('UI control and navigation boot assist require --calibrate and --stock-launcher')
     if args.micom_stock_dir and not args.calibrate:
@@ -292,7 +326,7 @@ def main():
                 run = OemMediaRun(image, card, usb, args.frame,
                                   attach_marker=args.attach_marker.encode() if args.attach_marker else None,
                                   ui_control=args.ui_control, assist_navigation=args.assist_navigation,
-                                  micom_version=micom_version)
+                                  micom_version=micom_version, virtual_recovery_input=args.virtual_recovery_input)
             else:
                 run = KernelRun(image, 'gd13my', 'boot', card=card, guest_exceptions=True,
                                 virtual_timer=True, timer_irq=True, boot_trace=True, musb=usb.controller,
@@ -327,6 +361,7 @@ def main():
             if navi_trace is not None:
                 report['native_navigation'] = navi_trace
             if args.calibrate:
+                report['virtual_recovery_input'] = args.virtual_recovery_input
                 report['calibration_contacts'] = sorted(run.calibration_points)
                 report['usb_attached_ticks'] = run.usb_attached_ticks
                 report['usb_attach_marker'] = args.attach_marker
@@ -340,6 +375,12 @@ def main():
             for partition in partitions:
                 first, last = partition['lba']
                 partition['overlay_sectors'] = sum(first <= lba <= last for lba in card.overlay)
+            if args.ram_journal:
+                with args.ram_journal.open('xb') as journal:
+                    for lba, sector in sorted(card.overlay.items()):
+                        if len(sector) != 512:
+                            raise ValueError('Invalid RAM sector length')
+                        journal.write(pack('<I', lba) + sector)
             report.update(usb_storage=usb.report(), write_scope='volatile' if writes else 'read-only',
                           writable_lbas=writes,
                           stock_launcher=args.stock_launcher, probe_with_stock_handler=args.probe_with_stock_handler,

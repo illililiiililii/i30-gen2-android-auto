@@ -2,6 +2,10 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-06 첫 실기 후보와 독립 복구 판정
+
+지정 신원 125개를 유지한 첫 시험 후보는 `build/oem-first-gdi/`이며 GDI가 기본이다. 동일 64 MHz에서 GDI는 통과하고 DirectDraw는 후진 포커스 응답을 놓쳤다. 순정 로더 누락 상태에서 외부 복구기·/emergency 진입을 관측했으나 보유한 원본 USB의 루트 install.ini가 없어 복원이 멈췄다. 물리 복구 진입과 119개 복원 완료가 미확인이라 실기 HOLD다. [최신 증거·USB·중단 기준](docs/testing/GD13MY_FIRST_UNIT_GATE.md)
+
 ## 2026-12-06 APP 전용 벤치 후보와 오디오 선점
 
 사용자가 지정한 클라이언트 신원까지 넣은 최신 로컬 후보는 `build/oem-app-client-identity/app-only/`(125개)다. 기존 123개 멤버와 내용이 같고 PEM 두 파일이 추가됐다. 가상 상대편에서 최종 CE 바이너리의 클라이언트 인증서를 확인했고 잘못된 휴대폰 핀은 거부됐다. 지정 신원 GDI 시험은 후진 선점·복귀 및 순정 UI 복원까지 통과했다. DirectDraw 시험은 인증·영상·터치·오디오 뒤 후진 포커스 응답 제한 시간을 넘겼다. 실제 폰의 CA·핀 등록과 상호 TLS는 별도 확인 대상이다. 123개 기준 후보의 전체 순정 설치기 실행은 재시작 준비 화면까지 통과했다. 그 시점의 APP 파일 변경은 install.a 추가 하나이고 지도 쓰기는 0섹터였다. 후속 단계와 복구가 미확인이라 실기 HOLD다. [근거와 후속 시험](docs/testing/GD13MY_OEM_APP_AUDIO_BENCH.md)

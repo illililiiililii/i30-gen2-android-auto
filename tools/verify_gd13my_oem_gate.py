@@ -207,6 +207,61 @@ def file_crc_compare(expected, observed):
     return reached[0]
 
 
+def startup_phase(module, marker_present):
+    """Run stock phase selection with a module name, marker attributes and empty command line."""
+    cpu = machine()
+    cpu.reg_write(UC_ARM_REG_R7, scratch + 0x400)
+    marker = scratch + 0x1000
+    cpu.mem_write(marker, ('/DiskA/install.a' + '\0').encode('utf-16-le'))
+
+    def hook(_, pc, _size, _data):
+        a, b, c = (cpu.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
+        if pc == 0x387b4:  # GetModuleFileNameW
+            cpu.mem_write(b, (module + '\0').encode('utf-16-le'))
+            result(cpu, len(module))
+        elif pc == 0x39834:  # five-character path prefix comparison
+            result(cpu, int(wide(cpu, a)[:c].casefold() != wide(cpu, b)[:c].casefold()))
+        elif pc == 0x13f10:  # path formatter
+            assert wide(cpu, c) == '/install.a'
+            cpu.mem_write(a, pack('<I', marker))
+            result(cpu, a)
+        elif pc == 0x38754:  # GetFileAttributesW
+            assert a == marker
+            result(cpu, 0x20 if marker_present else 0xffffffff)
+        elif pc == 0x38514:  # temporary string reference count
+            result(cpu, 1)
+
+    cpu.hook_add(UC_HOOK_CODE, hook)
+    cpu.emu_start(0x1c4b0, 0x1c5b8, count=150)
+    assert cpu.reg_read(UC_ARM_REG_PC) == 0x1c5b8
+    return unpack('<I', cpu.mem_read(0x59cfc, 4))[0]
+
+
+def reset_handoff(reset_mode, send_ok):
+    """Observe stock handoff choices with transport and OS calls recorded in memory."""
+    cpu = machine()
+    state, end = scratch + 0x400, scratch + 0xf000
+    cpu.reg_write(UC_ARM_REG_R0, state)
+    cpu.reg_write(UC_ARM_REG_LR, end)
+    cpu.mem_write(state + 0x1b0, pack('<I', reset_mode))
+    calls = []
+
+    def hook(_, pc, _size, _data):
+        if pc in (0x1b89c, 0x385e4):  # log and Sleep
+            result(cpu, 0)
+        elif pc == 0x1d82c:
+            calls.append(hex(cpu.reg_read(UC_ARM_REG_LR) - 4))
+            result(cpu, int(send_ok))
+        elif pc == 0x387f4:  # KernelIoControl
+            calls.append(hex(cpu.reg_read(UC_ARM_REG_R0)))
+            result(cpu, 1)
+
+    cpu.hook_add(UC_HOOK_CODE, hook)
+    cpu.emu_start(0x204cc, end, count=150)
+    assert cpu.reg_read(UC_ARM_REG_PC) == end
+    return calls, cpu.reg_read(UC_ARM_REG_R0)
+
+
 def recovery_command(token):
     """Exercise stock option parsing and phase selection after OS tokenization."""
     cpu = machine()
@@ -625,6 +680,15 @@ report = {'stock_install_crc': stock_crc, 'changed_install_crc': corrupt_crc,
                   'component_dispatch_with_injected_flags': stages,
                   'write_protection_targets': protection, 'install_flag_createfile': marker,
                   'scope': 'original CRC and ARM branches; storage not attached'}
+phases = {module: [startup_phase(module, present) for present in (False, True)]
+          for module in (r'\Temp\install.exe', r'\DiskB\install.exe')}
+assert list(phases.values()) == [[2, 4], [2, 3]]
+report['stock_phase_without_and_with_marker'] = phases
+handoff = {str(mode): reset_handoff(mode, True) for mode in (0, 1, 2)}
+handoff['first_send_failed'] = reset_handoff(0, False)
+assert list(handoff.values()) == [(['0x20534', '0x20558'], 1), ([], 1),
+                                  (['0x20534', '0x101003c'], 1), (['0x20534'], 0)]
+report['reset_handoff_api_doubles'] = handoff
 report['manifest_crc_native_parent'] = parent_results = {
     'stock': manifest_crc(manifest, parent=True), 'corrupt': manifest_crc(bytes(changed), parent=True)
 }

@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+첫 실기 후보 인계는 [GDI 후보, 동일 클록 비교, 설치·복구 게이트](testing/GD13MY_FIRST_UNIT_GATE.md)에서 재개한다.
+
 [APP 전용 벤치 후보·오디오 선점·외부 복구 검증](testing/GD13MY_OEM_APP_AUDIO_BENCH.md)이 최신 인계다. 아래는 이전 단계의 근거다.
 
 최신 결과는 [MUSB Mode 1 RX와 순정 OEM 설치기 로드](../AGENT_README.md#2026-12-06-musb-mode-1-rx와-순정-설치기-로드)에 있다. [스칼라 h264bsd 소프트웨어 후보](hardware/hardware-acceleration/CE_DDRAW_OUTPUT.md#dsp-없이-쓸-소프트웨어-후보)와 [OEM 안전 판정](OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-재입수-원본과-app-후보-판정)을 확인한다.

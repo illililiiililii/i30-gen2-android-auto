@@ -1,5 +1,7 @@
 # GD13MY 문서 색인
 
+[GD13MY .061 첫 실기 후보·USB 구성·독립 복구 판정](testing/GD13MY_FIRST_UNIT_GATE.md)
+
 기준 커밋: [b912009](https://github.com/illililiiililii/i30-gen2-android-auto/commit/b912009113ee52dd7023c10c0195712fe5ecf621). 기존 Markdown 131개를 주제별로 색인했다. 원본 자료는 주제별 경로로 이동했다. [이동 목록](RELOCATION.md)을 참고한다.
 
 ## 먼저 읽을 문서
