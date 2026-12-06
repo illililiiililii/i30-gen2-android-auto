@@ -172,11 +172,11 @@ class WindowedRun(KernelRun):
     def __init__(self, image, card, messages, pointer, menu_button, closing, output, *, omap_public_rom=None,
                  display_mode=3, assist_navi_start=False, assist_touch_calibration=False, phone_port=None,
                  controls=None, projection=None, auto_calibrate=False, boot_trace=False, usb_clock_units=None,
-                 live_png=False):
+                 live_png=False, musb=None):
         self.touch = TouchController()
         super().__init__(image, 'gd13my', 'boot', guest_exceptions=True, virtual_timer=True,
                          card=card, display=True, timer_irq=True, boot_trace=boot_trace, touch=self.touch,
-                         omap_public_rom=omap_public_rom, musb=phone_port.controller if phone_port else None)
+                         omap_public_rom=omap_public_rom, musb=phone_port.controller if phone_port else musb)
         self.phone_port = phone_port
         self.usb_clock_units = usb_clock_units
         self.projection = projection
