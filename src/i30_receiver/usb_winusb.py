@@ -9,6 +9,7 @@ drivers, device identity, or firmware.
 from __future__ import annotations
 
 import ctypes
+from functools import cache
 import sys
 from uuid import UUID
 
@@ -192,7 +193,10 @@ class WinUsbBulkHandle:
         self._pipe_timeouts = {}
         self._open()
 
-    def _api(self):
+    @staticmethod
+    @cache
+    def _api():
+        # Reuse the Win32 bindings; opening a new device only changes its handles.
         kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
         kernel32.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
                                          ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
