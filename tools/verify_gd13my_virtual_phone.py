@@ -28,7 +28,7 @@ from gd13my_mmio import ReadOnlyHsMmc
 from gd13my_musb import INTRTX, HostMusb, UsbTransferError, UsbTransferPending
 from gd13my_software_gl import GuestGL
 from inspect_ce_pe import inspect as inspect_ce_pe, rom_exports
-from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET,
+from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages, NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET,
                          TOUCH_SAMPLE_TICKS, WindowedRun)
 
 sys.path.insert(0, str(kernel.ROOT / 'src'))
@@ -1376,7 +1376,7 @@ def verify(args):
                       NativeIntegrationRun if args.stream_frames else ReplugNativeAutoRun if args.native_auto and args.replug_after_frame else
                       ReplugNativeMenuRun if args.replug_after_frame else NativeAutoRun if args.native_auto else
                       NativeMenuVideoRun if args.native_menu else GuestVideoRun)
-            run = runner(args.rom.read_bytes(), card, SimpleQueue(), SimpleQueue(), Event(), Event(),
+            run = runner(args.rom.read_bytes(), card, IgnoreViewerMessages(), SimpleQueue(), Event(), Event(),
                          output, phone_port=phone, auto_calibrate=args.calibrate or native_navigation is not None,
                          usb_clock_units=round(args.usb_clock_mhz * 1_000_000),
                          **({'cycles': args.cycles, 'camera': args.camera, 'restore_map': args.restore_map,

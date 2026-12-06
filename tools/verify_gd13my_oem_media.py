@@ -23,16 +23,11 @@ from gd13my_mmio import ReadOnlyHsMmc
 from gd13my_usb_storage import ReadOnlyUsbStorage
 from inspect_firmware import pe
 from verify_gd13my_accel import ROOT, build, rom_exports
-from view_gd13my import AppPartitionOverlay, DISK_START_LBA, WindowedRun
+from view_gd13my import AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages, WindowedRun
 
 
 API = ('CreateFileW', 'ReadFile', 'CloseHandle', 'Sleep', 'CreateProcessW', 'WaitForSingleObject',
        'OutputDebugStringW', 'ExitThread')
-
-
-class IgnoreViewerMessages:
-    def put(self, _message):
-        pass
 
 
 class OemMediaRun(WindowedRun):

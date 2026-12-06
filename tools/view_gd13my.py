@@ -34,6 +34,15 @@ NAVIGATION_MENU_ACK = b'CMAP::OnHardKey_NAVIMENU()'
 USB_TEST_READY = b'i30 USB attach ready. Connect Samsung phone.'
 USB_TEST_SUCCESS = b'Phone answered the Android Auto version request.\r\n'
 USB_TEST_FAILURE = b'USB accessory found, but the version request failed.\r\n'
+
+
+class IgnoreViewerMessages:
+    """Discard desktop frames and status updates when no viewer consumes them."""
+
+    def put(self, _message):
+        pass
+
+
 USB_AUTH_STATUS = {
     b'i30 CE TLS waiting for enrolled trust material.': '실폰 버전 확인 · 헤드유닛 인증 자료 미등록',
     b'i30 CE TLS guest UTC unavailable or invalid.': 'WinCE UTC 시각을 읽지 못했거나 시각이 유효하지 않음',
@@ -186,6 +195,7 @@ class WindowedRun(KernelRun):
         self.micom = MicomCdp(uart1, display_mode=display_mode, version=micom_version)
         uart1.peer = self.micom.receive
         self.messages = messages
+        self.frame_poll_interval = 0.15 if isinstance(messages, IgnoreViewerMessages) else 1 / 30
         self.pointer = pointer
         self.menu_button = menu_button
         self.closing = closing
@@ -538,7 +548,7 @@ class WindowedRun(KernelRun):
         self.observe_lcd_blit(started)
         if self.lcd_blit_active and len(self.uart.output) < self.uart.trace_limit:
             self.lcd_blits['deferred_polls'] += 1
-            self.next_frame_time = started + 1 / 30
+            self.next_frame_time = started + self.frame_poll_interval
             return
         report, frame = self.display.capture_rgb(self.cpu.mem_read, self.contains_ram)
         capture_seconds = monotonic() - started
@@ -546,7 +556,7 @@ class WindowedRun(KernelRun):
         stats['polls'] += 1
         stats['capture_seconds'] += capture_seconds
         # Poll unchanged screens quickly and leave CPU time for the guest during animations.
-        self.next_frame_time = started + max(1 / 30, 4 * capture_seconds)
+        self.next_frame_time = started + max(self.frame_poll_interval, 4 * capture_seconds)
         if frame is None:
             return
         if self.last_frame is None and report['uniform']:
