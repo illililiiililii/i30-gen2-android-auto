@@ -26,6 +26,7 @@ from gd13my_mmio import MicomCdp, TouchController
 
 BOOT_DIR = ROOT / 'build/gd13my-boot'
 DISK_START_LBA = 131070
+TOUCH_SAMPLE_TICKS = 660  # Repeat a held contact about every 20 ms of guest time.
 NAVIGATION_MENU_PACKET = b'\x60\x02\x1e\x01'
 NAVIGATION_START_PACKET = b'\xe0\x02\x04\x02'
 NAVIGATION_READY = b'MAIN mode ACK from APP ---Request mode: 0x0,  Current App 0x2 <-- 0x2'
@@ -451,7 +452,7 @@ class WindowedRun(KernelRun):
             return
         self.touch.submit(*sample)
         self.held_contact = sample if sample[2] else None
-        self.next_touch_tick = ticks + 660  # Sample a held contact every 20 ms of guest time.
+        self.next_touch_tick = ticks + TOUCH_SAMPLE_TICKS
 
     def run_window(self, seconds):
         deadline = monotonic() + seconds

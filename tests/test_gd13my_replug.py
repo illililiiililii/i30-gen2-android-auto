@@ -2,6 +2,7 @@ import sys
 from hashlib import sha256
 import json
 from pathlib import Path
+from queue import SimpleQueue
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -25,6 +26,7 @@ class ReplugTests(unittest.TestCase):
         self.run.clock_ticks = Mock(return_value=90 * GUEST_TICKS_PER_SECOND)
         self.run.soak_seconds = 0
         self.run.soak_started = None
+        self.run.pending_contact = None
 
     def test_accepts_only_matching_candidate_hashes_and_rom_imports(self):
         names = ('i30aa.exe', 'i30nav.dll', 'i30usb.dll')
@@ -117,6 +119,26 @@ class ReplugTests(unittest.TestCase):
         with patch.object(NativeMenuVideoRun, 'service_usb_test'):
             run.service_usb_test()
         run.inspect_projection.assert_called_once_with()
+
+    def test_scripted_contact_waits_for_outstanding_frame(self):
+        run = self.run
+        run.pointer = SimpleQueue()
+        run.phone_port = SimpleNamespace(focus=1, in_flight=object(), next_tick=0)
+        run.contact(((400, 240, 2),))
+        self.assertTrue(run.pointer.empty())
+        self.assertTrue(run.phone_port.video_paused)
+        run.phone_port.in_flight = None
+        run.queue_contact()
+        self.assertEqual([run.pointer.get_nowait() for _ in range(3)],
+                         [(400, 240, True), (400, 240, True), (400, 240, False)])
+        with patch.object(NativeMenuVideoRun, 'submit_input') as deliver:
+            run.submit_input((400, 240, False), 10)
+        deliver.assert_called_once_with((400, 240, False), 10)
+        self.assertFalse(run.phone_port.video_paused)
+        self.assertGreater(run.phone_port.next_tick, 10)
+        run.phone_port.focus, run.phone_port.in_flight = 2, object()
+        run.contact(((600, 260, 1),))
+        self.assertEqual(run.pointer.get_nowait(), (600, 260, True))
 
 
 if __name__ == '__main__':

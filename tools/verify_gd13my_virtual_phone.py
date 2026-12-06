@@ -28,7 +28,8 @@ from gd13my_mmio import ReadOnlyHsMmc
 from gd13my_musb import INTRTX, HostMusb, UsbTransferError, UsbTransferPending
 from gd13my_software_gl import GuestGL
 from inspect_ce_pe import inspect as inspect_ce_pe, rom_exports
-from view_gd13my import AppPartitionOverlay, DISK_START_LBA, NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET, WindowedRun
+from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET,
+                         TOUCH_SAMPLE_TICKS, WindowedRun)
 
 sys.path.insert(0, str(kernel.ROOT / 'src'))
 from i30_receiver import schema
@@ -346,6 +347,7 @@ class StreamingPhone(VirtualPhone):
         self.timing = []
         self.in_flight = None
         self.on_touch = None
+        self.video_paused = False
 
     def touch_report(self, event):
         if self.on_touch is not None:
@@ -377,7 +379,7 @@ class StreamingPhone(VirtualPhone):
         if not self.tls.ready or not self.discovery:
             return False
         ticks = self.clock()
-        if (self.encoder is not None and self.focus == 1 and self.in_flight is None and
+        if (self.encoder is not None and not self.video_paused and self.focus == 1 and self.in_flight is None and
                 self.sent < self.frames and ticks >= self.next_tick):
             frame = av.VideoFrame(*LCD_SIZE, 'yuv420p')
             values = (145, 54, 34) if self.feedback else (81, 90, 240)
@@ -887,6 +889,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         self.camera_touch_suppressed = None
         self.camera_error = None
         self.red = self.green = None
+        self.pending_contact = None
         self.phone_port.on_touch = self.log_touch
 
     def service_usb_test(self):
@@ -925,10 +928,29 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         super().publish_frame()
 
     def contact(self, points):
-        for x, y, samples in points:
+        self.phone_port.video_paused = True
+        self.pending_contact = points
+        self.queue_contact()
+
+    def queue_contact(self):
+        phone = self.phone_port
+        if self.pending_contact is None or (phone.focus == 1 and phone.in_flight is not None):
+            return
+        # Let the last decode finish before delivering the synthetic finger
+        # samples. A stalled virtual IRQ can otherwise split one gesture.
+        for x, y, samples in self.pending_contact:
             for _ in range(samples):
                 self.pointer.put((x, y, True))
         self.pointer.put((x, y, False))
+        self.pending_contact = None
+
+    def submit_input(self, sample, ticks):
+        super().submit_input(sample, ticks)
+        phone = self.phone_port
+        if (sample != NAVIGATION_MENU_PACKET and not sample[2] and
+                phone.video_paused and self.pending_contact is None):
+            phone.next_tick = max(phone.next_tick, ticks + 3 * TOUCH_SAMPLE_TICKS)
+            phone.video_paused = False
 
     gestures = (
         ((400, 240, 10),),
@@ -1013,12 +1035,16 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         uart = self.uart.output
         phone = self.phone_port
         ticks = self.clock_ticks()
+        self.queue_contact()
         if self.soak_started is not None and self.soak_seconds and now >= self.next_resources:
             self.next_resources = now + 60
             resource = {'wall_seconds': round(now - self.soak_started, 3), 'acks': phone.acks,
                         'session': len(self.completed) + (self.stage != 'detached')}
             if self.host_process is not None:
-                resource['host_rss_bytes'] = self.host_process.memory_info().rss
+                memory = self.host_process.memory_info()
+                resource['host_rss_bytes'] = memory.rss
+                if hasattr(memory, 'private'):
+                    resource['host_private_bytes'] = memory.private
                 count_handles = getattr(self.host_process, 'num_handles', None)
                 resource['host_handles'] = count_handles() if count_handles else self.host_process.num_fds()
             self.log_milestone('soak-sample', **resource)
@@ -1131,11 +1157,15 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             self.camera_error = 'No native focus response to virtual reverse gear'
             self.micom.report_rear_view(False)
             self.stage = 'drain'
-        elif self.stage == 'camera-hold' and ticks - self.camera_focus_tick >= GUEST_TICKS_PER_SECOND // 2:
+        elif (self.stage == 'camera-hold' and not phone.video_paused and
+              ticks - self.camera_focus_tick >= GUEST_TICKS_PER_SECOND // 2):
             self.camera_touch_suppressed = self.camera_touch_count == len(phone.touches)
             phone.frames = max(phone.frames, phone.sent + 2)
             self.micom.report_rear_view(False)
             self.stage = 'camera-return'
+        elif self.stage == 'camera-hold' and ticks - self.camera_focus_tick >= 10 * GUEST_TICKS_PER_SECOND:
+            self.camera_error = 'Virtual touch did not complete while reverse gear was active'
+            self.closing.set()
         elif self.stage == 'camera-return' and phone.focus == 1:
             self.camera_resumed_tick = ticks
             self.log_milestone('camera-returned', touch_suppressed=self.camera_touch_suppressed)
@@ -1197,8 +1227,8 @@ def load_ce_candidate(folder):
     return result
 
 
-def bench_settings(disk, staging, route, field_log):
-    if route is None and not field_log:
+def bench_settings(disk, staging, route, field_log, neon_bgra=False):
+    if route is None and not field_log and not neon_bgra:
         return disk
     with disk.open('rb') as stream:
         mbr = stream.read(512)
@@ -1210,6 +1240,8 @@ def bench_settings(disk, staging, route, field_log):
         markers['/i30-aa-usb-audio.opt'] = route == 'aa-usb'
     if field_log:
         markers['/i30-aa-diagnostics.opt'] = True
+    if neon_bgra:
+        markers['/i30-aa-neon-bgra.opt'] = True
     with PyFatFS(str(disk), offset=start * 512, read_only=True) as fs:
         changes = {name: wanted for name, wanted in markers.items() if fs.isfile(name) != wanted}
     if not changes:
@@ -1330,7 +1362,7 @@ def verify(args):
             phone.ui_config_experiment = args.ui_config_experiment
             phone.ui_config_discovery = args.ui_config_discovery
         phone.drop_after_discovery = args.drop_after_discovery
-        audio_disk = bench_settings(args.disk, staging, args.audio_route, args.field_log)
+        audio_disk = bench_settings(args.disk, staging, args.audio_route, args.field_log, args.neon_bgra)
         with audio_disk.open('rb') as disk, patch.open('rb') as app:
             media = AppPartitionOverlay(disk, app)
             if manifest.get('emulator_utc_offset') is not None:
@@ -1473,11 +1505,15 @@ def verify(args):
                 status['field_log_bytes'] = len(field_log)
                 status['field_log_complete'] = (b' perf_ms_frames ' in field_log and
                                                 b' projection_cleanup ' in field_log)
+                neon_states = re.findall(rb' neon_bgra ([0-2]) 0\n', field_log)
+                status['field_neon_states'] = sorted({int(state) for state in neon_states})
     (args.output / 'virtual-phone.json').write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(status, indent=2))
     if args.client_identity and not args.startup_fault and not status['selected_client_verified']:
         return False
     if args.field_log and (not status['field_log_complete'] or status['field_log_bytes'] > 128 * 1024):
+        return False
+    if args.neon_bgra and status['field_neon_states'] not in ([1], [2]):
         return False
     if args.startup_fault:
         return (status['stock_navigation'] and status['stock_menu'] and status['observed_after_tap'] and
@@ -1608,6 +1644,8 @@ def main():
                         help='Schedule streaming and reconnects in one WinCE boot for this much host time')
     parser.add_argument('--field-log', action='store_true',
                         help='Enable and extract the native diagnostics from a disposable DiskA3')
+    parser.add_argument('--neon-bgra', action='store_true',
+                        help='Select the gated GDI NEON converter in the disposable DiskA3')
     parser.add_argument('--camera', action='store_true', help='Inject the OEM reverse-gear event during the first stream')
     parser.add_argument('--restore-map', action='store_true', help='Tap the stock map button after the last USB detach')
     parser.add_argument('--reopen', action='store_true', help='Check a fresh TLS session after manually reopening AA')
@@ -1650,6 +1688,8 @@ def main():
         parser.error('--soak-seconds requires Gearhead streaming, no manual reopen and 120 seconds of boot margin')
     if args.field_log and (not args.ce_build or not args.stream_frames):
         parser.error('--field-log requires an audited CE build and the native streaming test')
+    if args.neon_bgra and not args.field_log:
+        parser.error('--neon-bgra requires --field-log to verify the selected route')
     if args.gearhead_av != 'inactive' and not args.gearhead_startup:
         parser.error('--gearhead-av requires --gearhead-startup')
     if args.audio_route and not args.gearhead_startup:
