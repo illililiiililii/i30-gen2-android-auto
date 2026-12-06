@@ -224,3 +224,22 @@
 - **VERIFIED — APP 형식 값과 업데이트 버전.** `0x17b00`의 `APP.hdr+0x20` 비교는 고정 리터럴 `0x01328dcc`를 읽는다. 순정 헤더는 길이·MD5 검사까지 진행했고 형식 워드를 바꾼 헤더는 `0x17b10`에서 거부되어 MD5 호출에 도달하지 않았다. 이는 설치된 SW 버전 비교와 별개인 아카이브 형식 검사다. 새로 확인한 설치기 버전 문자열도 APP 헤더·옵션 형식, 설치기 자체 버전 또는 MICOM 조회와 관련된다. `171|1`을 소비하는 코드, 현재 `.061`과 업데이트 `.061`의 비교 및 동일 버전 수용 조건은 **UNKNOWN**이다.
 - **VERIFIED — 저장소 호출 경계.** 순정 `0x133e8`을 USB나 볼륨 없이 실행해 저장소 API 인자를 기록했다. 일반 저장소 구성은 선택된 파티션에 `DismountPartition → FormatVolumeEx → MountPartition`을 호출했다. 포맷이 실패하면 mount를 호출하지 않았고, mount 실패도 실패를 반환했다. `moviDISK` 비교 일치 대역은 `DeletePartition → CreatePartition`으로 갔다. 별도 `0x24c94` 구간의 `FormatStore` 성공·실패 분기도 순정 ARM으로 실행했다. 이 구간을 APP 전용 업데이트가 호출하는지는 **UNKNOWN**이다.
 - **VERIFIED — 파일 및 보호.** APP 설치 본체와 별도 파일 처리 구간에는 `CreateFileW` 호출과 `SetFileAttributesW → DeleteFileW → MoveFileW` 호출이 있다. `0x21668` 및 `0x216c8`은 `install.a`와 앱 `.up` 삭제를 시도한다. `0x1ecd0`의 보호 준비는 대역에서 기존 속성 `0x12`를 `0x10`으로 바꿔 전달했고, 성공·실패 모두 열린 핸들을 닫았다. 이 함수가 호출하는 `SetPartitionAttributes`에는 보호 비트를 되돌리는 호출이 없다. 최종 보호 상태, 전체 파일 쓰기 및 섹터 범위, BSP·MICOM·부트로더·지도 영역 비접근은 **UNKNOWN**이다. 기존 MMC 사본 오버레이는 LBA 쓰기를 기록할 수 있지만 OEM 설치기부터 종료까지 실행한 저장소 추적이 없다. 결과는 `build/oem-safety-closeout/gates-complete.json`에 있다.
+
+## 2026-12-06 순정 WinCE에서 OEM USB 미디어 연결
+
+### P0 — 가상 USB와 파일 접근
+
+- **VERIFIED (WinCE 에뮬레이터)** — 기존 MUSB 호스트에 읽기 전용 단일 LUN USB MSC/BOT 장치를 붙였다. 순정 USBMSC가 구성 1을 선택하고 GET_MAX_LUN, SCSI INQUIRY 및 READ CAPACITY를 호출했다. READ(10)은 LBA 0의 MBR, LBA 2048의 FAT32 부트 섹터, LBA 2080부터 이어지는 FAT에 도달했다. 64 MHz 게스트 시계의 75초 실행은 READ(10) 6,040건과 마지막 단일 섹터 요청 LBA 8109를 기록했다. 4.5 MHz의 140초 실행은 READ(10) 6,142건과 LBA 8211을 기록했다. 이 수치는 모델이 수신한 요청 수다. FAT1 끝은 LBA 8218이며 데이터 영역은 14358부터다.
+- **VERIFIED (WinCE 에뮬레이터)** — 전체 내부 이미지와 stock DiskA는 읽기 전용으로 열었다. 임시 DiskA의 시작 프로그램 한 개를 탐침으로 교체했다. 순정 AutoStartUp이 탐침을 실행했고, 탐침은 순정 WinCE API로 DiskA의 Model.bin 59바이트를 읽었다. 탐침의 DiskB 설치기 열기는 성공하지 않았다. 4.5 MHz에서 탐침의 대기 횟수를 늘린 240초 시험에서는 USBMSC가 LBA 2080부터 2,048섹터를 여러 차례 요청했고, BOT CSW 오류 1460과 클래스 리셋 5회를 기록한 뒤 guest_idle로 종료했다. 세 실행에서 내부 MMC 쓰기 명령과 오버레이 섹터는 0건이었다.
+- **UNKNOWN** — 원본 저장매체의 마운트 완료와 실제 WinCE 마운트명, 순정 OEM 설치기 프로세스와 UI, 설치기가 읽는 버전·모델 값, 실제 Storage Manager 호출. 현재 재개 지점은 USBMSC의 대량 FAT READ(10) 끝에서 13바이트 CSW를 받는 경계다. 같은 전송의 마지막 데이터 패킷과 CSW를 MUSB RXCSR, RXCOUNT, RX·DMA IRQ 및 DMA 잔여 카운트와 맞춰 완료가 어디서 끊기는지 확인한다. 전송이 완료되면 Storage Manager의 파티션 등록과 볼륨 이름을 확인하고 순정 DiskB 파일 열기와 CreateProcess 경로를 다시 확인한다. 기존 MUSB 모드 0과 .061 HCD 호환 계층을 사용하며 순정 설치기의 검증 코드는 수정하지 않는다. [USB MSC BOT 규격](https://www.usb.org/document-library/mass-storage-bulk-only-10) · [T10 SCSI 명령 목록](https://t10.t10.org/lists/op-num.htm)
+
+### P1–P3 — 전체 설치와 복구 판정
+
+- **UNKNOWN (P1)** — 동일 버전 수용, CRC·MD5의 전체 실행 순서, 파티션 포맷·보호 복구, 쓰기 대상과 재부팅 후 119개 무결성. 현재 0건은 설치기 실행 이전의 관측이다. 설치 실행이 가능해지면 기본 읽기 전용 계측으로 분기를 확인하고, 폐기 시험은 RAM 오버레이로 내부 LBA를 계측한다. 보고서는 실제로 반영된 LBA 범위와 원본 MBR 파티션별 오버레이 섹터를 남긴다. 세션 간 재부팅 검증에는 오버레이를 새 폐기 이미지에 반영하여 다시 연결하는 기능이 필요하다. MICOM/부트로더가 별도 장치로 접근되면 그 장치도 별도로 계측해야 한다.
+- **HOLD (P2)** — 123개 후보는 오프라인 검증용이다. 공식 GD13MY install.ini는 BSP·APP·ACC·MAP·MICOM을 선택하며 APP·ACC·MAP 포맷이 설정되어 있다. 기존 순정 매니페스트 CRC 시험에서 변경 후보는 불일치했다. 정상 무결성 검증을 통과하는 APP 단독 배포 구성과 대상 범위는 미확인이다. 순정 APP 복원 쌍의 오프라인 검증 상태를 유지한다.
+- **UNKNOWN (P3)** — 설치 중단, APP 실패 뒤 외부 복구 미디어 인식, 실제 복원과 119개 파일 대조. 전체 실행 경로가 확보되면 삭제·교체 중과 완료 직전의 MMC 쓰기 지점에 중단을 걸고, 각 오버레이를 독립 폐기 이미지로 보존해 재부팅한다. 순정 복구 코드가 외부 미디어를 열고 순정 파일을 복원한 뒤 119개를 대조해야 판정할 수 있다.
+
+### 재현 자료
+
+- 로컬 build/oem-full-execution의 stock-usb.img는 순정 배포 폴더의 파일 44개를 같은 상대 경로로 복사한 3 GiB MBR/FAT32 이미지다. JSON은 launcher-readonly.json, launcher-stock-clock.json, launcher-long-readonly.json이다.
+- tools/verify_gd13my_oem_media.py에 stock-diska.img, gd13my-media-v2.img, stock-usb.img 및 기존 CE ARM 컴파일러를 넘긴다. 기본값은 내부와 외부 모두 읽기 전용이다. --volatile-writes는 내부 MMC를 RAM으로 계측하며 외부 USB와 기존 파일은 계속 읽기 전용이다. 기본 부팅 모델과 같은 4.5 MHz, 비교 시험은 --boot-clock-mhz 64를 사용한다.

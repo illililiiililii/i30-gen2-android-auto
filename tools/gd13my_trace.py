@@ -24,7 +24,8 @@ PATH_ARGUMENT = {'CreateProcessW', 'LoadLibraryW', 'LoadLibraryExW', 'CreateFile
 WAIT_ARGUMENT = {'WaitForAPIReady', 'WaitForSingleObject', 'WaitForMultipleObjects'}
 INIT_LAUNCH_IDS = {0, 20, 25, 30, 60, 100}
 BOOT_PATHS = {'device.dll', 'avnsysinit.exe', 'servicesstart.exe', 'gwes.dll', 'ddi.dll', 'autostartup.exe',
-              'dsp_bridge.dll', 'touch_calib.exe', 'ucomh_new.exe', 'gddnavi.exe'}
+              'dsp_bridge.dll', 'touch_calib.exe', 'ucomh_new.exe', 'gddnavi.exe', 'usbmsc.dll',
+              'usbdisk6.dll', 'install.exe', 'avnrecovery.exe'}
 
 
 def guest_wide_string(cpu, address, contains_ram, *, max_bytes=512):
@@ -102,7 +103,7 @@ class BootTrace:
             path = event['path'] = guest_wide_string(cpu, pointer, self.contains_ram)
             if path:
                 normalized = path.casefold()
-                if (normalized.rsplit('\\', 1)[-1] in BOOT_PATHS or
+                if (normalized.rsplit('\\', 1)[-1] in BOOT_PATHS or normalized.startswith('\\diskb\\') or
                         symbol == 'CreateProcessW' and normalized.startswith('\\diska\\application\\')):
                     self.milestones.setdefault(f'{symbol} {path}', event)
         elif symbol not in WAIT_ARGUMENT:

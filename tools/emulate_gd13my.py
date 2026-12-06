@@ -496,6 +496,9 @@ class KernelRun:
                 'media': {'slot': self.slot, 'sectors': self.card.sectors, 'disk_start_lba': self.card.first_lba,
                           'commands': dict(self.card.commands),
                           'bytes_read': self.card.bytes_read, 'recent_sector_reads': list(self.card.read_requests),
+                          'recent_sector_writes': list(self.card.write_requests),
+                          'write_outcomes': dict(self.card.write_outcomes),
+                          'changed_sectors': len(self.card.overlay),
                           'dma_transfers': self.dma.transfers if self.dma is not None else 0,
                           'recent_dma': list(self.dma.recent) if self.dma is not None else []}
                 if self.card is not None else None,
@@ -533,6 +536,7 @@ def main():
                         help='Deliver supported ARM memory aborts and WinCE breakpoints through guest vectors')
     parser.add_argument('--empty-mmc', action='store_true', help='Model HSMMC controllers with no storage media attached')
     parser.add_argument('--disk', type=Path, help='Attach a read-only eMMC sector image')
+    parser.add_argument('--usb-disk', type=Path, help='Attach a read-only USB mass-storage sector image')
     parser.add_argument('--disk-start-lba', type=int, default=0, help='Physical sector corresponding to image sector zero')
     parser.add_argument('--mmc-slot', type=int, choices=(1, 2, 3), default=1)
     parser.add_argument('--frame', type=Path, help='Save the enabled LCD RGB565 graphics plane to a new PNG')
@@ -548,8 +552,10 @@ def main():
         parser.error(f'Choose 1 to {MAX_INSTRUCTIONS} instructions')
     if not 1 <= args.seconds <= MAX_SECONDS:
         parser.error(f'Choose 1 to {MAX_SECONDS} seconds')
-    if (args.empty_mmc or args.virtual_timer or args.disk or args.frame) and args.periphery != 'boot':
+    if (args.empty_mmc or args.virtual_timer or args.disk or args.frame or args.usb_disk) and args.periphery != 'boot':
         parser.error('MMC, display and virtual timer options require --periphery boot')
+    if args.usb_disk and not args.timer_irq:
+        parser.error('--usb-disk requires --virtual-timer and --timer-irq')
     if args.disk and args.empty_mmc:
         parser.error('Choose either --disk or --empty-mmc')
     if args.disk_start_lba < 0 or (args.disk_start_lba and not args.disk):
@@ -560,15 +566,25 @@ def main():
         parser.error('--frame requires a new output path')
     with ExitStack() as stack:
         card = ReadOnlyHsMmc(stack.enter_context(args.disk.open('rb')), first_lba=args.disk_start_lba) if args.disk else None
+        usb = None
+        if args.usb_disk:
+            from gd13my_usb_storage import ReadOnlyUsbStorage
+
+            usb = ReadOnlyUsbStorage(stack.enter_context(args.usb_disk.open('rb')))
         run = KernelRun(args.image.read_bytes(), args.layout, args.periphery, guest_exceptions=args.guest_exceptions,
                         empty_mmc=args.empty_mmc, virtual_timer=args.virtual_timer, card=card, slot=args.mmc_slot,
                         display=args.frame is not None, timer_irq=args.timer_irq, boot_trace=args.boot_trace,
-                        omap_public_rom=args.omap_public_rom.read_bytes() if args.omap_public_rom else None)
+                        omap_public_rom=args.omap_public_rom.read_bytes() if args.omap_public_rom else None,
+                        musb=usb.controller if usb else None)
+        if usb:
+            usb.attach_on_stock_startup(run.cpu)
         if args.trace_oal_attributes:
             attributes = trace_oal_attribute_callback(run.cpu)
         report = run.run(instructions=args.instructions, seconds=args.seconds)
         if args.trace_oal_attributes:
             report['oal_attributes'] = attributes or None
+        if usb:
+            report['usb_storage'] = usb.report()
         if args.frame:
             report['frame'] = run.capture_frame(args.frame)
     print(json.dumps(report, indent=2))

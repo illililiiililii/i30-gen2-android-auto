@@ -612,6 +612,8 @@ class ReadOnlyHsMmc(EmptyHsMmc):
             raise ValueError('MMC image must contain a whole number of 512-byte sectors')
         self.commands = Counter()
         self.read_requests = deque(maxlen=32)
+        self.write_requests = deque(maxlen=128)
+        self.write_outcomes = Counter()
         self.fifo = None
         self._bytes_read = 0
         self.writable_lbas = writable_lbas
@@ -695,6 +697,7 @@ class ReadOnlyHsMmc(EmptyHsMmc):
             for index in range(0, self.position, self.SECTOR):
                 sector = self.write_lba + index // self.SECTOR
                 self.overlay[sector] = bytes(self.write_payload[index:index + self.SECTOR])
+            self.write_outcomes['completed'] += 1
             self.write_lba = None
             self.write_payload = bytearray()
             self.set_status(self.TC)
@@ -779,9 +782,14 @@ class ReadOnlyHsMmc(EmptyHsMmc):
                 count = (block >> 16) if command == 25 else 1
                 start, end = self.writable_lbas
                 if (block & 0xfff) != self.SECTOR or not count:
+                    self.write_outcomes['invalid_length'] += 1
                     return (1 << 29) | (self.state << 9)  # BLOCK_LEN_ERROR.
                 if not start <= argument < argument + count <= end:
+                    self.write_requests.append((command, argument, count, 'protected'))
+                    self.write_outcomes['protected'] += 1
                     return (1 << 26) | (self.state << 9) | (1 << 8)
+                self.write_requests.append((command, argument, count, 'started'))
+                self.write_outcomes['started'] += 1
                 self.write_lba, self.position = argument, 0
                 self.payload = b''
                 self.write_payload = bytearray(count * self.SECTOR)
@@ -792,6 +800,8 @@ class ReadOnlyHsMmc(EmptyHsMmc):
             case 6 | 13 | 16 | 23:
                 pass
             case 24 | 25 | 28 | 29 | 38:
+                self.write_requests.append((command, argument, None, 'protected_or_unsupported'))
+                self.write_outcomes['protected_or_unsupported'] += 1
                 return (1 << 26) | (self.state << 9) | (1 << 8)  # WP_VIOLATION.
             case _:
                 return None
