@@ -726,21 +726,26 @@ static int audio_message(Projection *video, unsigned flags, unsigned code,
             unsigned count = length - offset;
             if (count > I30_PLAYBACK_BYTES - video->audio_used)
                 count = I30_PLAYBACK_BYTES - video->audio_used;
-            memcpy(video->audio_block + video->audio_used, message + offset, count);
-            video->audio_used += count;
+            const uint8_t *pcm = message + offset;
             offset += count;
-            if (video->audio_used == I30_PLAYBACK_BYTES) {
-                MMRESULT result = i30_playback_write(video->audio_output, video->audio_block, I30_PLAYBACK_BYTES);
-                video->audio_used = 0;
-#if I30_AA_DIAGNOSTICS
-                if (result == MMSYSERR_NOERROR && !video->first_audio_queued) {
-                    video->first_audio_queued = 1;
-                    OutputDebugStringW(L"I30_AA_DIAG event=first_pcm_playback_queued\r\n");
-                }
-#endif
-                if (result != MMSYSERR_NOERROR && result != WAVERR_STILLPLAYING)
-                    release_audio(video);
+            if (count < I30_PLAYBACK_BYTES) {
+                memcpy(video->audio_block + video->audio_used, pcm, count);
+                video->audio_used += count;
+                if (video->audio_used < I30_PLAYBACK_BYTES)
+                    continue;
+                pcm = video->audio_block;
             }
+            /* WaveOut copies into its retained driver-owned slot before queuing. */
+            MMRESULT result = i30_playback_write(video->audio_output, pcm, I30_PLAYBACK_BYTES);
+            video->audio_used = 0;
+#if I30_AA_DIAGNOSTICS
+            if (result == MMSYSERR_NOERROR && !video->first_audio_queued) {
+                video->first_audio_queued = 1;
+                OutputDebugStringW(L"I30_AA_DIAG event=first_pcm_playback_queued\r\n");
+            }
+#endif
+            if (result != MMSYSERR_NOERROR && result != WAVERR_STILLPLAYING)
+                release_audio(video);
         }
         uint8_t ack[10] = {0x80, 4, 8};
         uint8_t *end = put_varint(ack + 3, video->audio_session);

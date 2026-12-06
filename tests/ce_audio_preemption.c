@@ -6,6 +6,8 @@
 static I30Playback device;
 static unsigned acquires, releases, writes, losses, gains, acks, stock_focus_replies, video_gains;
 static Projection session;
+static const BYTE *last_pcm;
+static unsigned pcm_head, pcm_tail;
 
 void OutputDebugStringW(const CE_WCHAR *text) { (void)text; }
 I30Playback *i30_playback_acquire(void)
@@ -23,8 +25,9 @@ MMRESULT i30_playback_release(I30Playback *out)
 MMRESULT i30_playback_write(I30Playback *out, const BYTE *pcm, DWORD size)
 {
     (void)out;
-    (void)pcm;
-    (void)size;
+    last_pcm = pcm;
+    pcm_head = pcm[0];
+    pcm_tail = pcm[size - 1];
     ++writes;
     return MMSYSERR_NOERROR;
 }
@@ -89,5 +92,17 @@ int exercise(void)
         return 5;
     if (!audio_focus(&session, focus, sizeof(focus)) || !session.audio_focused || gains != 2 || writes)
         return 6;
+    static uint8_t full[10 + I30_PLAYBACK_BYTES];
+    full[10] = 42;
+    full[sizeof(full) - 1] = 10;
+    if (!audio_message(&session, 0, DATA, full, sizeof(full)) || writes != 1 ||
+        last_pcm != full + 10 || pcm_head != 42 || pcm_tail != 10 || session.audio_used)
+        return 11;
+    full[10] = 99;
+    full[sizeof(full) - 5] = 71;
+    if (!audio_message(&session, 0, DATA, pcm, sizeof(pcm)) ||
+        !audio_message(&session, 0, DATA, full, sizeof(full)) || writes != 2 ||
+        last_pcm != session.audio_block || pcm_head != 0 || pcm_tail != 71 || session.audio_used != 4)
+        return 12;
     return 0;
 }
