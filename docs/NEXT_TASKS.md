@@ -1,5 +1,7 @@
 # 다음 작업
 
+DSP는 실제 공급자의 DMA 종료, 출력 CPU 가시성, DPB 참조 반환이 필요하다. 독립 복구는 최초 마운트의 MBR 분류와 루트 4113의 읽기·쓰기 경로를 추적한다. [재개 지점](testing/GD13MY_DSP_OWNERSHIP_TFAT.md)
+
 순정 복구의 TFAT 커밋·마운트와 다음 부팅의 DiskA 이름부터 확인한다. 실기 설치 HOLD를 유지하며, DSP의 DMA 종료·CPU 캐시 가시성 및 실제 카메라 첫 화면은 별도 계측한다. [재개 지점](testing/GD13MY_ACCEL_RECOVERY_RESUME.md)
 
 우선 과제는 해당 .061의 독립 복구 매체·진입 근거와 순정 119개 복원·재부팅의 입증이다. [차단점과 후속 계측](testing/GD13MY_FIRST_UNIT_GATE.md)

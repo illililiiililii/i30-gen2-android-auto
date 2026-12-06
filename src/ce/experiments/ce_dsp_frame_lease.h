@@ -20,7 +20,13 @@ enum I30DspCompletion {
     I30_DSP_CPU_VISIBLE = 8,
     I30_DSP_NO_FRAME = 16, /* No output pixels for this submission. */
     I30_DSP_INPUT_DMA_DONE = 32,
-    I30_DSP_OUTPUT_DMA_DONE = 64
+    I30_DSP_OUTPUT_DMA_DONE = 64,
+    I30_DSP_OUTPUT_RETURNED = 128 /* No provider references to this output buffer. */
+};
+
+enum I30DspStreamCompletion {
+    I30_DSP_DPB_DMA_DONE = 256,
+    I30_DSP_DPB_RETURNED = 512
 };
 
 enum I30DspFrameResult {
@@ -33,7 +39,9 @@ enum I30DspFrameResult {
 typedef int (*I30DspFrameSink)(void *context, const I30VideoGeometry *geometry,
                                const uint8_t *i420);
 
-uint32_t i30_dsp_frame_begin(I30DspFrameLease *lease);
+/* The provider must establish visibility and ordering for the input buffer
+ * before the request can be submitted to the DSP. */
+uint32_t i30_dsp_frame_begin(I30DspFrameLease *lease, int input_device_visible);
 int i30_dsp_frame_observe(I30DspFrameLease *lease, uint32_t ticket, unsigned completion);
 int i30_dsp_frame_can_reuse_input(const I30DspFrameLease *lease, uint32_t ticket);
 int i30_dsp_frame_present(I30DspFrameLease *lease, uint32_t ticket,
@@ -43,8 +51,12 @@ int i30_dsp_frame_present(I30DspFrameLease *lease, uint32_t ticket,
 int i30_dsp_frame_finish(I30DspFrameLease *lease, uint32_t ticket);
 int i30_dsp_frame_quarantine(I30DspFrameLease *lease, uint32_t ticket);
 
-/* Call only after all provider references are retired. stopped must attest
- * both input and output DMA completion for this ticket. */
-int i30_dsp_frame_quiesced(I30DspFrameLease *lease, uint32_t ticket, unsigned stopped);
+/* Stop submissions after all normal frames have finished. */
+int i30_dsp_stream_drain(I30DspFrameLease *lease);
+
+/* Retire a draining or quarantined stream. Report DPB DMA completion and reference
+ * return. For a quarantined request also attest both frame buffers. Never
+ * reinitialize this lease while a provider can still deliver old events. */
+int i30_dsp_stream_retire(I30DspFrameLease *lease, uint32_t ticket, unsigned evidence);
 
 #endif

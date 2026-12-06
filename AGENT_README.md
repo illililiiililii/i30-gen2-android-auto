@@ -2,6 +2,10 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-06 DSP 수명 계약과 TFAT 루트 누락
+
+실험용 H.264 프레임 계약에서 입출력 캐시 가시성, DMA, 출력 버퍼와 DPB 참조 반환을 분리하고 실패 스트림 재사용을 차단했다. 순정 H.264 첫 프레임 초기화와 별도 SPS 조회는 확인했으며 실제 DMA·DPB 종료 신호가 없어 배포 후보는 h264bsd를 사용한다. 기존 GDI·NEON 해시는 유지했다. 복구 TFAT 루트의 상대 LBA 4113에 이전 FAT 데이터가 남고 첫 MBR 유형이 바뀌었다. 실기 HOLD다. [DSP, 성능, 복구 증거](docs/testing/GD13MY_DSP_OWNERSHIP_TFAT.md)
+
 ## 2026-12-06 순정 119개 복원 시험과 선택형 NEON 후보
 
 외부 복구가 파티션을 재생성하고 순정 119개 내용을 썼다. USB 분리 후 새 WinCE 부팅에서 DiskA 순정 로더를 열지 못해 실기 HOLD다. `build/oem-first-gdi/` 기준점과 USB 44개를 보존했다. 별도 `build/accel-opt-candidate/`의 변경 멤버는 i30usb.dll 하나이며 기본 출력은 GDI다. 최종 ARM 바이너리의 NEON 정확성, DirectDraw 포커스 반환 순서와 DSP 실험용 버퍼 계약을 검증했다. DirectDraw는 선택형, DSP는 비활성이다. [수치·재현 명령·실기 판정](docs/testing/GD13MY_ACCEL_RECOVERY_RESUME.md)

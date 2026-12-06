@@ -1,11 +1,14 @@
 #include "ce_dsp_frame_lease.h"
 
-enum { IDLE, ACTIVE, PRESENTING, CONSUMED, QUARANTINED };
+enum { IDLE, ACTIVE, PRESENTING, CONSUMED, QUARANTINED, DRAINING, RETIRED };
 enum {
+    INPUT_RELEASE = I30_DSP_INPUT_RETURNED | I30_DSP_INPUT_DMA_DONE,
+    OUTPUT_RELEASE = I30_DSP_OUTPUT_RETURNED | I30_DSP_OUTPUT_DMA_DONE,
     PIXEL_EVENTS = I30_DSP_PIXELS_COMPLETE | I30_DSP_CPU_VISIBLE,
-    PRESENT_EVENTS = I30_DSP_REPLY_OK | PIXEL_EVENTS,
-    DMA_EVENTS = I30_DSP_INPUT_DMA_DONE | I30_DSP_OUTPUT_DMA_DONE,
-    REUSE_EVENTS = I30_DSP_REPLY_OK | I30_DSP_INPUT_RETURNED | I30_DSP_INPUT_DMA_DONE
+    READABLE_OUTPUT = I30_DSP_PIXELS_COMPLETE | OUTPUT_RELEASE,
+    PRESENT_EVENTS = I30_DSP_REPLY_OK | READABLE_OUTPUT | I30_DSP_CPU_VISIBLE,
+    REUSE_EVENTS = I30_DSP_REPLY_OK | INPUT_RELEASE,
+    DPB_RELEASE = I30_DSP_DPB_DMA_DONE | I30_DSP_DPB_RETURNED
 };
 
 static int current(const I30DspFrameLease *lease, uint32_t ticket)
@@ -13,9 +16,9 @@ static int current(const I30DspFrameLease *lease, uint32_t ticket)
     return ticket && ticket == lease->ticket;
 }
 
-uint32_t i30_dsp_frame_begin(I30DspFrameLease *lease)
+uint32_t i30_dsp_frame_begin(I30DspFrameLease *lease, int input_device_visible)
 {
-    if (lease->state != IDLE || lease->ticket == UINT32_MAX)
+    if (!input_device_visible || lease->state != IDLE || lease->ticket == UINT32_MAX)
         return 0;
     lease->state = ACTIVE;
     lease->observed = 0;
@@ -31,14 +34,14 @@ int i30_dsp_frame_observe(I30DspFrameLease *lease, uint32_t ticket, unsigned com
     case I30_DSP_INPUT_DMA_DONE:
     case I30_DSP_OUTPUT_DMA_DONE:
     case I30_DSP_INPUT_RETURNED:
+    case I30_DSP_OUTPUT_RETURNED:
         break;
     case I30_DSP_PIXELS_COMPLETE:
         if (lease->observed & I30_DSP_NO_FRAME)
             return 0;
         break;
     case I30_DSP_CPU_VISIBLE:
-        if ((lease->observed & (I30_DSP_PIXELS_COMPLETE | I30_DSP_OUTPUT_DMA_DONE)) !=
-            (I30_DSP_PIXELS_COMPLETE | I30_DSP_OUTPUT_DMA_DONE))
+        if ((lease->observed & READABLE_OUTPUT) != READABLE_OUTPUT)
             return 0;
         break;
     case I30_DSP_NO_FRAME:
@@ -87,7 +90,7 @@ int i30_dsp_frame_present(I30DspFrameLease *lease, uint32_t ticket,
 
 int i30_dsp_frame_finish(I30DspFrameLease *lease, uint32_t ticket)
 {
-    if (!i30_dsp_frame_can_reuse_input(lease, ticket) || !(lease->observed & I30_DSP_OUTPUT_DMA_DONE) ||
+    if (!i30_dsp_frame_can_reuse_input(lease, ticket) || (lease->observed & OUTPUT_RELEASE) != OUTPUT_RELEASE ||
         (lease->state != CONSUMED && !(lease->observed & I30_DSP_NO_FRAME)))
         return 0;
     lease->state = IDLE;
@@ -102,10 +105,23 @@ int i30_dsp_frame_quarantine(I30DspFrameLease *lease, uint32_t ticket)
     return 1;
 }
 
-int i30_dsp_frame_quiesced(I30DspFrameLease *lease, uint32_t ticket, unsigned stopped)
+int i30_dsp_stream_drain(I30DspFrameLease *lease)
 {
-    if (!current(lease, ticket) || lease->state != QUARANTINED || (stopped & DMA_EVENTS) != DMA_EVENTS)
+    if (lease->state != IDLE)
         return 0;
-    lease->state = IDLE;
+    lease->state = DRAINING;
+    return 1;
+}
+
+int i30_dsp_stream_retire(I30DspFrameLease *lease, uint32_t ticket, unsigned evidence)
+{
+    if (ticket != lease->ticket || (lease->state != DRAINING && lease->state != QUARANTINED))
+        return 0;
+    unsigned required = DPB_RELEASE;
+    if (lease->state == QUARANTINED)
+        required |= INPUT_RELEASE | OUTPUT_RELEASE;
+    if ((evidence & required) != required)
+        return 0;
+    lease->state = RETIRED;
     return 1;
 }
