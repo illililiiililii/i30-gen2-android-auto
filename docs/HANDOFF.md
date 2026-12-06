@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+[APP 전용 벤치 후보·오디오 선점·외부 복구 검증](testing/GD13MY_OEM_APP_AUDIO_BENCH.md)이 최신 인계다. 아래는 이전 단계의 근거다.
+
 최신 결과는 [MUSB Mode 1 RX와 순정 OEM 설치기 로드](../AGENT_README.md#2026-12-06-musb-mode-1-rx와-순정-설치기-로드)에 있다. [스칼라 h264bsd 소프트웨어 후보](hardware/hardware-acceleration/CE_DDRAW_OUTPUT.md#dsp-없이-쓸-소프트웨어-후보)와 [OEM 안전 판정](OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-재입수-원본과-app-후보-판정)을 확인한다.
 
 순정 지도 리소스 및 영상 경로 조사는 [A 기준 계측과 후속 분석 위치](testing/AARE_STOCK_RESOURCE_BASELINE.md)부터 확인한다. 내장 DSP 이미지와 H.264 디블록 코드, 순정 응답 수집 절차는 [DSP 펌웨어 판별](hardware/hardware-acceleration/GD13MY_DSP_PAYLOAD.md)에 있다. UYVY 스테이징과 BGRA 폴백을 ARM에서 대조했다. 실제 오버레이 수명과 카메라 인계는 미검증이다. 기본 CE 바이너리는 기존 P0 복구 이미지와 동일해 물리 USB 대기 뷰어는 현재 이미지로 유지한다. AARE 1.6.0 APK는 2026-11-28에 실폰 설치 성공을 확인했다. 과거 성공 이미지의 인증서 세트는 로컬 `build/aare-tools/identity`와 파일 단위 SHA-256이 일치함을 확인했고 내용이나 개인키는 전송하지 않았다. [설치 기록](android-auto/aare/AARE_APK_INSTALL_ATTEMPT.md)

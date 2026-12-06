@@ -4,6 +4,8 @@
 
 ## 먼저 읽을 문서
 
+- [GD13MY .061 APP 설치 및 오디오 통합 검증](testing/GD13MY_OEM_APP_AUDIO_BENCH.md)
+
 - [현재 상태](PROJECT_STATUS.md)
 - [다음 작업](NEXT_TASKS.md)
 - [최신 인계](HANDOFF.md)

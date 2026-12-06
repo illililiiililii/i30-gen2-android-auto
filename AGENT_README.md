@@ -2,6 +2,10 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-06 APP 전용 벤치 후보와 오디오 선점
+
+최신 후보는 `build/oem-app-audio-final/app-only/`, 검사용 메타데이터는 `bench-metadata/`다. 순정 119개 복원 쌍은 기존 위치에 있다. 123개 후보의 모든 배포 CRC와 APP 청크 MD5, 손상 볼륨 거부, 실제 INI 키로 얻은 APP 전용 플래그·디스패치를 대조했다. 순정 UI 미디어 검증 진입만으로 실제 포맷·복구 성공을 판단할 수 없다. 순정 권한 호출자와 AA 수신 대기 중 포커스 반납을 검증했다. 일반 실폰 신뢰 등록, 외부 복구, 보호 영역 쓰기 범위 때문에 실기 HOLD다. [통합 결과와 복구 기준](docs/testing/GD13MY_OEM_APP_AUDIO_BENCH.md)
+
 ## 2026-12-06 MICOM 버전 조회 재개
 
 - 순정 MICOM 0x4061a→0x4033a의 e0 21 92 응답과 버전 필드 32바이트를 복원했다. version payload는 공식 이미지의 GD13_I.K0R.SOP.150226.013과 0 패딩이다. --micom-stock-dir D:/i30_2013/GD13MY를 지정한 oem-micom-retry 실행에서 순정 SysMag는 e0/92를 처리했고 GDdNavi는 해당 펌웨어 버전을 출력했다. oem-micom-install의 순정 설치기가 버전 파싱 후 verifying...를 기록했다. 재개 지점은 0x20af4 및 그 이후 CRC·MD5 완료와 RAM MMC 저장소 기록의 대조다. [MICOM 근거](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-순정-micom-버전-응답)
