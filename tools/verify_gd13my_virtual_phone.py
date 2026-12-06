@@ -850,7 +850,7 @@ class ReplugNativeAutoRun(ReplugNativeMenuRun):
 class NativeIntegrationRun(NativeMenuVideoRun):
     """Use actual guest touch sampling, a changing stream and USB re-enumeration."""
 
-    def __init__(self, *args, cycles, camera, restore_map, reopen=False, **kwargs):
+    def __init__(self, *args, cycles, camera, restore_map, reopen=False, soak_seconds=0, **kwargs):
         super().__init__(*args, **kwargs)
         self.cycles = cycles
         self.camera = camera
@@ -861,6 +861,20 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         self.map_offset = None
         self.map_activity = []
         self.completed = []
+        self.soak_seconds = soak_seconds
+        self.soak_started = None
+        self.next_resources = 0
+        self.host_process = None
+        if soak_seconds:
+            # Soak keeps byte offsets for detach and stock UI evidence. The
+            # ordinary diagnostic file continues to rotate independently.
+            self.uart.trace_limit = 64 * 1024 * 1024
+            try:
+                from psutil import Process
+            except ImportError:
+                pass
+            else:
+                self.host_process = Process()
         self.stage = 'frame'
         self.stream_start = None
         self.detached_at = None
@@ -975,7 +989,11 @@ class NativeIntegrationRun(NativeMenuVideoRun):
 
     def replace_phone(self, *, attach):
         old = self.phone_port
-        phone = StreamingPhone(old.context, min(old.frames, 4), old.fps)
+        if isinstance(old, GearheadStartupPhone):
+            route = 'aa-usb' if old.expect_usb_audio else 'stock-bt'
+            phone = GearheadStartupPhone(old.context, 12, old.fps, old.startup, old.av_mode, route)
+        else:
+            phone = StreamingPhone(old.context, min(old.frames, 4), old.fps)
         phone.ui_config_experiment = old.ui_config_experiment
         phone.ui_config_discovery = old.ui_config_discovery
         phone.clock, phone.on_touch = self.clock_ticks, self.log_touch
@@ -989,10 +1007,20 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         return DISPLAY_RELEASED in serial and b'USB Driver STATUS Detach!!!' in serial
 
     def inspect_projection(self):
-        self.next_frame_time = monotonic() + 0.15
+        now = monotonic()
+        self.next_frame_time = now + 0.15
         uart = self.uart.output
         phone = self.phone_port
         ticks = self.clock_ticks()
+        if self.soak_started is not None and self.soak_seconds and now >= self.next_resources:
+            self.next_resources = now + 60
+            resource = {'wall_seconds': round(now - self.soak_started, 3), 'acks': phone.acks,
+                        'session': len(self.completed) + (self.stage != 'detached')}
+            if self.host_process is not None:
+                resource['host_rss_bytes'] = self.host_process.memory_info().rss
+                count_handles = getattr(self.host_process, 'num_handles', None)
+                resource['host_handles'] = count_handles() if count_handles else self.host_process.num_fds()
+            self.log_milestone('soak-sample', **resource)
         if self.stage == 'map-button' and monotonic() >= self.restore_at:
             self.map_offset = len(uart)
             if b'i30 automatic guest projection started;' in uart:
@@ -1059,6 +1087,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         if self.stage == 'frame' and phone.acks and pixels and all(r > 210 and g < 35 and b < 35 for r, g, b in pixels):
             self.red = pixels
             self.stream_start = process_time(), self.clock_ticks(), monotonic()
+            if self.soak_started is None:
+                self.soak_started = self.stream_start[2]
             self.gesture_start = ticks
             self.sample_map_activity('projection-first-frame')
             self.log_milestone('first-frame', session=len(self.completed) + 1)
@@ -1082,7 +1112,9 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             waiting_frames = trying_hold and phone.acks < phone.frames
             if not cases_valid and (waiting_frames or ticks - self.gesture_start < 30 * GUEST_TICKS_PER_SECOND):
                 return
-            if self.camera and not self.completed and self.green:
+            if self.camera and (self.soak_seconds or not self.completed) and self.green:
+                self.camera_touch_suppressed = False
+                self.camera_resumed_tick = None
                 self.camera_sent_tick = ticks
                 self.micom.report_rear_view(True)
                 self.stage = 'camera'
@@ -1110,6 +1142,11 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         elif self.stage == 'camera-return' and ticks - self.camera_focus_tick >= 12 * GUEST_TICKS_PER_SECOND:
             self.camera_error = 'Projection did not regain focus after virtual reverse gear ended'
             self.closing.set()
+        if self.soak_seconds and self.stage == 'drain':
+            deadline = self.soak_started + self.soak_seconds * (len(self.completed) + 1) / self.cycles
+            if monotonic() < deadline:
+                phone.frames = max(phone.frames, phone.sent + 2)
+                return
         if self.stage == 'drain' and phone.acks == phone.frames:
             started_cpu, started_guest, started_wall = self.stream_start
             self.completed.append({
@@ -1118,6 +1155,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 'feedback_frame': phone.feedback_frame, 'before_rgb': self.red, 'after_rgb': self.green,
                 'touches': phone.touches, 'frame_timing': phone.timing, 'focus': phone.focus_history,
                 'touch_cases_passed': self.touches_valid(phone.touches, not self.completed),
+                'camera_resumed': self.camera_resumed_tick is not None and self.camera_touch_suppressed,
+                'gearhead_av_passed': gearhead_av_passed(phone),
                 'stream_guest_seconds': (self.clock_ticks() - started_guest) / GUEST_TICKS_PER_SECOND,
                 'stream_wall_seconds': round(monotonic() - started_wall, 3),
                 'stream_host_cpu_seconds': round(process_time() - started_cpu, 3),
@@ -1128,6 +1167,14 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             self.detached_at = len(uart)
             phone.controller.set_cable(False)
             self.stage = 'detached'
+
+
+def gearhead_av_passed(phone):
+    if not isinstance(phone, GearheadStartupPhone):
+        return None
+    playback = phone.av_mode not in ('playback', 'both') or phone.playback_restart_ack
+    microphone = phone.av_mode not in ('microphone', 'both') or (phone.mic_status == 0 and phone.mic_closed)
+    return bool(phone.video_started and playback and microphone)
 
 
 def load_ce_candidate(folder):
@@ -1146,28 +1193,46 @@ def load_ce_candidate(folder):
     return result
 
 
-def bench_audio_route(disk, staging, route):
-    if route is None:
+def bench_settings(disk, staging, route, field_log):
+    if route is None and not field_log:
         return disk
     with disk.open('rb') as stream:
         mbr = stream.read(512)
     start, count = struct.unpack_from('<II', mbr, 454 + 2 * 16)
     if mbr[510:] != b'\x55\xaa' or not start or not count or (start + count) * 512 > disk.stat().st_size:
         raise ValueError('The audio preference requires a complete DiskA3 image')
-    marker = '/i30-aa-usb-audio.opt'
+    markers = {}
+    if route:
+        markers['/i30-aa-usb-audio.opt'] = route == 'aa-usb'
+    if field_log:
+        markers['/i30-aa-diagnostics.opt'] = True
     with PyFatFS(str(disk), offset=start * 512, read_only=True) as fs:
-        had_usb_audio = fs.isfile(marker)
-    wants_usb_audio = route == 'aa-usb'
-    if had_usb_audio == wants_usb_audio:
+        changes = {name: wanted for name, wanted in markers.items() if fs.isfile(name) != wanted}
+    if not changes:
         return disk
-    copy = staging / 'audio-route.img'
+    copy = staging / 'settings-media.img'
     shutil.copyfile(disk, copy)
     with PyFatFS(str(copy), offset=start * 512, preserve_case=True) as fs:
-        if wants_usb_audio:
-            fs.writebytes(marker, b'')
-        else:
-            fs.remove(marker)
+        for name, wanted in changes.items():
+            if wanted:
+                fs.writebytes(name, b'')
+            else:
+                fs.remove(name)
     return copy
+
+
+def read_field_log(disk, card, staging):
+    disk.seek(454 + 2 * 16)
+    start, count = struct.unpack('<II', disk.read(8))
+    disk.seek(start * 512)
+    partition = staging / 'settings-partition.img'
+    with partition.open('wb') as copy:
+        for sector in range(start, start + count):
+            data = disk.read(512)
+            copy.write(card.overlay.get(DISK_START_LBA + sector, data))
+    path = '/i30-aa-diagnostics.log'
+    with PyFatFS(str(partition), preserve_case=True, read_only=True) as fs:
+        return fs.readbytes(path) if fs.isfile(path) else b''
 
 
 def verify(args):
@@ -1261,7 +1326,7 @@ def verify(args):
             phone.ui_config_experiment = args.ui_config_experiment
             phone.ui_config_discovery = args.ui_config_discovery
         phone.drop_after_discovery = args.drop_after_discovery
-        audio_disk = bench_audio_route(args.disk, staging, args.audio_route)
+        audio_disk = bench_settings(args.disk, staging, args.audio_route, args.field_log)
         with audio_disk.open('rb') as disk, patch.open('rb') as app:
             media = AppPartitionOverlay(disk, app)
             if manifest.get('emulator_utc_offset') is not None:
@@ -1279,7 +1344,7 @@ def verify(args):
                          output, phone_port=phone, auto_calibrate=args.calibrate or native_navigation is not None,
                          usb_clock_units=round(args.usb_clock_mhz * 1_000_000),
                          **({'cycles': args.cycles, 'camera': args.camera, 'restore_map': args.restore_map,
-                             'reopen': args.reopen}
+                             'reopen': args.reopen, 'soak_seconds': args.soak_seconds}
                             if args.stream_frames else {}),
                          **({'display_mode': 2, 'assist_navi_start': True, 'assist_touch_calibration': True}
                             if native_navigation else {}))
@@ -1393,9 +1458,22 @@ def verify(args):
                                           playback_restart_ack=phone.playback_restart_ack, mic_status=phone.mic_status,
                                           mic_closed=phone.mic_closed, mic_bytes=phone.mic_bytes,
                                           waveout_queued=b'event=first_pcm_playback_queued' in run.uart.output)
+            if args.soak_seconds:
+                status['soak_requested_seconds'] = args.soak_seconds
+                status['soak_elapsed_seconds'] = (round(monotonic() - run.soak_started, 3)
+                                                  if run.soak_started is not None else 0)
+                status['serial_truncated_bytes'] = run.uart.truncated_bytes
+            if args.field_log:
+                field_log = read_field_log(disk, card, staging)
+                (args.output / 'field-diagnostics.log').write_bytes(field_log)
+                status['field_log_bytes'] = len(field_log)
+                status['field_log_complete'] = (b' perf_ms_frames ' in field_log and
+                                                b' projection_cleanup ' in field_log)
     (args.output / 'virtual-phone.json').write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(status, indent=2))
     if args.client_identity and not args.startup_fault and not status['selected_client_verified']:
+        return False
+    if args.field_log and (not status['field_log_complete'] or status['field_log_bytes'] > 128 * 1024):
         return False
     if args.startup_fault:
         return (status['stock_navigation'] and status['stock_menu'] and status['observed_after_tap'] and
@@ -1432,6 +1510,10 @@ def verify(args):
     if args.stream_frames:
         return (len(status['cycles']) == args.cycles and
                 all(c.get('display_released') and c['after_rgb'] and c['touch_cases_passed'] for c in status['cycles']) and
+                (not args.soak_seconds or
+                 (status['soak_elapsed_seconds'] >= args.soak_seconds and not status['serial_truncated_bytes'] and
+                  all(c['mutual_tls'] and c['frames_sent'] == c['frames_acked'] and c['gearhead_av_passed'] and
+                      (not args.camera or c['camera_resumed']) for c in status['cycles']))) and
                 (not args.restore_map or status['stock_ui_restored']) and
                 (not args.reopen or (status['manual_closed'] and status['manual_reopened'])) and
                 (not args.camera or (status['camera_resumed_tick'] is not None and status['camera_touch_suppressed'])))
@@ -1518,6 +1600,10 @@ def main():
                         help='Set the DiskA3 preference and require the corresponding Gearhead discovery channels')
     parser.add_argument('--fps', type=int, choices=(15, 24, 30), default=15)
     parser.add_argument('--cycles', type=int, default=1, help='Repeat native USB attach, input and display release')
+    parser.add_argument('--soak-seconds', type=int, default=0,
+                        help='Schedule streaming and reconnects in one WinCE boot for this much host time')
+    parser.add_argument('--field-log', action='store_true',
+                        help='Enable and extract the native diagnostics from a disposable DiskA3')
     parser.add_argument('--camera', action='store_true', help='Inject the OEM reverse-gear event during the first stream')
     parser.add_argument('--restore-map', action='store_true', help='Tap the stock map button after the last USB detach')
     parser.add_argument('--reopen', action='store_true', help='Check a fresh TLS session after manually reopening AA')
@@ -1552,8 +1638,14 @@ def main():
         parser.error('--replug-after-frame requires --native-menu or --native-auto')
     if args.stream_frames and (not args.native_menu or args.native_auto or args.replug_after_frame or args.stream_frames < 12):
         parser.error('--stream-frames requires --native-menu and at least 12 frames')
-    if args.gearhead_startup and (not args.stock_ui or not args.stream_frames or args.cycles != 1):
+    if args.gearhead_startup and (not args.stock_ui or not args.stream_frames or
+                                 (args.cycles != 1 and not args.soak_seconds)):
         parser.error('--gearhead-startup requires --stock-ui, --stream-frames and a single cycle')
+    if args.soak_seconds and (not args.gearhead_startup or args.reopen or
+                              args.soak_seconds < 1 or args.seconds < args.soak_seconds + 120):
+        parser.error('--soak-seconds requires Gearhead streaming, no manual reopen and 120 seconds of boot margin')
+    if args.field_log and (not args.ce_build or not args.stream_frames):
+        parser.error('--field-log requires an audited CE build and the native streaming test')
     if args.gearhead_av != 'inactive' and not args.gearhead_startup:
         parser.error('--gearhead-av requires --gearhead-startup')
     if args.audio_route and not args.gearhead_startup:

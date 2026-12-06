@@ -23,6 +23,8 @@ class ReplugTests(unittest.TestCase):
         self.run = NativeIntegrationRun.__new__(NativeIntegrationRun)
         self.run.uart = SimpleNamespace(output=b'')
         self.run.clock_ticks = Mock(return_value=90 * GUEST_TICKS_PER_SECOND)
+        self.run.soak_seconds = 0
+        self.run.soak_started = None
 
     def test_accepts_only_matching_candidate_hashes_and_rom_imports(self):
         names = ('i30aa.exe', 'i30nav.dll', 'i30usb.dll')
