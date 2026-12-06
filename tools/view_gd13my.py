@@ -172,7 +172,7 @@ class WindowedRun(KernelRun):
     def __init__(self, image, card, messages, pointer, menu_button, closing, output, *, omap_public_rom=None,
                  display_mode=3, assist_navi_start=False, assist_touch_calibration=False, phone_port=None,
                  controls=None, projection=None, auto_calibrate=False, boot_trace=False, usb_clock_units=None,
-                 live_png=False, musb=None):
+                 live_png=False, musb=None, micom_version=None):
         self.touch = TouchController()
         super().__init__(image, 'gd13my', 'boot', guest_exceptions=True, virtual_timer=True,
                          card=card, display=True, timer_irq=True, boot_trace=boot_trace, touch=self.touch,
@@ -182,7 +182,7 @@ class WindowedRun(KernelRun):
         self.projection = projection
         self.controls = controls
         uart1 = self.irq_controller.sources[72]
-        self.micom = MicomCdp(uart1, display_mode=display_mode)
+        self.micom = MicomCdp(uart1, display_mode=display_mode, version=micom_version)
         uart1.peer = self.micom.receive
         self.messages = messages
         self.pointer = pointer

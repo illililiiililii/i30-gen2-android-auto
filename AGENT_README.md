@@ -2,6 +2,10 @@
 
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
+## 2026-12-06 MICOM 버전 조회 재개
+
+- 순정 MICOM 0x4061a→0x4033a의 e0 21 92 응답과 버전 필드 32바이트를 복원했다. version payload는 공식 이미지의 GD13_I.K0R.SOP.150226.013과 0 패딩이다. --micom-stock-dir D:/i30_2013/GD13MY를 지정하면 검증된 이 응답으로 WinCE를 실행한다. 다음 계측은 설치기 0x1d978의 읽기 반환, 0x1da28의 파싱 및 0x20af4의 순정 CRC 상위 호출이다. [MICOM 근거](docs/OpenCode-search/installation-recovery/07_RISKS_UNKNOWNS_AND_NEXT.md#2026-12-06-순정-micom-버전-응답)
+
 ## 2026-12-06 순정 업데이트 메뉴 송신자
 
 - 순정 GDdNavi 가상 터치로 시스템정보 → SW정보 → USB 업데이트 → 예를 처리했다. oem-ui-gl.json에서 준비·승인, Temp 설치기 CreateProcessW, UComH 0x15c00의 0xe4 추가와 upgrade 등록을 확인했다. 기존 내비 시작 보정과 GLES 모델을 사용했다. 순정 설치기에서 모델 검사 0x1d71c를 거쳐 MICOM 버전 조회로 갔으며 CRC 상위 0x20af4에는 도달하지 못했다.

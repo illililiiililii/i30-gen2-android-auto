@@ -151,9 +151,12 @@ class OmapUart(DebugUart):
 class MicomCdp:
     """Virtual bench MICOM for the GD13MY CDP start-up exchange."""
 
-    def __init__(self, uart, *, display_mode=3):
+    def __init__(self, uart, *, display_mode=3, version=None):
+        if version is not None and len(version) != 32:
+            raise ValueError('CDP MICOM version field must contain 32 bytes')
         self.uart = uart
         self.display_mode = display_mode
+        self.version = version
         self.buffer = bytearray()
         self.sequence = 0
         self.last_request = None
@@ -203,6 +206,8 @@ class MicomCdp:
         elif request == b'\xe0\x01\x02':  # AN_SYS_ACC_ON
             self.reply(bytes((0xe0, 0x02, 0x1a, self.display_mode)))
             self.reply(b'\xe0\x05\x14\0\0\0\0')  # AN_SYS_RPWR_ON for the virtual bench.
+        elif request == b'\xe0\x01\x82' and self.version is not None:
+            self.reply(b'\xe0\x21\x92' + self.version)
         elif request == b'\xd0\x01\xc2':  # GDdNavi::SendGetVolume.
             self.reply(bytes((0xd0, 2, 0xd2, self.navigation_volume)))
         elif len(request) == 5 and request[:3] == b'\xd0\x03\xc1' and request[4] == 1:

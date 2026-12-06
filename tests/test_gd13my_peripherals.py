@@ -334,6 +334,23 @@ class Gd13myPeripheralTests(unittest.TestCase):
             micom.receive(byte)
         self.assertEqual(bytes(uart.input), bytes.fromhex('16 00 d0 02 d1 12 11 16 10 06 16 16 01 d0 02 d2 12 13'))
 
+    def test_micom_version_uses_separate_ack_and_fixed_width_data_frames(self):
+        uart = OmapUart()
+        version = b'GD13_I.K0R.SOP.150226.013'.ljust(32, b'\0')
+        micom = MicomCdp(uart, version=version)
+        request = bytes.fromhex('16 17 e0 01 82 74')
+        for byte in request[:-1] + b'\0':
+            micom.receive(byte)
+        self.assertFalse(uart.input)
+        for byte in request:
+            micom.receive(byte)
+        expected = bytes.fromhex('16 17 06 11 16 00 e0 21 92') + version + bytes((0x11,))
+        self.assertEqual(bytes(uart.input), expected)
+        uart.input.clear()
+        for byte in request:
+            micom.receive(byte)
+        self.assertEqual(bytes(uart.input), bytes.fromhex('16 17 06 11'))
+
     def test_idle_wake_reports_retained_power_domains(self):
         power = PowerRegisters()
         power.wake()

@@ -1,6 +1,7 @@
 """Boot stock CE with an OEM USB image and a disposable installer launcher."""
 
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 from queue import SimpleQueue
@@ -16,6 +17,7 @@ from unicorn import UC_HOOK_CODE
 from build_gd13my_diska import PARTITION_OFFSET
 import emulate_gd13my
 from emulate_gd13my import KernelRun, ROM_PATH
+from extract_spd import read_members
 from gd13my_arm import RM, translate
 from gd13my_mmio import ReadOnlyHsMmc
 from gd13my_usb_storage import ReadOnlyUsbStorage
@@ -34,10 +36,11 @@ class IgnoreViewerMessages:
 
 
 class OemMediaRun(WindowedRun):
-    def __init__(self, image, card, usb, frame, *, attach_marker, ui_control, assist_navigation):
+    def __init__(self, image, card, usb, frame, *, attach_marker, ui_control, assist_navigation, micom_version):
         super().__init__(image, card, IgnoreViewerMessages(), SimpleQueue(), Event(), Event(),
                          frame, display_mode=2, auto_calibrate=True, boot_trace=True, musb=usb.controller,
-                         live_png=ui_control is not None, assist_navi_start=assist_navigation)
+                         live_png=ui_control is not None, assist_navi_start=assist_navigation,
+                         micom_version=micom_version)
         self.usb = usb
         self.attach_marker = attach_marker
         self.usb_ready_ticks = None
@@ -66,15 +69,15 @@ class OemMediaRun(WindowedRun):
         command = commands[len(self.ui_commands)].split()
         if command == ['menu']:
             self.menu_button.set()
-        elif len(command) == 3 and command[0] == 'tap':
+        elif len(command) == 3 and command[0] in ('tap', 'hold'):
             x, y = map(int, command[1:])
             if not (0 <= x < 800 and 0 <= y < 480):
                 raise ValueError('Tap is outside the 800x480 virtual LCD')
-            for _ in range(12):
+            for _ in range(34 if command[0] == 'hold' else 12):
                 self.pointer.put((x, y, True))
             self.pointer.put((x, y, False))
         else:
-            raise ValueError('Expected menu or tap X Y in the UI control file')
+            raise ValueError('Expected menu, tap X Y or hold X Y in the UI control file')
         self.ui_commands.append({'command': command, 'ticks': self.clock_ticks()})
         return True
 
@@ -89,6 +92,18 @@ class OemMediaRun(WindowedRun):
             self.usb.controller.set_cable(True, high_speed=self.usb.high_speed)
             self.usb_attached_ticks = ticks
             self.attach_marker = None
+
+
+def micom_stock_version(source):
+    header = (source / 'MICOM.hdr').read_bytes()
+    payload = (source / 'MICOM.spd.000').read_bytes()
+    (_, _, image, entry, _), = read_members(header, payload)
+    # Both the version metadata offset and the response handler were checked
+    # in this specific image. Other downloads need their own source mapping.
+    if (entry['name'] != 'micom' or
+            sha256(image).hexdigest() != '5ef895ca4f0b576a3607384dcd3595948a4895e53a736dc361d6b6c39d68a3b8'):
+        raise ValueError('Unverified GD13MY MICOM revision for the version response')
+    return image[0x3660:0x3680].split(b'\0', 1)[0].ljust(32, b'\0')
 
 
 def trace_native_checkpoints(run, data, checkpoints, *, inspect=None):
@@ -195,10 +210,11 @@ def main():
     parser.add_argument('--trace-installer', type=Path, help='Trace selected native instructions using the original install.exe')
     parser.add_argument('--trace-ucomh', action='store_true', help='Observe stock system manager update and registration')
     parser.add_argument('--calibrate', action='store_true', help='Replay stock touchscreen calibration through virtual input')
-    parser.add_argument('--ui-control', type=Path, help='Read append-only menu or tap X Y commands and save live LCD frames')
+    parser.add_argument('--ui-control', type=Path, help='Read append-only menu, tap X Y or hold X Y commands and save live LCD frames')
     parser.add_argument('--assist-navigation', action='store_true',
                         help='Use the existing .061 navigation boot assist before exercising the OEM UI')
     parser.add_argument('--software-gl-app', type=Path, help='Use the existing WinCE GLES model for the stock navigation PE')
+    parser.add_argument('--micom-stock-dir', type=Path, help='Use the verified stock GD13MY MICOM package for version replies')
     attach_arg = parser.add_mutually_exclusive_group()
     attach_arg.add_argument('--attach-after-calibration', dest='attach_marker', action='store_const',
                             const='Calib file write BuffLen',
@@ -221,8 +237,11 @@ def main():
         parser.error('Delayed attachment requires --calibrate')
     if (args.ui_control or args.assist_navigation or args.software_gl_app) and not (args.calibrate and args.stock_launcher):
         parser.error('UI control and navigation boot assist require --calibrate and --stock-launcher')
+    if args.micom_stock_dir and not args.calibrate:
+        parser.error('--micom-stock-dir requires the calibrated WinCE bench')
     if not args.stock_launcher and args.compiler is None:
         parser.error('--compiler is required for the isolated launch probe')
+    micom_version = micom_stock_version(args.micom_stock_dir) if args.micom_stock_dir else None
     emulate_gd13my.VIRTUAL_CPU_UNITS_PER_SECOND = round(args.boot_clock_mhz * 1_000_000)
 
     with TemporaryDirectory(dir=ROOT / 'build') as folder:
@@ -264,7 +283,8 @@ def main():
             if args.calibrate:
                 run = OemMediaRun(image, card, usb, args.frame,
                                   attach_marker=args.attach_marker.encode() if args.attach_marker else None,
-                                  ui_control=args.ui_control, assist_navigation=args.assist_navigation)
+                                  ui_control=args.ui_control, assist_navigation=args.assist_navigation,
+                                  micom_version=micom_version)
             else:
                 run = KernelRun(image, 'gd13my', 'boot', card=card, guest_exceptions=True,
                                 virtual_timer=True, timer_irq=True, boot_trace=True, musb=usb.controller,
@@ -281,7 +301,9 @@ def main():
             navi_trace = None
             if args.ui_control:
                 with PyFatFS(str(args.disk), offset=PARTITION_OFFSET, read_only=True) as fs:
-                    navi_trace = trace_native_checkpoints(run, fs.readbytes('/Application/Navi/GDdNavi.exe'), (
+                    navi, = (path for path in fs.walk.files('/Application')
+                             if path.casefold() == '/application/navi/gddnavi.exe')
+                    navi_trace = trace_native_checkpoints(run, fs.readbytes(navi), (
                         ('prepare_update_event', 0xe2454, None),
                         ('confirm_update_event', 0xe24d8, None),
                     ))
@@ -303,6 +325,8 @@ def main():
                 report['ui_commands'] = run.ui_commands
                 report['touch_samples_consumed'] = run.touch.consumed
                 report['recent_micom_requests'] = list(run.micom.exchanges)
+                if run.micom.version is not None:
+                    report['emulated_micom_version'] = run.micom.version.rstrip(b'\0').decode('ascii')
             if args.frame:
                 report['frame'] = run.capture_frame(args.frame)
             for partition in partitions:
