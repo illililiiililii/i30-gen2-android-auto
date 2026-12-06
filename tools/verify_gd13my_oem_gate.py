@@ -3,13 +3,13 @@ import argparse
 from hashlib import md5, sha256
 import json
 from pathlib import Path
-from struct import pack, unpack
+from struct import pack, unpack, unpack_from
 
 import pefile
 from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_ARM, Uc
 from unicorn.arm_const import (UC_ARM_REG_FP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0,
                                UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6,
-                               UC_ARM_REG_R7, UC_ARM_REG_SP)
+                               UC_ARM_REG_R7, UC_ARM_REG_R8, UC_ARM_REG_SP)
 
 repo = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -50,7 +50,7 @@ def wide(cpu, pointer):
     raise ValueError('Unterminated OEM string')
 
 
-def manifest_crc(data):
+def manifest_crc(data, *, parent=False):
     expected, tail = data.split(b'\n', 1)
     expected = int(expected, 16)
     cpu = machine()
@@ -68,10 +68,34 @@ def manifest_crc(data):
         if pc in (0x1dd18, 0x1dd58):
             verdict.update(expected=f'{expected:08x}', computed=f'{cpu.reg_read(UC_ARM_REG_R0):08x}',
                            accepted=pc == 0x1dd58, branch=hex(pc))
+            if not parent:
+                cpu.emu_stop()
+        if not parent:
+            return
+        if pc == 0x1f514:
+            # Provide the manifest I/O object at the parent call site. Leave its
+            # CRC call, comparison, return and outer phase routing in ARM.
+            outer = cpu.reg_read(UC_ARM_REG_FP)
+            cpu.mem_write(outer - 0x74, pack('<I', scratch + 0x4000))
+            cpu.mem_write(outer - 0x38, pack('<I', buffer + len(tail)))
+            cpu.mem_write(outer - 0x30, pack('<I', buffer))
+            cpu.reg_write(UC_ARM_REG_PC, 0x1f648)
+        elif pc == 0x11b0c:
+            cpu.mem_write(cpu.reg_read(UC_ARM_REG_R0), pack('<I', scratch + 0x4000))
+            result(cpu, 0)
+        elif pc in (0x1a61c, 0x38514):
+            result(cpu, 1)
+        elif pc in (0x397e4, 0x19568, 0x1b89c):
+            result(cpu, 0)
+        elif pc in (0x1f694, 0x217d8):
+            verdict['reached'] = hex(pc)
             cpu.emu_stop()
 
     cpu.hook_add(UC_HOOK_CODE, probe)
-    cpu.emu_start(0x1dce4, 0x1dd84, count=200000)
+    if parent:
+        cpu.mem_write(0x59cfc, pack('<I', 2))
+        cpu.reg_write(UC_ARM_REG_R5, scratch + 0x400)
+    cpu.emu_start(0x20af4 if parent else 0x1dce4, 0, count=200000)
     assert verdict
     return verdict
 
@@ -93,6 +117,27 @@ def stock_crc32(data):
         assert cpu.reg_read(UC_ARM_REG_PC) == exit_pc
         checksum = cpu.reg_read(UC_ARM_REG_R0)
     return f'{checksum:08x}'
+
+
+def file_crc_compare(expected, observed):
+    cpu = machine()
+    row, crc_address = scratch + 0x100, scratch + 0x200
+    cpu.mem_write(row + 0xC, pack('<II', crc_address, 1))
+    cpu.mem_write(crc_address, pack('<I', int(expected, 16)))
+    for reg, value in ((UC_ARM_REG_R4, row), (UC_ARM_REG_R5, int(observed, 16)),
+                       (UC_ARM_REG_R6, scratch + 0x300), (UC_ARM_REG_R8, 0)):
+        cpu.reg_write(reg, value)
+    reached = []
+
+    def stop_at_comparison_branch(_, pc, _size, _data):
+        if pc in (0x1E5E8, 0x1E64C):
+            reached.append(hex(pc))
+            cpu.emu_stop()
+
+    cpu.hook_add(UC_HOOK_CODE, stop_at_comparison_branch)
+    cpu.emu_start(0x1E5C4, 0, count=30)
+    assert len(reached) == 1
+    return reached[0]
 
 
 def dispatch(mode, checksum_ok):
@@ -151,17 +196,20 @@ def app_format_branch(mode, enabled):
     return {'reached': trace[0], 'ini': section_and_key}
 
 
-def app_header_gate(header):
+def app_header_gate(header, *, check_format=False):
     cpu = machine()
     buffer = scratch + 0x1000
     cpu.mem_write(buffer, header)
     cpu.reg_write(UC_ARM_REG_R6, buffer)
     cpu.reg_write(UC_ARM_REG_LR, len(header))
+    if check_format:
+        cpu.reg_write(UC_ARM_REG_R8, 0x4DA20)
+        cpu.mem_write(frame - 0x3C, pack('<I', len(header)))
     trace, hashed = [], []
 
     def probe(_cpu, pc, _size, _data):
         a, b, c = (cpu.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
-        if pc in (0x17b98, 0x17c10):
+        if pc in (0x17b10, 0x17b98, 0x17c10):
             trace.append(hex(pc))
             cpu.emu_stop()
         elif pc == 0x386b4:  # CryptAcquireContextW
@@ -189,11 +237,111 @@ def app_header_gate(header):
 
     cpu.hook_add(UC_HOOK_CODE, probe)
     try:
-        cpu.emu_start(0x17b74, 0x17c20, count=4000)
+        cpu.emu_start(0x17b00 if check_format else 0x17b74, 0x17c20, count=4000)
     except Exception as error:
         raise RuntimeError(f'APP checksum ARM PC {cpu.reg_read(UC_ARM_REG_PC):#x}') from error
-    assert hashed == [header[0x38:]] and len(trace) == 1
+    assert len(trace) == 1 and hashed == ([] if trace[0] == '0x17b10' else [header[0x38:]])
     return trace[0]
+
+
+def app_storage_case(*, special_store=False, format_error=0, mount=True, clear_protection=None):
+    """Run the original helper with storage APIs doubled at their call boundary."""
+    cpu = machine()
+    exit_pc, root = scratch + 0xF000, scratch + 0x400
+    cpu.mem_write(root, '\\DiskA\0'.encode('utf-16le'))
+    cpu.reg_write(UC_ARM_REG_R1, root)
+    cpu.reg_write(UC_ARM_REG_LR, exit_pc)
+    trace = []
+
+    def hook(_, pc, _size, _data):
+        a, b, c = (cpu.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
+        value = 0
+        if pc == 0x39804:
+            cpu.mem_write(a, bytes([b & 255]) * c)
+            value = a
+        elif pc == 0x12BC0:
+            trace.append(['resolve_volume', wide(cpu, b)])
+            assert b == root
+            cpu.mem_write(c, pack('<I', 51))
+            if clear_protection is not None:
+                partinfo = unpack('<I', cpu.mem_read(cpu.reg_read(UC_ARM_REG_SP), 4))[0]
+                cpu.mem_write(partinfo + 0x120, pack('<I', 0x12))
+            value = 1
+        elif pc == 0x38634:
+            assert a == 51
+            trace.append(['open_partition', a])
+            value = 52
+        elif pc == 0x387D4:
+            assert a == 52
+            trace.append(['set_partition_attributes', a, b])
+            value = int(clear_protection)
+        elif pc == 0x38624:
+            trace.append(['dismount_partition', a])
+            value = 1
+        elif pc == 0x39834:
+            assert wide(cpu, b) == 'moviDISK'
+            value = int(not special_store)
+        elif pc in (0x38614, 0x38604):
+            trace.append(['delete_partition' if pc == 0x38614 else 'create_partition', a])
+            value = 1
+        elif pc == 0x3EC78:
+            assert a == 52
+            trace.append(['format_volume_ex', a, *unpack('<5I', cpu.mem_read(b, 20))])
+            value = format_error
+        elif pc == 0x385F4:
+            trace.append(['mount_partition', a])
+            value = int(mount)
+        elif pc == 0x38484:
+            trace.append(['close_handle', a])
+            value = 1
+        elif pc == 0x13638:
+            # Skip the floating-point computation used only for the log line.
+            cpu.reg_write(UC_ARM_REG_PC, 0x13680)
+            return
+        elif pc not in (0x1103C, 0x1168C, 0x1B89C, 0x385E4, 0x3978C, 0x384B4):
+            return
+        result(cpu, value)
+
+    cpu.hook_add(UC_HOOK_CODE, hook)
+    cpu.emu_start(0x133E8 if clear_protection is None else 0x1ECD0, exit_pc, count=500)
+    assert cpu.reg_read(UC_ARM_REG_PC) == exit_pc
+    return {'result': cpu.reg_read(UC_ARM_REG_R0), 'calls': trace}
+
+
+def format_store_case(accept):
+    cpu = machine()
+    store = scratch + 0x400
+    cpu.mem_write(store, 'DSK1:\0'.encode('utf-16le'))
+    cpu.reg_write(UC_ARM_REG_R6, store)
+    calls = []
+
+    def hook(_, pc, _size, _data):
+        a, b, c = (cpu.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
+        value = 1
+        if pc == 0x385B4:
+            calls.append(['open_store', wide(cpu, a)])
+            value = 51
+        elif pc == 0x38954:
+            calls.append(['dismount_store', a])
+        elif pc == 0x38934:
+            calls.append(['format_store', a])
+            value = int(accept)
+        elif pc == 0x39804:
+            cpu.mem_write(a, bytes([b & 255]) * c)
+            value = a
+        elif pc in (0x24D24, 0x24F74):
+            calls.append(['branch', hex(pc)])
+            cpu.emu_stop()
+            return
+        elif pc not in (0x1B89C, 0x38944, 0x1103C):
+            return
+        result(cpu, value)
+
+    cpu.hook_add(UC_HOOK_CODE, hook)
+    cpu.emu_start(0x24C94, 0, count=100)
+    assert calls == [['open_store', 'DSK1:'], ['dismount_store', 51], ['format_store', 51],
+                     ['branch', '0x24d24' if accept else '0x24f74']], calls
+    return calls
 
 
 def component_dispatch(header_ok):
@@ -342,6 +490,32 @@ report = {'stock_install_crc': stock_crc, 'changed_install_crc': corrupt_crc,
                   'component_dispatch_with_injected_flags': stages,
                   'write_protection_targets': protection, 'install_flag_createfile': marker,
                   'scope': 'original CRC and ARM branches; storage not attached'}
+report['manifest_crc_native_parent'] = parent_results = {
+    'stock': manifest_crc(manifest, parent=True), 'corrupt': manifest_crc(bytes(changed), parent=True)
+}
+assert [case['reached'] for case in parent_results.values()] == ['0x1f694', '0x217d8']
+bad_format = bytearray(stock_header)
+bad_format[0x20] ^= 1
+report['app_archive_format_gate'] = format_gate = {
+    'format_word': f'{unpack_from("<I", stock_header, 0x20)[0]:#010x}',
+    'stock': app_header_gate(stock_header, check_format=True),
+    'changed': app_header_gate(bytes(bad_format), check_format=True),
+}
+assert (format_gate['stock'], format_gate['changed']) == ('0x17c10', '0x17b10')
+report['app_storage_api_doubles'] = storage = {
+    'format_and_mount': app_storage_case(), 'format_error': app_storage_case(format_error=1),
+    'mount_error': app_storage_case(mount=False), 'special_store': app_storage_case(special_store=True),
+    'protection_clear': app_storage_case(clear_protection=True),
+    'protection_error': app_storage_case(clear_protection=False),
+}
+assert [case['result'] for case in storage.values()] == [1, 0, 0, 1, 1, 0]
+assert [row[0] for row in storage['format_error']['calls']][-3:] == [
+    'format_volume_ex', 'close_handle', 'close_handle']
+assert [row[0] for row in storage['special_store']['calls']][3:5] == [
+    'delete_partition', 'create_partition']
+report['separate_store_format_api_doubles'] = {
+    'success': format_store_case(True), 'failure': format_store_case(False)
+}
 if args.candidate:
     from zlib import crc32
 
@@ -357,6 +531,10 @@ if args.candidate:
     assert checksums['stock'] == 'f10d17ac'
     assert checksums['candidate'] == f'{crc32(candidate_payload):08x}'
     assert checksums['damaged_candidate'] != checksums['candidate']
+    report['payload_native_compare_using_stock_reference'] = payload_branches = {
+        name: file_crc_compare(checksums['stock'], checksum) for name, checksum in checksums.items()
+    }
+    assert list(payload_branches.values()) == ['0x1e5e8', '0x1e64c', '0x1e64c']
     actual = app_header_gate(candidate_header)
     assert actual == '0x17c10'
     report['app_header_md5_branches']['candidate'] = actual
