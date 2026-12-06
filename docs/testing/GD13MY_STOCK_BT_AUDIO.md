@@ -35,6 +35,6 @@ BT 음악과 차량 스피커의 안내 음성을 동시에 확보하려면 휴�
 
 64 MHz 가상 USB의 AA USB 모드에서 채널 1–5와 미디어 포커스, WaveOut 큐, PCM 정지·재시작 ACK를 확인했다. 마이크는 열기 상태 0과 닫기 응답까지 확인했다. 이 시험에서 폰은 마이크를 즉시 닫았고 전송된 PCM 샘플은 0바이트였다. 영상 ACK 14개, 터치, 후진 선점·복귀와 순정 메뉴 복원을 확인했다. 결과는 `build/stock-bt-audio-phone-usb64/virtual-phone.json`에 있다.
 
-같은 클록과 저장 보정 이미지의 BT 우선에서는 터치·센서·영상 채널 1–3, 오디오 포커스 상실 응답, WaveOut 큐 없음, 영상 ACK 14개와 터치, 후진 선점·복귀, 순정 메뉴 복원을 확인했다. 최초 벤치 상대가 센서 준비 전에 도착한 영상 포커스를 놓친 순서 문제를 수정해 재시험했다. 최종 두 시험은 순정 UI 프로필과 지정 클라이언트의 상호 TLS를 사용했다. BT 우선 결과는 `build/stock-bt-audio-default-final64/virtual-phone.json`에 있다.
+같은 클록과 저장 보정 이미지의 BT 우선에서는 터치·센서·영상 채널 1–3, 오디오 포커스 상실 응답, WaveOut 큐 없음, 영상 ACK 14개와 후진 선점·복귀, 순정 메뉴 복원을 확인했다. 터치 응답은 도착했으나 `touch_cases_passed=false`였고, 한 번 주입한 탭이 중복으로 보고됐다. 최초 벤치 상대가 센서 준비 전에 도착한 영상 포커스를 놓친 순서 문제를 수정해 재시험했다. 최종 두 시험은 순정 UI 프로필과 지정 클라이언트의 상호 TLS를 사용했다. BT 우선 결과는 `build/stock-bt-audio-default-final64/virtual-phone.json`에 있다.
 
 기존 가상 폰 검사기에 `--ce-build build/stock-bt-audio-ce --stock-ui --usb-clock-mhz 64 --stream-frames 12 --camera --restore-map`과 저장 보정 이미지, 동일한 로컬 클라이언트 신원을 지정한다. BT 우선은 `--audio-route stock-bt --gearhead-startup await`, USB 오디오는 `--audio-route aa-usb --gearhead-startup request --gearhead-av both`를 사용했다. 시험 도구는 필요할 때만 전체 이미지 사본의 DiskA3 설정을 변경한다.

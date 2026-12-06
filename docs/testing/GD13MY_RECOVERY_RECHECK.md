@@ -21,9 +21,10 @@
 | 공식 APP로 PC 사본 복원 | `build/recovery/media/stock-diska.img`의 119개를 공식본과 일치시켰다. 정상 MBR 및 저장 보정이 있는 매체에 APP만 겹쳐서 USB 없이 부팅했다. 기존 가상 내비 시작 보조와 순정 GLES 대역에서 동의, `NAVIMENU`, `CreateShot(24)`, 800×480 순정 화면을 확인했다. |
 | 로더 없음, 순정 외부 USB 실행 | `/emergency`에서 위 오류 후 설치 완료를 표시했다. USB 분리 후 DiskA·순정 로더를 열지 못했다. |
 | 로더 손상, 순정 외부 USB 반복 | 같은 LBA와 코드를 재현했다. 400초에서 종료하여 `upgrade: completed`는 관측하지 않았다. 초기 파티션 기준 APP 상대 영역 323,219섹터가 RAM에서 바뀌었고 지도·설정은 0이었다. |
+| 루트 `/install.a`가 있고 로더가 없는 중단 상태 | 두 번째 외부 복구에서 같은 쓰기 오류와 설치 완료를 기록했다. 최초 로더 누락 시험과 저널 LBA 326,759개가 모두 일치했다. 그중 326,758개는 전체 바이트가 같고 차이는 FAT 디렉터리 생성 시각 한 바이트였다. 이 저널과 같은 장애 사본을 사용해 USB 없이 다시 부팅해도 DiskA 및 순정 로더를 열지 못했다. |
 | 순정 ARM 런처 대역 11종 | 설치 중단, 로더 없음·손상·종속성 없음, 폴더 부재, staged 이동 실패, 보호 복원 실패를 포함했다. 정상 로더 호출과 오류별 Explorer, 강제 입력·이동식 매체가 있는 경우의 임시 AVNRecovery 실행을 구분했다. 실제 정전 및 부트 영역 손상 뒤 독립 복원은 확인해야 한다. |
 
-로컬 증거는 `build/accel-recovery-trial/`의 `recovery.serial.log`, `launcher-repeat.json`, `damaged-repeat.json`, `damaged-repeat/recovery.serial.log`, `restored/{boot,official-app-boot,type-only-boot}/`에 있다. 파일과 원시 저널의 감사에는 `tools/verify_gd13my_oem_recovery.py` 및 `tools/audit_gd13my_recovery_clusters.py`를 사용했다.
+로컬 증거는 `build/accel-recovery-trial/`의 `recovery.serial.log`, `launcher-repeat.json`, `damaged-repeat.json`, `damaged-repeat/recovery.serial.log`, `interrupted-repeat.json`, `interrupted-repeat/{recovery.serial.log,coldboot.json}`, `restored/{boot,official-app-boot,type-only-boot}/`에 있다. 파일과 원시 저널의 감사에는 `tools/verify_gd13my_oem_recovery.py` 및 `tools/audit_gd13my_recovery_clusters.py`를 사용했다.
 
 ## 순정 파일 확인과 중단 조건
 
