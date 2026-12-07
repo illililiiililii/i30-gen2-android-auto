@@ -35,3 +35,20 @@ AOA 1.0은 USB 디버깅을 요구하지 않는다. Google의 Desktop Head Unit�
 휴대폰 설정, ADB 승인, Windows 드라이버를 변경하지 않았다. 재연결 후 첫 확인은 `tools/probe_gd13my_phone.py --inspect 1-2`의 `windows_usb_opened`다. 이어 AOA 재열거와 AAP 버전, 마지막으로 영상 출력을 확인한다. [libusb Windows 드라이버](https://github.com/libusb/libusb/wiki/Windows) · [Microsoft WSL USB 연결](https://learn.microsoft.com/en-us/windows/wsl/connect-usb)
 
 호스트와 기존 에뮬레이터의 회귀 198건 중 195건을 통과했고 3건을 건너뛰었다. 원시 시험 로그는 로컬 build/physical-winusb-generic/regression-final.log에 있다.
+
+## 뷰어 실행 중에만 WinUSB 사용
+
+2026-12-07. 사용자 승인 뒤 PC에 있던 WinUSB 패키지 `oem172.inf`를 선택했다. 해당 패키지와 원래 Samsung 드라이버 `oem196.inf`가 정확히 그 휴대폰 인스턴스에 호환되는지 먼저 읽기 전용으로 확인했다. 드라이버 패키지를 새로 설치하거나 삭제하지 않았다. Windows 관리자 승인은 세션 전환 시 필요하다.
+
+`run_gd13my_phase78.ps1`에 명시적 `-UsbPort`, `-TemporaryWinUsbInstance`, `-TemporaryWinUsbInf`를 함께 주면 뷰어를 연 뒤 관리자 감시 프로세스가 실행된다. 뷰어가 이미 열려 있으면 `watch_gd13my_winusb.ps1`에 `-ViewerProcessId`, `-InstanceId`, `-WinUsbInf`를 준다. 장치 인스턴스에는 장치 관리자의 장치 인스턴스 경로 전체를 사용한다. OEM INF 번호는 이 PC에서 확인한 값이다. 호환 패키지라도 설치된 다른 장치 인스턴스에 일괄 적용하지 않는다.
+
+감시는 드라이버를 바꾸기 전에 `%ProgramData%\GD13MY\PhoneDriverSession`에 복원 상태를 저장한다. 뷰어 프로세스 종료를 감지하면 기존 INF를 복원한다. AOA 모드가 남아 있으면 동일한 일련 식별자, 허브 및 물리 포트가 맞는 경우에만 해당 포트를 한 번 다시 열거한다. 일반 모드가 즉시 돌아오지 않으면 최대 20분간 대기하며, 그동안 같은 포트에 다시 연결되면 기존 드라이버를 복원한다. Windows 재시작이나 감시 프로세스 종료로 대기가 끊기면 호환 폰을 다시 연결하고 `watch_gd13my_winusb.ps1 -Recover`를 실행한다. [Microsoft 장치별 드라이버 적용](https://learn.microsoft.com/en-us/windows/win32/api/newdev/nf-newdev-diinstalldevice) · [USB 포트 재열거](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usbioctl/ni-usbioctl-ioctl_usb_hub_cycle_port)
+
+| 실폰 확인 | 결과 |
+| --- | --- |
+| 뷰어 실행 중 일반 USB 장치 열기 | `oem172.inf`와 WinUSB 서비스 적용을 확인했고 기존 `libusb_open` 실패를 통과 |
+| USB 디버깅 없이 AOA 및 영상 | `18d1:2d00`, AAP 1.7, TLS 1.2 상호 인증 및 첫 영상 프레임. 영상은 폰에서 Android Auto 초기 설정을 확인하라는 안내까지 표시 |
+| 첫 종료 시험 | 뷰어를 닫은 뒤 AOA가 남았다. 확인된 포트를 재열거하자 기존 Samsung 드라이버 복원 |
+| 자동 감시 재시험 | 뷰어 종료로 일치하는 포트의 재열거를 자동 수행했다. 폰이 AOA 모드에 남아 케이블을 다시 연결한 뒤 감시가 `oem196.inf`와 MTP 바인딩을 복원 |
+
+마지막 시험 뒤 뷰어는 닫혔고 `dg_ssudbus`와 `WUDFWpdMtp`가 원래 기능에 연결돼 있다. 폰 파일 열기, USB 디버깅 활성화, WinCE 펌웨어 및 실차 변경은 수행하지 않았다.

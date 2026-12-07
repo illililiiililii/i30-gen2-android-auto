@@ -13,10 +13,18 @@ param(
     [string]$StockProjectionImage,
     [string]$DiskPath,
     [string]$OutputDirectory,
-    [string]$StatePath
+    [string]$StatePath,
+    [ValidatePattern('^USB\\VID_[0-9A-Fa-f]{4}&PID_[0-9A-Fa-f]{4}\\[^\\]+$')][string]$TemporaryWinUsbInstance,
+    [ValidatePattern('^oem\d+\.inf$')][string]$TemporaryWinUsbInf
 )
 
 $ErrorActionPreference = 'Stop'
+$temporaryWinUsb = $TemporaryWinUsbInstance -or $TemporaryWinUsbInf
+if ($temporaryWinUsb -and
+    (!$TemporaryWinUsbInstance -or !$TemporaryWinUsbInf -or $UsbPort -notmatch '^\d+-\d+(\.\d+)*$')) {
+    throw 'A temporary WinUSB session requires an exact device instance, installed OEM INF and explicit USB port.'
+}
+
 $phaseRoot = Split-Path -Parent $PSScriptRoot
 $phaseBuild = Join-Path $phaseRoot 'build\gd13my-native-menu'
 $phasePython = Join-Path $env:LOCALAPPDATA 'i30-phase2-venv\Scripts\python.exe'
@@ -138,8 +146,24 @@ $previousTemp, $previousTmp = $env:TEMP, $env:TMP
 try {
     $env:TEMP = $tempDir
     $env:TMP = $tempDir
-    & $phasePython @viewerArgs
-    $viewerExit = $LASTEXITCODE
+    if ($temporaryWinUsb) {
+        $arguments = foreach ($argument in $viewerArgs) {
+            if ($argument.Contains('"')) { throw 'Unexpected quote in a viewer argument.' }
+            '"' + ($argument -replace '(\\+)$', '$1$1') + '"'
+        }
+        $viewer = Start-Process -FilePath $phasePython -ArgumentList $arguments -PassThru
+        $watch = @{
+            ViewerProcessId = $viewer.Id
+            InstanceId = $TemporaryWinUsbInstance
+            WinUsbInf = $TemporaryWinUsbInf
+        }
+        & (Join-Path $PSScriptRoot 'watch_gd13my_winusb.ps1') @watch
+        $viewer.WaitForExit()
+        $viewerExit = $viewer.ExitCode
+    } else {
+        & $phasePython @viewerArgs
+        $viewerExit = $LASTEXITCODE
+    }
 } finally {
     $env:TEMP, $env:TMP = $previousTemp, $previousTmp
 }

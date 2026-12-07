@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-07 뷰어 실행 중 임시 WinUSB와 복원
+
+새 실폰의 장치 인스턴스에 기존 WinUSB를 적용해 디버깅 없이 AOA 2d00, 상호 TLS와 첫 영상을 확인했다. 뷰어 종료 감시가 일치하는 USB 포트를 재열거하고 원래 드라이버를 다시 연결한다. 폰이 AOA에 남는 경우 케이블 재연결 뒤 자동 복원을 검증했다. 현재 Windows는 원래 Samsung·MTP 드라이버를 사용한다. [실폰 및 복원 검증](docs/testing/GD13MY_WINDOWS_USB_BINDING.md#뷰어-실행-중에만-winusb-사용)
+
 ## 2026-12-07 새 실폰 Windows USB 바인딩
 
 새 폰은 포트 1-2의 04e8:6860으로 열거됐고 캐시 설명자는 읽혔다. 활성 구성 조회 전 libusb_open이 -5를 반환했다. 현재 이 폰은 MTP와 모뎀에 연결돼 WinUSB 경로가 없다. 명시한 포트의 새 제조사 폰을 호스트에서 AOA로 전환하고 등록된 WinUSB 인터페이스를 선택하도록 개선했다. USB 디버깅 없이 시험하려면 PC의 대상 기능에서 USB 제어 전송 경로를 확보해야 한다. WinCE 펌웨어와 폰 설정은 보존했다. [바인딩 비교와 재검증](docs/testing/GD13MY_WINDOWS_USB_BINDING.md)
