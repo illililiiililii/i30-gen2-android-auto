@@ -10,7 +10,40 @@ from pyfatfs.PyFatFS import PyFatBytesIOFS
 
 from build_gd13my_app_archive import ARCHIVE_NAMES, stock_members
 from verify_gd13my_oem_media import (DISK_START_LBA, disk_partition_ranges, installer_stage_passed,
-                                     read_recovery_journal, read_update_journal)
+                                     iter_recovery_journal, read_recovery_journal, read_update_journal)
+
+
+def audit_geometry(source, journals):
+    """Measure successive DiskA layouts using only sectors recorded by the bench."""
+    media_sectors = source.stat().st_size // 512
+    with source.open('rb') as stream:
+        mbr = stream.read(512)
+    stages = []
+    for path in journals:
+        records = iter_recovery_journal(path, mbr, media_sectors)
+        _, recovered = next(records)
+        old_start, old_count = unpack_from('<II', mbr, 454)
+        mbr = recovered
+        start, count = unpack_from('<II', mbr, 454)
+        boot = None
+        sectors = 1
+        for lba, data in records:
+            if lba == DISK_START_LBA + start:
+                boot = data
+            sectors += 1
+        if boot is None or boot[510:] != b'\x55\xaa' or unpack_from('<H', boot, 11)[0] != 512:
+            raise ValueError('The journal does not include a valid DiskA boot sector')
+        total = unpack_from('<H', boot, 19)[0] or unpack_from('<I', boot, 32)[0]
+        if total != count:
+            raise ValueError('The journal MBR and DiskA boot sector disagree')
+        label_offset = 54 if unpack_from('<H', boot, 22)[0] else 82
+        stages.append({'journal': path.name, 'old_start': old_start, 'start': start,
+                       'old_sectors': old_count, 'sectors': count, 'bpb_sectors': total,
+                       'partition_bytes_lost': (old_count - count) * 512, 'journal_sectors': sectors,
+                       'sectors_per_cluster': boot[13], 'fat_copies': boot[16],
+                       'bpb_label': boot[label_offset:label_offset + 8].decode('ascii').strip()})
+    return {'audit_scope': 'partition geometry', 'stages': stages,
+            'total_partition_bytes_lost': sum(item['partition_bytes_lost'] for item in stages)}
 
 
 def audit(source, journal_path, stock, updates=()):
@@ -72,11 +105,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('media', type=Path)
     parser.add_argument('journal', type=Path)
-    parser.add_argument('report', type=Path, help='OEM bench JSON from the same recovery run')
-    parser.add_argument('--stock', type=Path, required=True, help='Official GD13MY APP directory')
+    parser.add_argument('report', type=Path, nargs='?', help='OEM bench JSON from the same recovery run')
+    parser.add_argument('--stock', type=Path, help='Official GD13MY APP directory')
+    parser.add_argument('--geometry-only', action='store_true', help='Audit MBR and BPB without reading APP contents')
+    parser.add_argument('--next-recovery', type=Path, action='append', default=[],
+                        help='Additional emergency journals in the order they were applied')
     parser.add_argument('--update-journal', type=Path, action='append', default=[],
                         help='Replay later normal-update journals in order and give the final apply report')
     args = parser.parse_args()
+    if args.geometry_only:
+        if args.report or args.stock or args.update_journal:
+            parser.error('--geometry-only accepts recovery journals only')
+        print(json.dumps(audit_geometry(args.media, (args.journal, *args.next_recovery)), indent=2))
+        return
+    if args.report is None or args.stock is None or args.next_recovery:
+        parser.error('APP audit requires an OEM report and --stock')
     report = json.loads(args.report.read_bytes())
     if not report.get('usb_storage') or not installer_stage_passed('applied', report):
         raise ValueError('Expected the matching OEM apply report with successful installer completion')

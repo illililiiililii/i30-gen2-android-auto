@@ -209,11 +209,13 @@ class AppPartitionOverlay:
 class WindowedRun(KernelRun):
     projection = None
     gnss = None
+    bluetooth = None
 
     def __init__(self, image, card, messages, pointer, menu_button, closing, output, *, omap_public_rom=None,
                  display_mode=3, assist_navi_start=False, assist_touch_calibration=False, phone_port=None,
                  controls=None, projection=None, auto_calibrate=False, boot_trace=False, usb_clock_units=None,
-                 live_png=False, musb=None, micom_version=None, rtc=None, virtual_gps=False):
+                 live_png=False, musb=None, micom_version=None, rtc=None, virtual_gps=False,
+                 virtual_bluetooth=False):
         self.touch = TouchController()
         self.gps_uart = None
         if virtual_gps:
@@ -222,10 +224,14 @@ class WindowedRun(KernelRun):
 
             self.gnss = VirtualGnss()
             self.gps_uart = OmapUart()
+        if virtual_bluetooth:
+            from gd13my_bluetooth import VirtualParrot
+
+            self.bluetooth = VirtualParrot()
         super().__init__(image, 'gd13my', 'boot', guest_exceptions=True, virtual_timer=True,
                          card=card, display=True, timer_irq=True, boot_trace=boot_trace, touch=self.touch,
                          omap_public_rom=omap_public_rom, musb=phone_port.controller if phone_port else musb,
-                         rtc=rtc, uart2=self.gps_uart)
+                         rtc=rtc, uart2=self.gps_uart, bluetooth=self.bluetooth)
         self.phone_port = phone_port
         self.usb_clock_units = usb_clock_units
         self.projection = projection
@@ -306,6 +312,11 @@ class WindowedRun(KernelRun):
                 self.gnss.update(self.gps_uart, enabled, fix)
                 label = '연결' if enabled else '분리'
                 self.messages.put(('menu', f'가상 GPS {label} · COM2'))
+            elif name == 'bluetooth' and self.bluetooth is not None:
+                self.bluetooth.configure(pressed)
+                self.messages.put(('bluetooth', self.bluetooth.state))
+            elif name == 'beep':
+                self.micom.set_beep_enabled(pressed)
             elif name == 'reverse':
                 self.micom.report_rear_view(pressed)
                 mode = '후진 활성' if pressed else '후진 해제'
@@ -471,6 +482,11 @@ class WindowedRun(KernelRun):
             self.dma.service_playback(ticks)
         if self.gnss is not None:
             self.gnss.service(self.gps_uart, ticks, TIMER_HZ)
+        if self.bluetooth is not None:
+            previous = self.bluetooth.state
+            self.bluetooth.service(ticks, TIMER_HZ)
+            if previous != self.bluetooth.state:
+                self.messages.put(('bluetooth', self.bluetooth.state))
         if self.touch.pending is None and ticks >= self.next_touch_tick:
             try:
                 sample = self.pointer.get_nowait()
@@ -652,7 +668,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
          state_path=None, usb_on_test=False, projection=None, auto_calibrate=False,
          boot_trace=False, show_map_preview=False, host_utc_offset=None, boot_clock_units=None, usb_clock_units=None,
          live_png=False, sample_performance=False, guest_audio_settings=None, host_filetime=False,
-         host_gl_backend=None, guest_rtc=False, virtual_gps=False):
+         host_gl_backend=None, guest_rtc=False, virtual_gps=False, virtual_bluetooth=False):
     phone_port = None
     try:
         if boot_clock_units is not None:
@@ -699,7 +715,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                                   assist_touch_calibration=assist_touch_calibration, phone_port=phone_port,
                                   controls=panel, projection=projection, auto_calibrate=auto_calibrate,
                                   boot_trace=boot_trace, usb_clock_units=usb_clock_units, live_png=live_png,
-                                  rtc=rtc, virtual_gps=virtual_gps)
+                                  rtc=rtc, virtual_gps=virtual_gps, virtual_bluetooth=virtual_bluetooth)
                 if host_filetime:
                     from gd13my_guest_clock import install_test_filetime
 
@@ -759,6 +775,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                 if renderer is not None:
                     report['stock_map'] = renderer.map_report()
                 report['virtual_micom_requests'] = list(run.micom.exchanges)
+                report['virtual_micom_beep'] = {'enabled': run.micom.beep_enabled,
+                                               'requests': run.micom.beep_requests}
                 if rtc is not None:
                     report['guest_rtc'] = {'reads': rtc.read_count, 'writes': rtc.write_count, 'offset': rtc.offset}
                     if rtc_path is not None and report['stop'] != 'guest_error':
@@ -769,6 +787,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                     report['virtual_gps'] = {'nmea_sentences': run.gnss.transmitted, 'enabled': run.gnss.enabled,
                                              'guest_tx_first_bytes': run.gps_uart.output[:64].hex(),
                                              'rx_pending_bytes': len(run.gps_uart.input)}
+                if run.bluetooth is not None:
+                    report['virtual_bluetooth'] = run.bluetooth.status()
                 report['media']['overlay_sectors'] = len(card.overlay)
                 if restored is not None:
                     report['media']['restored_diska_sectors'] = restored
@@ -799,6 +819,8 @@ def main():
                         help='Supply current host UTC through the WinCE FILETIME API for emulator tests')
     parser.add_argument('--guest-rtc', action='store_true', help='Attach the virtual Epson calendar on WinCE I2C2')
     parser.add_argument('--virtual-gps', action='store_true', help='Attach the editable virtual NMEA receiver on COM2')
+    parser.add_argument('--virtual-bluetooth', action='store_true',
+                        help='Attach the virtual COM4 Bluetooth control link without a host radio')
     parser.add_argument('--save-state', type=Path, help='Keep guest DiskA and DiskA3 writes in a separate state database')
     parser.add_argument('--live-png', action='store_true', help='Write each changed LCD frame as a diagnostic PNG')
     parser.add_argument('--usb-port', metavar='BUS-PORT|auto',
@@ -977,6 +999,8 @@ def main():
         displayed_frame = picture = stock_frame = projected_frame = pressed = None
         reverse.set(False)
         rear_control.configure(state='disabled')
+        beep_control.configure(state='disabled')
+        beep_enabled.set(True)
         guest_visible = navigation_ready = idle = False
         power_error = None
         perf_wall, perf_cpu = monotonic(), process_time()
@@ -1013,7 +1037,8 @@ def main():
                   args.save_state, args.usb_on_test, projection, args.auto_calibrate, args.boot_trace,
                   args.show_map_preview, args.host_utc_offset, int(clock_units), usb_clock_units, args.live_png),
             kwargs={'guest_audio_settings': guest_audio_settings, 'host_filetime': args.host_filetime,
-                    'host_gl_backend': host_gl_backend, 'guest_rtc': args.guest_rtc, 'virtual_gps': args.virtual_gps},
+                    'host_gl_backend': host_gl_backend, 'guest_rtc': args.guest_rtc, 'virtual_gps': args.virtual_gps,
+                    'virtual_bluetooth': args.virtual_bluetooth},
             daemon=True,
         )
         ignition_on.configure(state='disabled')
@@ -1021,6 +1046,9 @@ def main():
         menu_control.configure(state='normal')
         if args.virtual_gps:
             change_gps(during_boot=True)
+        if args.virtual_bluetooth:
+            bluetooth_connected.set(True)
+            bluetooth_status.set('순정 초기화 대기 · 호스트 연동 없음')
         worker.start()
 
     def power_off():
@@ -1076,6 +1104,7 @@ def main():
             elif kind == 'navigation_ready':
                 navigation_ready = True
                 rear_control.configure(state='normal')
+                beep_control.configure(state='normal')
                 if not menu_button.is_set():
                     input_status.set('내비 로딩 완료 · F2로 메뉴 열기')
             elif kind == 'menu':
@@ -1090,6 +1119,10 @@ def main():
                 gl_status.set(f'호스트 OpenGL · {label} · {renderer}')
             elif kind == 'projection':
                 projection_status.set(payload)
+            elif kind == 'bluetooth':
+                labels = {'waiting for guest reset': '순정 초기화 대기', 'disconnected': '분리됨',
+                          'UART ready': 'UART 기동 완료', 'startup overrun': 'UART 기동 오류'}
+                bluetooth_status.set(f'{labels.get(payload, payload)} · 호스트 연동 없음')
             elif kind == 'idle':
                 idle = True
             elif kind == 'resumed':
@@ -1195,6 +1228,15 @@ def main():
         if guest_visible and worker.is_alive() and not power_stopping:
             panel.put(button)
 
+    if args.virtual_bluetooth:
+        bluetooth_bar = tk.Frame(root)
+        bluetooth_bar.pack(fill='x', padx=8, pady=4)
+        bluetooth_connected = tk.BooleanVar(value=True)
+        bluetooth_status = tk.StringVar()
+        tk.Checkbutton(bluetooth_bar, text='가상 Bluetooth · COM4', variable=bluetooth_connected,
+                       command=lambda: queue_panel(('bluetooth', bluetooth_connected.get()))).pack(side='left')
+        tk.Label(bluetooth_bar, textvariable=bluetooth_status).pack(side='left', padx=8)
+
     if args.virtual_gps:
         from gd13my_gnss import GnssFix
 
@@ -1274,6 +1316,10 @@ def main():
     rear_control = tk.Checkbutton(sources, text='후진 신호 (가상)', variable=reverse, command=set_reverse,
                                   state='disabled')
     rear_control.pack(side='left', padx=6)
+    beep_enabled = tk.BooleanVar(value=True)
+    beep_control = tk.Checkbutton(sources, text='가상 MICOM 버튼음 요청', variable=beep_enabled,
+                                  command=lambda: queue_panel(('beep', beep_enabled.get())), state='disabled')
+    beep_control.pack(side='left', padx=6)
 
     menu_control = tk.Button(controls, text='내비 메뉴 (F2)', command=open_navigation_menu)
     menu_control.pack(side='right', padx=8)

@@ -14,8 +14,9 @@ from gd13my_display import (CONFIG, CONTROL, DISPC, GFX_ATTRIBUTES, GFX_BA0, GFX
                             GFX_PIXEL_INC, GFX_ROW_INC, GFX_SIZE, LcdDisplay, TRANS_COLOR, VID1_REGISTERS,
                             uyvy_rgb_software)
 from gd13my_block_clock import install_block_clock
+from gd13my_bluetooth import VirtualParrot
 from gd13my_gnss import GnssFix, VirtualGnss, nmea
-from gd13my_mmio import (ClockManager, DebugUart, EmptyI2c, GpTimer, MicomCdp, OmapIntc, OmapSdMa, OmapUart,
+from gd13my_mmio import (ClockManager, DebugUart, EmptyI2c, GpTimer, MicomCdp, OmapIntc, OmapSdMa, OmapUart, QuartUart,
                          I2cBus, PowerRegisters, ReadOnlyHsMmc, SdMaIrq, SyncTimer, TouchController, boot_devices)
 from gd13my_musb import HostMusb, UsbTransferError, UsbTransferPending
 from gd13my_rtc import EpsonRtc
@@ -311,6 +312,54 @@ class HostMusbTests(unittest.TestCase):
 
 
 class Gd13myPeripheralTests(unittest.TestCase):
+    def test_quart_word_registers_and_dlab_do_not_alias_uart_fifo_or_interrupt_enable(self):
+        quart = QuartUart()
+        quart.write(2, 2, 0x100)
+        quart.write(6, 1, 0x83)
+        quart.write(0, 1, 120)
+        quart.write(2, 1, 1)
+        self.assertEqual((quart.read(0, 1), quart.read(2, 1), quart.read(2, 2)), (120, 1, 0x100))
+        quart.write(6, 1, 0xbf)
+        quart.write(4, 1, 0x10)
+        quart.write(6, 1, 3)
+        quart.write(4, 1, 0x47)
+        self.assertEqual(quart.read(4, 1), 0xc1)
+        self.assertEqual(quart.read(0x0a, 1), 0x60)
+        quart.write(6, 1, 0xbf)
+        self.assertEqual(quart.read(4, 1), 0x10)
+
+    def test_virtual_bluetooth_waits_for_gpio_reset_then_routes_fifo_irq(self):
+        bt = VirtualParrot()
+        board = boot_devices(DebugUart(), timer_irq=True, bluetooth=bt)
+        quart, gpio1, gpio3 = (board[addr][1] for addr in (0x18000000, 0x48310000, 0x49052000))
+        gpio1.write(0x48, 4, bt.IRQ_PIN)
+        gpio1.write(0x64, 4, bt.IRQ_PIN)
+        quart.write(2, 1, 1)
+        quart.write(4, 1, 0x47)
+        bt.service(2000, 1000)
+        self.assertFalse(gpio1.irq_pending())
+        gpio3.write(0x90, 4, bt.RESET_PIN)
+        gpio3.write(0x94, 4, bt.RESET_PIN)
+        bt.service(2000, 1000)
+        bt.service(2249, 1000)
+        self.assertFalse(gpio1.irq_pending())
+        bt.service(2250, 1000)
+        self.assertTrue(gpio1.irq_pending())
+        self.assertEqual(quart.read(4, 1), 0xcc)
+        self.assertEqual(bytes(quart.read(0, 1) for _ in bt.STARTUP), bt.STARTUP)
+        gpio1.write(0x18, 4, bt.IRQ_PIN)
+        self.assertFalse(gpio1.irq_pending())
+        for byte in b'AT\r':
+            quart.write(0, 1, byte)
+        self.assertEqual(bytes(quart.read(0, 1) for _ in range(6)), b'\r\nOK\r\n')
+        for byte in b'AT*PFAKE=1234\r':
+            quart.write(0, 1, byte)
+        self.assertFalse(quart.rx)
+        self.assertEqual(bt.status()['at_commands'], {'AT': 1, '*PFAKE': 1})
+        bt.configure(False)
+        self.assertEqual(quart.read(0x0c, 1), 0)
+        self.assertEqual(bt.state, 'disconnected')
+
     def test_micom_delivers_validated_startup_frames_through_uart(self):
         uart = OmapUart()
         micom = MicomCdp(uart)
@@ -329,6 +378,20 @@ class Gd13myPeripheralTests(unittest.TestCase):
             data.append(uart.read(0, 1))
         self.assertEqual(data, bytes.fromhex('16 00 06 06 16 00 e0 02 12 00 f0 16 01 e0 01 13 f3'))
         self.assertEqual(list(micom.exchanges), ['e0 01 03'])
+
+    def test_micom_reports_native_audio_options_and_counts_guest_beep(self):
+        uart = OmapUart()
+        micom = MicomCdp(uart)
+        for value in bytes.fromhex('16 00 d0 01 49 98'):
+            micom.receive(value)
+        data = bytes(uart.input)
+        self.assertEqual(data[4:12], bytes.fromhex('16 00 d0 0d 59 08 00 02'))
+        self.assertEqual(len(data), 22)
+        for value in bytes.fromhex('16 02 d0 02 e1 01 30'):
+            micom.receive(value)
+        self.assertEqual(micom.beep_requests, 1)
+        micom.set_beep_enabled(False)
+        self.assertFalse(micom.beep_enabled)
 
     def test_micom_reports_navigation_knob_level_when_the_guest_requests_it(self):
         uart = OmapUart()

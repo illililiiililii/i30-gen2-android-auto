@@ -308,9 +308,8 @@ def installer_stage_passed(stage, report):
             and trace.get('marker_delete_return', {}).get('r0') == '0x1')
 
 
-def read_partition_journal(path, first, last):
-    """Load a sorted RAM journal limited to one existing MBR partition."""
-    sectors = {}
+def iter_partition_journal(path, first, last):
+    """Read a sorted RAM journal limited to one existing MBR partition."""
     previous = first - 1
     with path.open('rb') as source:
         for record in iter(lambda: source.read(516), b''):
@@ -319,28 +318,37 @@ def read_partition_journal(path, first, last):
             lba, = unpack_from('<I', record)
             if not previous < lba <= last:
                 raise ValueError('RAM journal sector is duplicated, unordered or outside its allowed range')
-            sectors[lba] = record[4:]
+            yield lba, record[4:]
             previous = lba
-    return sectors
+
+
+def read_partition_journal(path, first, last):
+    return dict(iter_partition_journal(path, first, last))
 
 
 def read_recovery_journal(path, mbr, media_sectors):
     """Read a recovery journal limited to the MBR entry and original DiskA."""
+    return dict(iter_recovery_journal(path, mbr, media_sectors))
+
+
+def iter_recovery_journal(path, mbr, media_sectors):
     if len(mbr) != 512 or mbr[510:] != b'\x55\xaa':
         raise ValueError('Invalid recovery source MBR')
     start, count = unpack_from('<II', mbr, 454)
     if not (0 < start <= start + count - 1 < media_sectors):
         raise ValueError('The recovery source requires a valid DiskA partition')
-    seeds = read_partition_journal(path, DISK_START_LBA, DISK_START_LBA + start + count - 1)
-    recovered = seeds.get(DISK_START_LBA, b'')
-    if recovered[:446] != mbr[:446] or recovered[462:] != mbr[462:]:
+    entries = iter_partition_journal(path, DISK_START_LBA, DISK_START_LBA + start + count - 1)
+    first, recovered = next(entries, (None, b''))
+    if first != DISK_START_LBA or recovered[:446] != mbr[:446] or recovered[462:] != mbr[462:]:
         raise ValueError('The recovery journal must preserve the rest of the MBR')
     new_start, new_count = unpack_from('<II', recovered, 454)
     if not (start <= new_start <= new_start + new_count - 1 < start + count):
         raise ValueError('Recovered DiskA is outside the original partition')
-    if any(DISK_START_LBA < sector < DISK_START_LBA + start for sector in seeds):
-        raise ValueError('The recovery journal contains a write outside DiskA')
-    return seeds
+    yield first, recovered
+    for sector, data in entries:
+        if sector < DISK_START_LBA + start:
+            raise ValueError('The recovery journal contains a write outside DiskA')
+        yield sector, data
 
 
 def read_update_journal(path, partitions):

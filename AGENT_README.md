@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-08 COM4·버튼음과 통합 안정화
+
+순정 COM4의 UART 레지스터와 GPIO28 인터럽트, GPIO92 리셋을 모델링했다. .061 WinCE에서 기동 알림 아홉 바이트를 읽고 Bluetooth 정상 기동 분기에 들어갔으며 폰 메뉴 초기화 완료는 계속 조사한다. 가상 MICOM의 `D0 59` 상태 응답으로 순정 버튼음 설정과 `D0 E1 01` 요청을 확인했다. 저장된 TFAT16 저널 두 개에서 각 512바이트의 파티션 감소를 재검사했다. 실기 설치는 HOLD다. [근거, 한계와 재현](docs/testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
+
 ## 2026-12-08 PC 하드웨어·순정 오디오 후속
 
 .061 `SAFPlayer.exe`가 순정 안내 ADPCM을 PCM으로 만든 뒤 WaveOut에서 승인하는 것을 추적했다. 안내는 McBSP2 `0x49022008`, 기존 AA/미디어는 McBSP1 `0x48074008`을 사용한다. 두 전송을 독립 진행하도록 수정하고 순정 가상주행에서 DMA 완료 355회, 호스트 비무음 PCM 블록 813개와 WAV를 확인했다. I2C2 Epson RTC의 순정 읽기, Intel UHD WGL과 호스트 투사의 D3D11VA·DXVA2도 확인했다. 가상 COM2 NMEA는 유효한 순정 GPS fix까지 확인되지 않았다. 실기 설치는 HOLD다. [시험 결과와 재현 조건](docs/testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)

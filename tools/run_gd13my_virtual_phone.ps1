@@ -5,10 +5,17 @@ param(
     [switch]$OwnedWindow,
     [switch]$Stress,
     [switch]$PlanOnly,
+    [ValidateRange(120, 10800)][int]$SoakSeconds = 10800,
+    [ValidateRange(2, 12)][int]$Cycles = 6,
+    [ValidateSet('software', 'neon', 'directdraw', 'dsp')][string]$Acceleration,
     [ValidateRange(1, 1800)][int]$Seconds = 230
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $Stress -and ($PSBoundParameters.ContainsKey('SoakSeconds') -or
+        $PSBoundParameters.ContainsKey('Cycles') -or $Acceleration)) {
+    throw 'SoakSeconds, Cycles and Acceleration require -Stress.'
+}
 $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root 'build\gd13my-ce-video-focus'
 $image = 'gd13my-aa-ce-video-short-read.img'
@@ -41,7 +48,7 @@ if (-not $OutputDirectory) {
 $runSeconds = $Seconds
 if ($Stress) {
     $disk = Join-Path $root 'build\recovery\media\gd13my-media-v2.img'
-    $runSeconds = 11400
+    $runSeconds = $SoakSeconds + 600
 }
 
 $verifyArgs = @(
@@ -68,8 +75,18 @@ if ($Stress) {
     if ($volume.AvailableFreeSpace -lt $required) { throw "Insufficient space for the stress run on $($volume.Name)" }
     $verifyArgs += @('--ce-build', $ceBuild, '--native-menu', $stockNavi, '--calibrate', '--stock-ui',
                      '--auto-preferences', 'off', '--gearhead-startup', 'request', '--gearhead-av', 'both',
-                     '--audio-route', 'aa-usb', '--stream-frames', '12', '--cycles', '6', '--soak-seconds', '10800',
+                     '--audio-route', 'aa-usb', '--stream-frames', '12', '--cycles', $Cycles,
+                     '--soak-seconds', $SoakSeconds,
                      '--camera', '--restore-map', '--field-log', '--host-filetime', '--min-free-gib', '8')
+    if ($Acceleration) { $verifyArgs += @('--acceleration', $Acceleration) }
+    if ($Acceleration -eq 'directdraw') {
+        $provider = Join-Path $root 'build\gd13my-ddraw-key-provider'
+        foreach ($file in @('abi.json', 'i30ddraw.dll')) {
+            $path = Join-Path $provider $file
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing DirectDraw input $path" }
+        }
+        $verifyArgs += @('--ce-ddraw-provider', $provider)
+    }
 }
 if ($PlanOnly) {
     [pscustomobject]@{ Python = $python; Arguments = $verifyArgs; OutputDirectory = $OutputDirectory } |
@@ -78,7 +95,7 @@ if ($PlanOnly) {
 }
 if ($Stress) {
     $active = Get-CimInstance Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe'" |
-        Where-Object { $_.CommandLine -match '(view_gd13my|emulate_gd13my|verify_gd13my_(virtual_phone|oem_media))\.py' }
+        Where-Object { $_.CommandLine -match '(view_gd13my|emulate_gd13my|quart_\w*probe|verify_gd13my_(virtual_phone|oem_media))\.py' }
     if ($active) { throw 'Close the active GD13MY WinCE guest before starting the stress run.' }
 }
 $priorPythonPath = $env:PYTHONPATH

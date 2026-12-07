@@ -160,6 +160,8 @@ class MicomCdp:
         if version is not None and len(version) != 32:
             raise ValueError('CDP MICOM version field must contain 32 bytes')
         self.uart = uart
+        self.beep_enabled = True
+        self.beep_requests = 0
         self.display_mode = display_mode
         self.version = version
         self.buffer = bytearray()
@@ -207,6 +209,13 @@ class MicomCdp:
         self.reply(bytes((0xd0, 2, 0xd1, self.navigation_volume)))
         return self.navigation_volume
 
+    def set_beep_enabled(self, enabled):
+        self.beep_enabled = enabled
+        # Stock MICOM V850 0x59d66 serializes thirteen bytes for audio options.
+        # .061 uComH_New 0x16824 tests bit 1 of the third argument.
+        options = bytes((min(15, self.navigation_volume), 0, 2 if enabled else 0))
+        self.reply(b'\xd0\x0d\x59' + options + bytes(7) + b'\x01\x00')
+
     def receive(self, value):
         if not self.buffer and value != 0x16:
             return
@@ -239,6 +248,10 @@ class MicomCdp:
             self.reply(b'\xe0\x21\x92' + self.version)
         elif request == b'\xd0\x01\xc2':  # GDdNavi::SendGetVolume.
             self.reply(bytes((0xd0, 2, 0xd2, self.navigation_volume)))
+        elif request == b'\xd0\x01\x49':
+            self.set_beep_enabled(self.beep_enabled)
+        elif request == b'\xd0\x02\xe1\x01':
+            self.beep_requests += 1
         elif len(request) == 5 and request[:3] == b'\xd0\x03\xc1' and request[4] == 1:
             self.set_navigation_volume(request[3])
 
@@ -252,6 +265,125 @@ class ExternalUart(DebugUart):
     def write(self, offset, size, value):
         if offset < 16 and offset % 2 == 0:
             super().write(offset * 2, size, value)
+
+
+class QuartUart(RegisterBank):
+    """COM4's stride-two UART and the separately accessed FPGA word registers."""
+
+    DATA, IER, IIR_FCR, LCR, MCR, LSR, MSR, SCR = range(0, 16, 2)
+    RX_CAPACITY = 64
+
+    def __init__(self):
+        super().__init__()
+        self.rx = deque()
+        self.divisor_low = self.divisor_high = 0
+        self.lcr = self.ier = self.efr = self.fcr = self.mcr = self.scratch = 0
+        self.tx_interrupt = False
+        self.overrun = False
+        self.read_bytes = self.written_bytes = self.dropped_bytes = 0
+        self.peer = None
+        self.irq_changed = None
+
+    def receive(self, data):
+        available = (self.RX_CAPACITY if self.fcr & 1 else 1) - len(self.rx)
+        accepted = max(0, min(len(data), available))
+        self.rx.extend(data[:accepted])
+        if accepted < len(data):
+            self.overrun = True
+            self.dropped_bytes += len(data) - accepted
+        self.update_irq()
+        return accepted
+
+    def interrupt_id(self):
+        if self.overrun and self.ier & 4:
+            return 6
+        if self.rx and self.ier & 1:
+            # A partial FIFO is presented as a receive timeout until baud timing is modeled.
+            trigger = (1, 16, 32, 56)[self.fcr >> 6] if self.fcr & 1 else 1
+            return 4 if len(self.rx) >= trigger else 0x0c
+        if self.tx_interrupt and self.ier & 2:
+            return 2
+        return 1
+
+    def irq_pending(self):
+        return self.interrupt_id() != 1
+
+    def update_irq(self):
+        if self.irq_changed is not None:
+            self.irq_changed(self.irq_pending())
+
+    def read(self, offset, size):
+        value = self.read_register(offset, size)
+        self.update_irq()
+        return value
+
+    def read_register(self, offset, size):
+        if size != 1 or offset >= 16 or offset % 2:
+            return super().read(offset, size)
+        if offset == self.DATA:
+            if self.lcr & 0x80:
+                return self.divisor_low
+            if self.rx:
+                self.read_bytes += 1
+                return self.rx.popleft()
+            return 0
+        if offset == self.IER:
+            return self.divisor_high if self.lcr & 0x80 else self.ier
+        if offset == self.IIR_FCR:
+            if self.lcr == 0xbf:
+                return self.efr
+            interrupt = self.interrupt_id()
+            if interrupt == 2:
+                self.tx_interrupt = False
+            return interrupt | (0xc0 if self.fcr & 1 else 0)
+        if offset == self.LCR:
+            return self.lcr
+        if offset == self.MCR:
+            return self.mcr
+        if offset == self.LSR:
+            status = 0x60 | (1 if self.rx else 0) | (2 if self.overrun else 0)
+            self.overrun = False
+            return status
+        if offset == self.MSR:
+            return 0x10 if self.peer is not None else 0  # CTS for an attached endpoint.
+        return self.scratch
+
+    def write(self, offset, size, value):
+        self.write_register(offset, size, value)
+        self.update_irq()
+
+    def write_register(self, offset, size, value):
+        if size != 1 or offset >= 16 or offset % 2:
+            super().write(offset, size, value)
+        elif offset == self.DATA:
+            if self.lcr & 0x80:
+                self.divisor_low = value
+            else:
+                self.written_bytes += 1
+                self.tx_interrupt = True
+                if self.peer is not None:
+                    self.peer(value)
+        elif offset == self.IER:
+            if self.lcr & 0x80:
+                self.divisor_high = value
+            else:
+                if value & 2 and not self.ier & 2:
+                    self.tx_interrupt = True
+                self.ier = value
+        elif offset == self.IIR_FCR:
+            if self.lcr == 0xbf:
+                self.efr = value
+            else:
+                if value & 2 or (value ^ self.fcr) & 1:
+                    self.rx.clear()
+                    self.overrun = False
+                self.fcr = value & ~6
+        elif offset == self.LCR:
+            self.lcr = value
+        elif offset == self.MCR:
+            self.mcr = value
+        elif offset == self.SCR:
+            self.scratch = value
 
 
 class PadControl(RegisterBank):
@@ -400,6 +532,7 @@ class OmapGpio(ResetBank):
         super().__init__(reset=0x10, status=0x14)
         self.attached_pins = attached_pins
         self.inputs = 0
+        self.output_changed = None
 
     def set_input(self, pin, high):
         before = self.inputs
@@ -425,6 +558,16 @@ class OmapGpio(ResetBank):
                 offset, value = 0x1c, self.read(0x1c, 4) & ~value
             elif offset == 0x64:
                 offset, value = 0x1c, self.read(0x1c, 4) | value
+            elif self.output_changed is not None and offset in (0x90, 0x94):
+                previous = self.read(0x3c, 4)
+                value = previous & ~value if offset == 0x90 else previous | value
+                offset = 0x3c
+            if offset == 0x3c and self.output_changed is not None:
+                changed = self.read(0x3c, 4) ^ value
+                super().write(offset, size, value)
+                if changed:
+                    self.output_changed(changed, value)
+                return
         super().write(offset, size, value)
 
     def irq_pending(self):
@@ -1073,7 +1216,7 @@ class SyncTimer(RegisterBank):
 
 
 def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, timer_irq=False,
-                 touch=None, dma=None, musb=None, rtc=None, uart2=None):
+                 touch=None, dma=None, musb=None, rtc=None, uart2=None, bluetooth=None):
     timer = GpTimer(timer_clock)
     i2c = {irq: EmptyI2c() for irq in (56, 57, 61)}
     if rtc is not None:
@@ -1081,7 +1224,14 @@ def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, 
     spi = EmptyMcSpi(touch)
     spi2 = EmptyMcSpi()
     uart1 = OmapUart()
+    quart = QuartUart()
     sources = {37: timer, **i2c, 66: spi2, 72: uart1}
+    if bluetooth is not None:
+        # HKLM\Drivers\BuiltIn\Uart4 .061 lists GPIO 28 and GPIO virtual IRQ 156.
+        gpio1 = OmapGpio(1 << 28)
+        gpio3 = OmapGpio(0)
+        sources[29] = gpio1
+        bluetooth.connect_board(quart, gpio1, gpio3)
     if uart2 is not None:
         sources[73] = uart2
     if touch is not None:
@@ -1096,7 +1246,7 @@ def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, 
     intc = OmapIntc(sources) if timer_irq else ResetBank(0x10, 0x14)
     devices = {UART3_BASE: ('UART3', uart), 0x4806a000: ('UART1', uart1), 0x4806c000: ('UART2', uart2 or DebugUart()),
                0x20000000: ('ISP1582', DisconnectedIsp1582()),
-               0x18000000: ('QUART probe', RegisterBank()),
+               0x18000000: ('QUART COM4', quart),
                0x18200000: ('DUART A', ExternalUart()), 0x18400000: ('DUART B', ExternalUart()),
                0x48002000: ('SCM', PadControl()),
                0x48004000: ('CM', ClockManager()), 0x48306000: ('PRM', PowerRegisters()),
@@ -1116,6 +1266,9 @@ def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, 
         devices[base] = (f'I2C{index}', i2c[irq])
     for index, base in enumerate((0x48310000, 0x49050000, 0x49052000, 0x49054000, 0x49056000, 0x49058000), 1):
         devices[base] = (f'GPIO{index}', touch.gpio if touch is not None and index == 4 else RegisterBank())
+    if bluetooth is not None:
+        devices[0x48310000] = ('GPIO1', gpio1)
+        devices[0x49052000] = ('GPIO3', gpio3)
     for index, base in enumerate((0x48074000, 0x49022000, 0x49024000, 0x49026000, 0x48096000), 1):
         devices[base] = (f'McBSP{index} registers', RegisterBank())
     if empty_mmc or card is not None:
