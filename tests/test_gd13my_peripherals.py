@@ -586,6 +586,33 @@ class Gd13myPeripheralTests(unittest.TestCase):
             image.seek(512)
             self.assertEqual(image.read(), bytes(512))
 
+    def test_mcbsp_playback_dma_half_frame_link_and_stop(self):
+        source = 0x81770000
+        dma = OmapSdMa(None, 0, (lambda start, size: source <= start < source + 80, None, None))
+        dma.playback_clock = (44100, 44100)
+        first, following = dma.CHANNEL, dma.CHANNEL + dma.STRIDE
+        dma.write(0x18, 4, 3)
+        for base, address, link in ((first, source, 1), (following, source + 40, 0)):
+            for offset, value in ((4, dma.LINK_ENABLE | link), (8, 0x0e), (0x10, 2), (0x14, 10),
+                                  (0x18, 1), (0x1c, address), (0x20, dma.MCBSP_TX), (0, 0x0400105f)):
+                dma.write(base + offset, 4, value)
+        dma.write(first, 4, dma.read(first, 4) | dma.ENABLE)
+        dma.service_playback(100)
+        dma.service_playback(104)
+        self.assertFalse(SdMaIrq(dma, 0).irq_pending())
+        dma.service_playback(105)
+        self.assertEqual(dma.read(first + 0x0c, 4), 4)
+        self.assertTrue(SdMaIrq(dma, 0).irq_pending())
+        dma.write(0x08, 4, 1)
+        dma.service_playback(110)
+        self.assertEqual(dma.playback_transfers, 1)
+        self.assertFalse(dma.read(first, 4) & dma.ENABLE)
+        self.assertTrue(dma.read(following, 4) & dma.ENABLE)
+        dma.write(following, 4, dma.read(following, 4) & ~dma.ENABLE)
+        dma.service_playback(200)
+        self.assertIsNone(dma.playback)
+        self.assertEqual(dma.playback_transfers, 1)
+
     def test_dispc_preserves_stock_controls_over_video_at_the_graphics_key(self):
         display = LcdDisplay()
         base = 0x84000000

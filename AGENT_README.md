@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-07 WinCE 게스트 오디오
+
+순정 .061 WaveOut 드라이버가 승인한 PCM을 Windows 기본 재생 장치로 연결했다. 뷰어에 PC 음량과 음소거를 추가했고, McBSP 오디오 DMA의 프레임 완료를 가상 OMAP에서 처리한다. 실폰 TLS·TMAP 화면과 초기 PCM 제출을 확인했다. 실기 HOLD다. [오디오 경로 및 시험 기록](docs/testing/GD13MY_GUEST_AUDIO.md)
+
 ## 2026-12-07 뷰어 실행 중 임시 WinUSB와 복원
 
 새 실폰의 장치 인스턴스에 기존 WinUSB를 적용해 디버깅 없이 AOA 2d00, 상호 TLS와 첫 영상을 확인했다. 뷰어 종료 감시가 일치하는 USB 포트를 재열거하고 원래 드라이버를 다시 연결한다. 폰이 AOA에 남는 경우 케이블 재연결 뒤 자동 복원을 검증했다. 현재 Windows는 원래 Samsung·MTP 드라이버를 사용한다. [실폰 및 복원 검증](docs/testing/GD13MY_WINDOWS_USB_BINDING.md#뷰어-실행-중에만-winusb-사용)

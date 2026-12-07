@@ -39,6 +39,7 @@ class Gd13myWindowInputTests(unittest.TestCase):
     def setUp(self):
         self.run = WindowedRun.__new__(WindowedRun)
         self.run._native_clock = None
+        self.run.dma = None
         self.run.menu_button = Event()
         self.run.menu_button.set()
         self.run.menu_sent = None

@@ -1,0 +1,51 @@
+import struct
+import unittest
+
+from gd13my_guest_audio import (GuestAudioOutput, GuestAudioSettings, QUEUE_BYTES,
+                                WODM_CLOSE, WODM_PAUSE, WODM_RESTART, pcm_format)
+from i30_receiver.audio import MUSIC, Pcm, pcm_bytes, samples
+
+
+def format_bytes(rate, channels, bits):
+    align = channels * bits // 8
+    return struct.pack('<HHIIHH', 1, channels, rate, rate * align, align, bits)
+
+
+class GuestAudioTests(unittest.TestCase):
+    def setUp(self):
+        self.settings = GuestAudioSettings(volume=1.0)
+        self.sink = GuestAudioOutput(None, self.settings)
+
+    def test_wave_formats_validate_block_alignment_and_convert_44100(self):
+        fmt, bits = pcm_format(format_bytes(44100, 2, 16))
+        self.assertEqual((fmt, bits), (Pcm(44100, 2), 16))
+        self.assertIsNone(pcm_format(format_bytes(48000, 6, 16)))
+        self.assertIsNone(pcm_format(format_bytes(0, 2, 16)))
+        self.sink.open_stream(1, 0, fmt, bits)
+        self.sink.push(1, pcm_bytes([2000, -3000] * 882))
+        self.assertEqual(samples(self.sink.take_block()).tolist(), [2000, -3000] * 960)
+
+    def test_guest_streams_mix_and_host_mute_drains_audio(self):
+        self.sink.open_stream(1, 0, MUSIC, 16)
+        self.sink.open_stream(2, 1, Pcm(16000, 1), 8)
+        self.sink.push(1, pcm_bytes([1000, -1000] * 960))
+        self.sink.push(2, bytes([132]) * 320)
+        self.assertEqual(samples(self.sink.take_block()).tolist(), [2024, 24] * 960)
+        self.settings.muted = True
+        self.sink.push(1, pcm_bytes([1000, -1000] * 960))
+        self.assertEqual(self.sink.take_block(), bytes(MUSIC.block_bytes()))
+        self.assertIsNone(self.sink.take_block())
+
+    def test_pause_retains_pcm_and_close_drains_bounded_queue(self):
+        self.sink.open_stream(1, 0, MUSIC, 16)
+        self.sink.control(0, 1, WODM_PAUSE, 0)
+        self.sink.push(1, pcm_bytes([10, -10]) * (MUSIC.rate * 3))
+        self.assertEqual(len(self.sink.streams[1].queue), QUEUE_BYTES)
+        self.assertEqual(self.sink.stats['dropped_source_frames'], MUSIC.rate)
+        self.assertIsNone(self.sink.take_block())
+        self.sink.control(0, 1, WODM_RESTART, 0)
+        self.assertEqual(samples(self.sink.take_block())[:2].tolist(), [10, -10])
+        self.sink.control(0, 1, WODM_CLOSE, 0)
+        while self.sink.take_block() is not None:
+            pass
+        self.assertFalse(self.sink.streams)

@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+Windows 뷰어는 순정 .061 드라이버가 승인한 WaveOut PCM을 기본 재생 장치에 출력하며 PC 음량·음소거를 제공한다. [지원 형식과 시험 범위](testing/GD13MY_GUEST_AUDIO.md)
+
 가상 순정 비상 복구에서 `Application` 루트 엔트리를 포함한 상대 LBA 4113 쓰기가 드라이버에서 거부되는 것을 직접 확인했다. USB 장치 모드와 RAPI의 ROM 구성은 확인됐고 포트·권한·복구 가능성은 미확인이다. 별도 APP 125개 후보의 영상 수신 복사와 읽기 기한 진단을 개선해 가상 WinCE 및 순정 APP 검증을 통과했다. 실기 HOLD다. [직접 원인 및 신규 후보](testing/GD13MY_RECOVERY_WRITER_AND_VIDEO.md)
 
 기본 GDI 후보의 영상 수신 예약과 ZLP 처리를 개선해 별도 APP을 만들었다. ARM 동일 첫 프레임에서 살아 있는 할당 요청 합계 최대치가 5,247,508 → 3,166,738바이트였다. [성능과 가상 WinCE 증거](testing/GD13MY_AUTONOMOUS_RECOVERY_RUNTIME.md)

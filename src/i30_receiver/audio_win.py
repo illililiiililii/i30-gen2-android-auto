@@ -28,6 +28,7 @@ class WaveOutCaps(ct.Structure):
 
 
 DONE, IN_QUEUE = 1, 16
+WAVE_MAPPER = 0xffffffff
 
 
 def wave_devices():
@@ -44,7 +45,7 @@ def wave_devices():
 
 class WaveStream:
     def __init__(self, direction, device, fmt=MUSIC):
-        if device < 0 or device > 0xFFFFFFFE:
+        if device < 0 or device > WAVE_MAPPER:
             raise ValueError("Use a device index from audio-devices")
         self.direction = direction
         self.device = device
@@ -102,7 +103,7 @@ class WaveStream:
 
 
 class WavePlayback(WaveStream):
-    def __init__(self, device):
+    def __init__(self, device=WAVE_MAPPER):
         super().__init__('Out', device)
 
     def ready(self):

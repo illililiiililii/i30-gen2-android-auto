@@ -10,6 +10,7 @@ from queue import Empty, SimpleQueue
 from os import fstat
 import re
 import struct
+import sys
 from threading import Event, Thread
 from time import monotonic
 import tkinter as tk
@@ -414,6 +415,8 @@ class WindowedRun(KernelRun):
             cpu.emu_stop()
             return
         ticks = self.clock_ticks()
+        if self.dma is not None and self.dma.playback_clock is not None:
+            self.dma.service_playback(ticks)
         if self.touch.pending is None and ticks >= self.next_touch_tick:
             try:
                 sample = self.pointer.get_nowait()
@@ -594,7 +597,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
          software_gl_app, assist_navi_start, assist_touch_calibration, app_volume, usb_port, libusb, panel,
          state_path=None, usb_on_test=False, projection=None, auto_calibrate=False,
          boot_trace=False, show_map_preview=False, host_utc_offset=None, boot_clock_units=None, usb_clock_units=None,
-         live_png=False, sample_performance=False):
+         live_png=False, sample_performance=False, guest_audio_settings=None):
     phone_port = None
     try:
         if boot_clock_units is not None:
@@ -639,7 +642,25 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
 
                     renderer = GuestGL(run, software_gl_app, preview=show_map_preview)
                     run.stock_renderer = renderer
+                guest_audio = None
                 try:
+                    if guest_audio_settings is not None:
+                        from gd13my_guest_audio import GuestAudioOutput, GuestWaveTap
+                        from i30_receiver.audio_win import WavePlayback
+
+                        candidate = GuestAudioOutput(WavePlayback(), guest_audio_settings,
+                                                     output.with_suffix('.guest-audio.json'),
+                                                     lambda status: messages.put(('guest_audio', status)))
+                        try:
+                            GuestWaveTap(run, candidate)
+                        except (OSError, ValueError) as error:
+                            messages.put(('guest_audio', f'게스트 오디오 사용 불가 · {error}'))
+                        else:
+                            if run.dma is not None:
+                                run.dma.playback_clock = (TIMER_HZ, 44100)
+                                candidate.dma = run.dma
+                            candidate.start()
+                            guest_audio = candidate
                     report = run.run_window(seconds)
                 finally:
                     try:
@@ -647,8 +668,12 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                             port, phone_port = phone_port, None
                             port.shutdown()
                     finally:
-                        if renderer is not None:
-                            renderer.close()
+                        try:
+                            if guest_audio is not None:
+                                guest_audio.close()
+                        finally:
+                            if renderer is not None:
+                                renderer.close()
                 report['touch'] = {'samples': run.touch.consumed, 'last_reply': hex(run.touch.last_reply),
                                    'commands': {hex(word): count for word, count in run.touch.commands.items()}}
                 report['wall_seconds_from_guest_init'] = run.boot_timings
@@ -700,6 +725,7 @@ def main():
     parser.add_argument('--projection-cert', type=Path, help='Enrolled receiver client certificate')
     parser.add_argument('--projection-key', type=Path, help='Enrolled receiver client key')
     parser.add_argument('--projection-audio-out', type=int, help='WinMM device index for projected audio')
+    parser.add_argument('--no-guest-audio', action='store_true', help='Do not send WinCE PCM to the Windows speaker')
     parser.add_argument('--projection-mic-in', type=int, help='WinMM device index for the optional projection microphone')
     parser.add_argument('--libusb', type=Path, help='Optional libusb DLL path for the physical USB port')
     parser.add_argument('--omap-public-rom', type=Path, help='32 KiB OMAP35x public ROM at physical 0x40014000')
@@ -770,6 +796,12 @@ def main():
                                     audio_out=args.projection_audio_out, mic_in=args.projection_mic_in)
         except (ImportError, OSError, ValueError) as error:
             parser.error(str(error))
+
+    guest_audio_settings = None
+    if sys.platform == 'win32' and not args.no_guest_audio:
+        from gd13my_guest_audio import GuestAudioSettings
+
+        guest_audio_settings = GuestAudioSettings()
 
     root = tk.Tk()
     root.title('GD13MY 순정 펌웨어')
@@ -844,6 +876,8 @@ def main():
         input_status.set('내비가 로딩되면 F2로 메뉴를 열 수 있습니다.')
         usb_status.set(f'물리 USB {args.usb_port} 연결 대기')
         boot_output = args.output_dir / datetime.now().strftime('gd13my-window-%Y%m%d-%H%M%S-%f')
+        if guest_audio_settings is not None:
+            audio_status.set('게스트 PCM 대기')
         presentation.clear()
         if projection is not None:
             projection.ready.clear()
@@ -856,6 +890,7 @@ def main():
                   args.assist_touch_calibration, args.app_volume, args.usb_port, args.libusb, panel,
                   args.save_state, args.usb_on_test, projection, args.auto_calibrate, args.boot_trace,
                   args.show_map_preview, args.host_utc_offset, int(clock_units), usb_clock_units, args.live_png),
+            kwargs={'guest_audio_settings': guest_audio_settings},
             daemon=True,
         )
         ignition_on.configure(state='disabled')
@@ -919,6 +954,8 @@ def main():
                 input_status.set(payload)
             elif kind == 'usb':
                 usb_status.set(payload)
+            elif kind == 'guest_audio':
+                audio_status.set(payload)
             elif kind == 'projection':
                 projection_status.set(payload)
             elif kind == 'idle':
@@ -1057,6 +1094,24 @@ def main():
     menu_control = tk.Button(controls, text='내비 메뉴 (F2)', command=open_navigation_menu)
     menu_control.pack(side='right', padx=8)
     root.bind_all('<F2>', lambda _event: open_navigation_menu())
+    if guest_audio_settings is not None:
+        audio_bar = tk.Frame(root)
+        audio_bar.pack(fill='x', padx=8)
+        audio_status = tk.StringVar(value='게스트 PCM 대기')
+        tk.Label(audio_bar, textvariable=audio_status, anchor='w').pack(side='left')
+        mute = tk.BooleanVar(value=guest_audio_settings.muted)
+
+        def mute_guest_audio():
+            guest_audio_settings.muted = mute.get()
+
+        def guest_audio_volume(value):
+            guest_audio_settings.volume = float(value) / 100
+
+        tk.Checkbutton(audio_bar, text='음소거', variable=mute, command=mute_guest_audio).pack(side='right')
+        volume = tk.Scale(audio_bar, label='PC 스피커 음량', from_=0, to=100, orient='horizontal',
+                          length=160, command=guest_audio_volume)
+        volume.set(round(100 * guest_audio_settings.volume))
+        volume.pack(side='right', padx=3)
     ignition_off = tk.Button(controls, text='시동 끄기', command=power_off)
     ignition_off.pack(side='right', padx=3)
     ignition_on = tk.Button(controls, text='시동 켜기', command=power_on)

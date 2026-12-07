@@ -828,10 +828,13 @@ class SdMaIrq:
 
 
 class OmapSdMa(ResetBank):
-    """DMA4 transfers between the active HSMMC data register and physical RAM."""
+    """DMA4 RAM/HSMMC transfers and the .061 McBSP playback clock."""
 
     CHANNEL, STRIDE, ENABLE = 0x80, 0x60, 1 << 7
     STATUS_COMPLETE = (1 << 3) | (1 << 4) | (1 << 5)
+    MCBSP_TX = 0x48074008
+    MCBSP_HALF = 1 << 2
+    LINK_ENABLE = 1 << 15
 
     def __init__(self, card, port, memory):
         super().__init__(reset=0x2c, status=0x28)
@@ -840,6 +843,10 @@ class OmapSdMa(ResetBank):
         self.enabled = set()
         self.recent = deque(maxlen=32)
         self.transfers = 0
+        self.playback = None
+        self.playback_transfers = 0
+        self.playback_halves = 0
+        self.playback_clock = None
 
     def write(self, offset, size, value):
         if size == 4:
@@ -847,12 +854,72 @@ class OmapSdMa(ResetBank):
                 value = self.read(offset, 4) & ~value
             elif offset == self.reset and value & 2:
                 self.enabled.clear()
+                self.playback = None
             elif self.CHANNEL <= offset < self.CHANNEL + 32 * self.STRIDE and (offset - self.CHANNEL) % self.STRIDE == 0:
                 if value & self.ENABLE:
                     self.enabled.add(offset)
                 else:
                     self.enabled.discard(offset)
+                    if self.playback is not None and offset == self.playback[0]:
+                        self.playback = None
         super().write(offset, size, value)
+
+    def signal(self, base, interrupt, status):
+        super().write(base + 0x0c, 4, self.read(base + 0x0c, 4) | status)
+        if interrupt & status:
+            channel = (base - self.CHANNEL) // self.STRIDE
+            for line in range(4):
+                if self.read(0x18 + 4 * line, 4) & (1 << channel):
+                    offset = 0x08 + 4 * line
+                    super().write(offset, 4, self.read(offset, 4) | (1 << channel))
+
+    def start_playback(self, base, ticks):
+        control, _, _, _, config, elements, frames, source, destination = struct.unpack_from('<9I', self.data, base)
+        # The .061 SAF7730 output uses post-increment 32-bit packed stereo,
+        # one frame per SDMA descriptor, with McBSP1 DXR as a fixed destination.
+        if (destination != self.MCBSP_TX or (control >> 12) & 15 != 1 or config & 3 != 2 or
+                frames != 1 or not 2 <= elements <= 16384 or not self.contains_ram(source, elements * 4)):
+            return False
+        timer_hz, rate = self.playback_clock
+        duration = (elements * timer_hz + rate - 1) // rate
+        self.playback = (base, ticks + duration // 2, ticks + duration)
+        super().write(base + 0x34, 4, source)
+        super().write(base + 0x38, 4, destination)
+        return True
+
+    def service_playback(self, ticks):
+        if self.playback_clock is None:
+            return
+        if self.playback is None:
+            for base in sorted(self.enabled):
+                if self.start_playback(base, ticks):
+                    break
+            return
+        base, half, end = self.playback
+        interrupt = self.read(base + 8, 4)
+        elements = self.read(base + 0x14, 4)
+        source = self.read(base + 0x1c, 4)
+        if half is not None and ticks >= half:
+            self.playback = (base, None, end)
+            super().write(base + 0x34, 4, source + elements // 2 * 4)
+            super().write(base + 0x3c, 4, elements // 2)
+            self.signal(base, interrupt, self.MCBSP_HALF)
+            self.playback_halves += 1
+        if ticks >= end:
+            link = self.read(base + 4, 4)
+            self.playback = None
+            self.enabled.discard(base)
+            super().write(base, 4, self.read(base, 4) & ~self.ENABLE)
+            super().write(base + 0x34, 4, source + elements * 4)
+            super().write(base + 0x3c, 4, elements)
+            super().write(base + 0x40, 4, 1)
+            self.signal(base, interrupt, (1 << 3) | (1 << 5))
+            self.playback_transfers += 1
+            if link & self.LINK_ENABLE:
+                following = self.CHANNEL + (link & 31) * self.STRIDE
+                if self.start_playback(following, end):
+                    self.enabled.add(following)
+                    super().write(following, 4, self.read(following, 4) | self.ENABLE)
 
     def service(self):
         card = self.card
@@ -879,12 +946,7 @@ class OmapSdMa(ResetBank):
             self.transfers += 1
             self.enabled.remove(base)
             super().write(base, 4, control & ~self.ENABLE)
-            super().write(base + 0x0c, 4, self.read(base + 0x0c, 4) | self.STATUS_COMPLETE)
-            if interrupt & self.STATUS_COMPLETE:
-                for line in range(4):
-                    if self.read(0x18 + 4 * line, 4) & (1 << channel):
-                        offset = 0x08 + 4 * line
-                        super().write(offset, 4, self.read(offset, 4) | (1 << channel))
+            self.signal(base, interrupt, self.STATUS_COMPLETE)
 
 
 class SyncTimer(RegisterBank):
