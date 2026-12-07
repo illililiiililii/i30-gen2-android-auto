@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+DirectDraw LCD 복구와 PC 전용 WGL·영상 디코드, I2C 시계, NMEA, PCM 시험의 인자와 근거를 기록했다. `build/gd13my-ddraw-key-provider/`에 별도 SDK 공급자를 보관한다. 실폰 APP과 설정 기준점 및 시험 캡처는 C:의 로컬 작업 폴더에 있다. [에뮬레이터 시험](testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)
+
 `build/gd13my-final-polish/`에 새 CE 빌드, APP·복원 검증, 가상폰 시험 및 장시간 시험용 상세 UART 비활성 빌드를 보관했다. [최종 안정성 점검](testing/GD13MY_FINAL_STABILITY.md)
 
 `build/gd13my-native-observation/`에 30초 영상 검사, 가상 후진 타이밍, 순정 MICOM 입력 재생과 백엔드 ARM 시험을 보관했다. [계측 및 재현](testing/GD13MY_NATIVE_VIDEO_INPUT_OBSERVATION.md)

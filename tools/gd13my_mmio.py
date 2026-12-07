@@ -498,6 +498,75 @@ class EmptyI2c(ResetBank):
         return bool(self.data[0x08] & self.data[0x04] & 6)
 
 
+class I2cBus(EmptyI2c):
+    """Byte transfers for the .061 OMAP I2C master and one known slave."""
+
+    STAT, COUNT, DATA, CONTROL, ADDRESS, FIFO = 8, 0x18, 0x1c, 0x24, 0x2c, 0x40
+    READY, RX, TX, BUSY = 4, 8, 16, 1 << 12
+
+    def __init__(self, address, device):
+        super().__init__()
+        self.address, self.device = address, device
+        self.remaining = 0
+        self.transmit = self.stop = False
+        self.busy = False
+        self.pointer = None
+        self.writes = bytearray()
+
+    def step(self):
+        self.remaining -= 1
+        RegisterBank.write(self, self.COUNT, 2, self.remaining)
+        if not self.remaining:
+            if self.transmit and self.writes:
+                self.pointer = self.writes[0]
+                for value in self.writes[1:]:
+                    self.device.write(self.pointer, value)
+                    self.pointer = (self.pointer + 1) & 15
+            self.busy = not self.stop
+            RegisterBank.write(self, self.STAT, 2, self.READY)
+
+    def read(self, offset, size):
+        if offset == self.STAT:
+            status = super().read(offset, size)
+            if self.remaining:
+                status |= self.TX if self.transmit else self.RX
+            return status | (self.BUSY if self.busy else 0)
+        if offset == self.FIFO and self.remaining and not self.transmit:
+            return 1 << 8  # One byte available in the RX FIFO.
+        if offset == self.DATA and self.remaining and not self.transmit:
+            value = self.device.read(self.pointer)
+            self.pointer = (self.pointer + 1) & 15
+            self.step()
+            return value
+        return super().read(offset, size)
+
+    def write(self, offset, size, value):
+        if offset == self.reset and value & 2:
+            self.remaining = 0
+            self.busy = False
+        if offset == self.CONTROL and value & 0x8001 == 0x8001:
+            self.remaining = 0
+            self.busy = False
+            count = super().read(self.COUNT, 2)
+            if super().read(self.ADDRESS, 2) == self.address and 0 < count <= 32:
+                self.transmit = bool(value & (1 << 9))
+                self.stop = bool(value & 2)
+                if self.transmit or self.pointer is not None:
+                    self.remaining = count
+                    self.busy = True
+                    self.writes.clear()
+                    RegisterBank.write(self, self.STAT, 2, 0)
+                    return RegisterBank.write(self, offset, size, value & ~3)
+        if offset == self.DATA and self.remaining and self.transmit:
+            self.writes.append(value & 255)
+            self.step()
+            return
+        super().write(offset, size, value)
+
+    def irq_pending(self):
+        return bool(self.read(self.STAT, 2) & super().read(4, 2) & 0x1f)
+
+
 class GpTimer(ResetBank):
     def __init__(self, clock=None):
         super().__init__(reset=0x10, status=0x14)
@@ -862,6 +931,7 @@ class OmapSdMa(ResetBank):
     CHANNEL, STRIDE, ENABLE = 0x80, 0x60, 1 << 7
     STATUS_COMPLETE = (1 << 3) | (1 << 4) | (1 << 5)
     MCBSP_TX = 0x48074008
+    MCBSP_GUIDANCE = 0x49022008
     MCBSP_HALF = 1 << 2
     LINK_ENABLE = 1 << 15
 
@@ -872,10 +942,11 @@ class OmapSdMa(ResetBank):
         self.enabled = set()
         self.recent = deque(maxlen=32)
         self.transfers = 0
-        self.playback = None
+        self.playback = {}
         self.playback_transfers = 0
         self.playback_halves = 0
         self.playback_clock = None
+        self.playback_sink = None
 
     def write(self, offset, size, value):
         if size == 4:
@@ -883,14 +954,13 @@ class OmapSdMa(ResetBank):
                 value = self.read(offset, 4) & ~value
             elif offset == self.reset and value & 2:
                 self.enabled.clear()
-                self.playback = None
+                self.playback.clear()
             elif self.CHANNEL <= offset < self.CHANNEL + 32 * self.STRIDE and (offset - self.CHANNEL) % self.STRIDE == 0:
                 if value & self.ENABLE:
                     self.enabled.add(offset)
                 else:
                     self.enabled.discard(offset)
-                    if self.playback is not None and offset == self.playback[0]:
-                        self.playback = None
+                    self.playback.pop(offset, None)
         super().write(offset, size, value)
 
     def signal(self, base, interrupt, status):
@@ -902,41 +972,47 @@ class OmapSdMa(ResetBank):
                     offset = 0x08 + 4 * line
                     super().write(offset, 4, self.read(offset, 4) | (1 << channel))
 
-    def start_playback(self, base, ticks):
-        control, _, _, _, config, elements, frames, source, destination = struct.unpack_from('<9I', self.data, base)
-        # The .061 SAF7730 output uses post-increment 32-bit packed stereo,
-        # one frame per SDMA descriptor, with McBSP1 DXR as a fixed destination.
-        if (destination != self.MCBSP_TX or (control >> 12) & 15 != 1 or config & 3 != 2 or
+    def start_playback(self, base, ticks, destination):
+        control, _, _, _, config, elements, frames, source, _ = struct.unpack_from('<9I', self.data, base)
+        # .061 uses one 32-bit packed stereo frame per SDMA descriptor.
+        if (destination not in (self.MCBSP_TX, self.MCBSP_GUIDANCE) or (control >> 12) & 15 != 1 or config & 3 != 2 or
                 frames != 1 or not 2 <= elements <= 16384 or not self.contains_ram(source, elements * 4)):
             return False
         timer_hz, rate = self.playback_clock
         duration = (elements * timer_hz + rate - 1) // rate
-        self.playback = (base, ticks + duration // 2, ticks + duration)
+        self.playback[base] = (ticks + duration // 2, ticks + duration, source, elements, destination)
         super().write(base + 0x34, 4, source)
         super().write(base + 0x38, 4, destination)
         return True
 
     def service_playback(self, ticks):
-        if self.playback_clock is None:
+        if self.playback_clock is None or not self.enabled:
             return
-        if self.playback is None:
-            for base in sorted(self.enabled):
-                if self.start_playback(base, ticks):
-                    break
-            return
-        base, half, end = self.playback
+        active_ports = {transfer[-1] for transfer in self.playback.values()}
+        for base in sorted(self.enabled - self.playback.keys()):
+            destination = self.read(base + 0x20, 4)
+            if destination not in active_ports and self.start_playback(base, ticks, destination):
+                active_ports.add(destination)
+        for base, transfer in tuple(self.playback.items()):
+            self.advance_playback(base, transfer, ticks)
+
+    def advance_playback(self, base, transfer, ticks):
+        half, end, source, elements, destination = transfer
         interrupt = self.read(base + 8, 4)
-        elements = self.read(base + 0x14, 4)
-        source = self.read(base + 0x1c, 4)
+        midpoint = elements // 2 * 4
         if half is not None and ticks >= half:
-            self.playback = (base, None, end)
-            super().write(base + 0x34, 4, source + elements // 2 * 4)
+            if self.playback_sink is not None:
+                self.playback_sink(destination, self.read_ram(source, midpoint))
+            self.playback[base] = (None, end, source, elements, destination)
+            super().write(base + 0x34, 4, source + midpoint)
             super().write(base + 0x3c, 4, elements // 2)
             self.signal(base, interrupt, self.MCBSP_HALF)
             self.playback_halves += 1
         if ticks >= end:
+            if self.playback_sink is not None:
+                self.playback_sink(destination, self.read_ram(source + midpoint, elements * 4 - midpoint))
             link = self.read(base + 4, 4)
-            self.playback = None
+            del self.playback[base]
             self.enabled.discard(base)
             super().write(base, 4, self.read(base, 4) & ~self.ENABLE)
             super().write(base + 0x34, 4, source + elements * 4)
@@ -946,7 +1022,7 @@ class OmapSdMa(ResetBank):
             self.playback_transfers += 1
             if link & self.LINK_ENABLE:
                 following = self.CHANNEL + (link & 31) * self.STRIDE
-                if self.start_playback(following, end):
+                if self.read(following + 0x20, 4) == destination and self.start_playback(following, end, destination):
                     self.enabled.add(following)
                     super().write(following, 4, self.read(following, 4) | self.ENABLE)
 
@@ -997,13 +1073,17 @@ class SyncTimer(RegisterBank):
 
 
 def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, timer_irq=False,
-                 touch=None, dma=None, musb=None):
+                 touch=None, dma=None, musb=None, rtc=None, uart2=None):
     timer = GpTimer(timer_clock)
     i2c = {irq: EmptyI2c() for irq in (56, 57, 61)}
+    if rtc is not None:
+        i2c[57] = I2cBus(0x51, rtc)
     spi = EmptyMcSpi(touch)
     spi2 = EmptyMcSpi()
     uart1 = OmapUart()
     sources = {37: timer, **i2c, 66: spi2, 72: uart1}
+    if uart2 is not None:
+        sources[73] = uart2
     if touch is not None:
         sources.update({32: touch.gpio, 65: spi})
     if dma is not None:
@@ -1014,7 +1094,7 @@ def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, 
         sources[92] = musb
         sources[93] = SimpleNamespace(irq_pending=musb.dma_irq_pending)
     intc = OmapIntc(sources) if timer_irq else ResetBank(0x10, 0x14)
-    devices = {UART3_BASE: ('UART3', uart), 0x4806a000: ('UART1', uart1), 0x4806c000: ('UART2', DebugUart()),
+    devices = {UART3_BASE: ('UART3', uart), 0x4806a000: ('UART1', uart1), 0x4806c000: ('UART2', uart2 or DebugUart()),
                0x20000000: ('ISP1582', DisconnectedIsp1582()),
                0x18000000: ('QUART probe', RegisterBank()),
                0x18200000: ('DUART A', ExternalUart()), 0x18400000: ('DUART B', ExternalUart()),

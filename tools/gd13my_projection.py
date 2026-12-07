@@ -25,10 +25,12 @@ class ProjectionSurface(DiagnosticSink):
 
     wants_projection = True
 
-    def __init__(self, av, log, publish):
+    def __init__(self, av, log, publish, video_backend='software'):
         super().__init__(log)
         self.av, self.publish = av, publish
         self.decoder = self.pending = None
+        self.video_backend = video_backend
+        self.reported_decoder = None
         self.host = ProjectionHost(self)
         self.frame_count = 0
 
@@ -52,7 +54,8 @@ class ProjectionSurface(DiagnosticSink):
             return
         self.pending = None
         try:
-            self.decoder = H264Decoder(self.av) if state == 'receiving' else None
+            self.decoder = H264Decoder(self.av, self.video_backend) if state == 'receiving' else None
+            self.reported_decoder = None
         except (ValueError, self.av.FFmpegError) as exc:
             raise ProtocolError(f'GD13MY projection decoder setup failed: {exc}') from exc
         if state in ('open', 'closed'):
@@ -67,6 +70,12 @@ class ProjectionSurface(DiagnosticSink):
             for frame in self.decoder.push(data):
                 self.frame_count += 1
                 latest = frame
+            if latest is not None:
+                decoder = self.video_backend if self.decoder.codec.is_hwaccel else 'software'
+                if decoder != self.reported_decoder:
+                    self.log('host_h264_decoder', backend=decoder, requested=self.video_backend,
+                             fallback=self.decoder.fallback or decoder != self.video_backend)
+                    self.reported_decoder = decoder
             if latest is not None and self.host.available:
                 self.pending = frame_ppm(latest, *TOUCH_SIZE)
                 if self.host.visible:
@@ -78,11 +87,13 @@ class ProjectionSurface(DiagnosticSink):
 class Projection:
     """Own one receiver only, with a bounded input queue and a single latest frame."""
 
-    def __init__(self, av, messages, output, *, tls_factory=None, mock=False, audio_out=None, mic_in=None):
+    def __init__(self, av, messages, output, *, tls_factory=None, mock=False, audio_out=None, mic_in=None,
+                 video_backend='software'):
         self.av, self.messages = av, messages
         self.log_path = output.with_suffix('.projection.jsonl')
         self.tls_factory, self.mock = tls_factory, mock
         self.audio_out, self.mic_in = audio_out, mic_in
+        self.video_backend = video_backend
         self.ready = Event()
         self.stock_priority = Event()
         self.rear_priority = Event()
@@ -199,7 +210,7 @@ class Projection:
                         self.messages.put(('projection', f'{mode} · {labels[detail["state"]]}'))
 
                 platform = Platform(log=log, stop_requested=self.stop.is_set)
-                sink = ProjectionSurface(self.av, log, self.publish)
+                sink = ProjectionSurface(self.av, log, self.publish, self.video_backend)
                 transport, audio, microphone = None, None, None
                 tls_factory = self.tls_factory
                 if self.mock:

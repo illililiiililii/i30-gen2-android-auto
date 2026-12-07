@@ -8,11 +8,13 @@ from pathlib import Path
 import struct
 from threading import Event, Lock, Thread
 from time import monotonic
+import wave
 
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_R5, UC_ARM_REG_R9
 
 from gd13my_arm import translate
+from gd13my_mmio import OmapSdMa
 from i30_receiver.audio import MUSIC, Pcm, PcmConverter, pcm_bytes, samples
 from phase1_rom import inspect_rom, module_details
 
@@ -26,12 +28,42 @@ DRIVER_COMMIT_RVA = 0x58f4
 DRIVER_COMMIT_BYTES = struct.pack('<4I', 0xe3a00001, 0xe28dd004, 0xe8bd4ff0, 0xe12fff1e)
 MAX_PCM_BYTES = 4 * 1024 * 1024
 QUEUE_BYTES = MUSIC.block_bytes(2000)
+GUIDANCE_DEVICE = 1
+GUIDANCE_DUCK = 0.25
 
 
 @dataclass
 class GuestAudioSettings:
     volume: float = 0.65
     muted: bool = False
+    source: str = 'wave'
+    capture_only: bool = False
+
+
+class PcmCapture:
+    """Bounded, local playback sink for stock tests without speaker output."""
+
+    def __init__(self, path):
+        self.path = path
+        self.file = None
+        self.remaining = MUSIC.block_bytes(120_000)
+
+    def start(self):
+        self.file = wave.open(str(self.path), 'wb')
+        self.file.setparams((MUSIC.channels, 2, MUSIC.rate, 0, 'NONE', 'not compressed'))
+
+    def ready(self):
+        return True
+
+    def write(self, data):
+        size = min(len(data), self.remaining)
+        if size:
+            self.file.writeframes(data[:size])
+            self.remaining -= size
+
+    def close(self):
+        if self.file is not None:
+            self.file.close()
 
 
 @dataclass
@@ -142,6 +174,7 @@ class GuestAudioOutput:
         self.lock = Lock()
         self.closing = Event()
         self.dma = None
+        self.source = 'wave'
         self.thread = Thread(target=self.play, name='GD13MY guest PCM', daemon=True)
 
     def start(self):
@@ -155,6 +188,20 @@ class GuestAudioOutput:
     def unsupported_format(self):
         with self.lock:
             self.stats['unsupported_streams'] += 1
+
+    def bind_mcbsp(self, dma, timer_hz):
+        self.source = 'dma'
+        self.dma = dma
+        dma.playback_clock = (timer_hz, 44100)
+        self.open_stream(0, 0, Pcm(44100, 2), 16)
+        self.open_stream(1, GUIDANCE_DEVICE, Pcm(44100, 2), 16)
+        dma.playback_sink = self.push_mcbsp
+
+    def push_mcbsp(self, destination, data):
+        handle = int(destination == OmapSdMa.MCBSP_GUIDANCE)
+        with self.lock:
+            self.stats['dma_guidance_bytes' if handle else 'dma_media_bytes'] += len(data)
+        self.push(handle, data)
 
     def has_stream(self, handle):
         with self.lock:
@@ -218,6 +265,9 @@ class GuestAudioOutput:
         available = 0
         finished = []
         with self.lock:
+            guide_active = local_gain and any(
+                stream.device == GUIDANCE_DEVICE and not stream.paused and any(stream.queue[:size])
+                for stream in self.streams.values())
             for handle, stream in self.streams.items():
                 if stream.queue and not stream.paused:
                     chunk = bytes(stream.queue[:size])
@@ -225,8 +275,9 @@ class GuestAudioOutput:
                     available = max(available, len(chunk))
                     if local_gain:
                         device = self.device_volume.get(stream.device, 0xffffffff)
-                        left = local_gain * (stream.volume & 0xffff) * (device & 0xffff) / (65535 ** 2)
-                        right = local_gain * (stream.volume >> 16) * (device >> 16) / (65535 ** 2)
+                        gain = local_gain * GUIDANCE_DUCK if guide_active and stream.device != GUIDANCE_DEVICE else local_gain
+                        left = gain * (stream.volume & 0xffff) * (device & 0xffff) / (65535 ** 2)
+                        right = gain * (stream.volume >> 16) * (device >> 16) / (65535 ** 2)
                         for i, value in enumerate(samples(chunk)):
                             block[i] += int(value * (right if i & 1 else left))
                 if stream.ended and not stream.queue:
@@ -245,7 +296,7 @@ class GuestAudioOutput:
         if self.report_path is None:
             return
         with self.lock:
-            report = {'formats': dict(self.formats), **self.stats}
+            report = {'source': self.source, 'formats': dict(self.formats), **self.stats}
         if self.dma is not None:
             report.update(dma_half_frames=self.dma.playback_halves, dma_completed_frames=self.dma.playback_transfers)
         staging = self.report_path.with_suffix('.tmp')
@@ -271,7 +322,8 @@ class GuestAudioOutput:
                         if not opened:
                             self.output.start()
                             opened = True
-                            self.status('게스트 PCM · Windows 스피커')
+                            endpoint = 'WAV 캡처' if self.settings.capture_only else 'Windows 스피커'
+                            self.status(f'게스트 PCM ({self.source}) · {endpoint}')
                         self.output.write(data)
                         with self.lock:
                             self.stats['host_blocks'] += 1

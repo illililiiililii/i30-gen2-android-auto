@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-08 PC 하드웨어·순정 오디오 후속
+
+.061 `SAFPlayer.exe`가 순정 안내 ADPCM을 PCM으로 만든 뒤 WaveOut에서 승인하는 것을 추적했다. 안내는 McBSP2 `0x49022008`, 기존 AA/미디어는 McBSP1 `0x48074008`을 사용한다. 두 전송을 독립 진행하도록 수정하고 순정 가상주행에서 DMA 완료 355회, 호스트 비무음 PCM 블록 813개와 WAV를 확인했다. I2C2 Epson RTC의 순정 읽기, Intel UHD WGL과 호스트 투사의 D3D11VA·DXVA2도 확인했다. 가상 COM2 NMEA는 유효한 순정 GPS fix까지 확인되지 않았다. 실기 설치는 HOLD다. [시험 결과와 재현 조건](docs/testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)
+
 ## 2026-12-08 DirectDraw 최종 LCD 출력 복구
 
 뷰어가 DISPC VID2 UYVY를 합성하고, 별도 DirectDraw 공급자가 표시권을 가진 창에 순정 GFX 색상 키를 적용한다. 기존 공급자는 VID2 원시 적색을 기록했으나 최종 LCD가 바뀌지 않았다. 새 공급자로 최종 LCD 적색→녹색, ACK 14/14, 후진 선점·복귀 및 순정 메뉴를 확인했다. 실기 설치는 HOLD다. [호출 근거와 픽셀 결과](docs/testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)

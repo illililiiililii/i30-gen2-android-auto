@@ -5,9 +5,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from check_pc_video import inspect_clip
+from i30_receiver.mock import synthetic_h264
+from i30_receiver.video import H264Decoder
 
 try:
     import av
@@ -17,6 +20,16 @@ except ImportError:
 
 @unittest.skipUnless(av is not None, "optional PyAV dependency is absent")
 class PcVideoTests(unittest.TestCase):
+    def test_unavailable_dxva_keeps_annex_b_video_decoding(self):
+        with patch('av.codec.hwaccel.HWAccel', side_effect=OSError('test device missing')):
+            decoder = H264Decoder(av, 'dxva2')
+        source = synthetic_h264(av)
+        frames = [frame for chunk in source for frame in decoder.push(chunk)]
+        frames.extend(decoder.finish())
+        self.assertTrue(decoder.fallback)
+        self.assertFalse(decoder.codec.is_hwaccel)
+        self.assertEqual([(frame.width, frame.height) for frame in frames], [(800, 480)] * 3)
+
     def test_packaged_session_decodes_video_and_sends_encrypted_tap(self):
         build = Path(__file__).resolve().parents[1] / "build/i30-receiver.pyz"
         if not build.is_file():

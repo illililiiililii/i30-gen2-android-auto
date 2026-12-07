@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import importlib.util
 from pathlib import Path
 import struct
@@ -10,11 +11,14 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 
 from gd13my_display import (CONFIG, CONTROL, DISPC, GFX_ATTRIBUTES, GFX_BA0, GFX_DESTINATION_KEY,
-                            GFX_PIXEL_INC, GFX_ROW_INC, GFX_SIZE, LcdDisplay, TRANS_COLOR, VID1_REGISTERS)
+                            GFX_PIXEL_INC, GFX_ROW_INC, GFX_SIZE, LcdDisplay, TRANS_COLOR, VID1_REGISTERS,
+                            uyvy_rgb_software)
 from gd13my_block_clock import install_block_clock
+from gd13my_gnss import GnssFix, VirtualGnss, nmea
 from gd13my_mmio import (ClockManager, DebugUart, EmptyI2c, GpTimer, MicomCdp, OmapIntc, OmapSdMa, OmapUart,
-                         PowerRegisters, ReadOnlyHsMmc, SdMaIrq, SyncTimer, TouchController, boot_devices)
+                         I2cBus, PowerRegisters, ReadOnlyHsMmc, SdMaIrq, SyncTimer, TouchController, boot_devices)
 from gd13my_musb import HostMusb, UsbTransferError, UsbTransferPending
+from gd13my_rtc import EpsonRtc
 
 
 class MusbTransport:
@@ -588,8 +592,12 @@ class Gd13myPeripheralTests(unittest.TestCase):
 
     def test_mcbsp_playback_dma_half_frame_link_and_stop(self):
         source = 0x81770000
-        dma = OmapSdMa(None, 0, (lambda start, size: source <= start < source + 80, None, None))
+        data = bytes(range(80))
+        dma = OmapSdMa(None, 0, (lambda start, size: source <= start <= source + 80 - size,
+                                  lambda start, size: data[start - source:start - source + size], None))
         dma.playback_clock = (44100, 44100)
+        chunks = []
+        dma.playback_sink = lambda port, chunk: chunks.append((port, chunk))
         first, following = dma.CHANNEL, dma.CHANNEL + dma.STRIDE
         dma.write(0x18, 4, 3)
         for base, address, link in ((first, source, 1), (following, source + 40, 0)):
@@ -601,17 +609,37 @@ class Gd13myPeripheralTests(unittest.TestCase):
         dma.service_playback(104)
         self.assertFalse(SdMaIrq(dma, 0).irq_pending())
         dma.service_playback(105)
+        self.assertEqual(chunks, [(dma.MCBSP_TX, data[:20])])
+        dma.write(first + 0x1c, 4, source + 40)  # The active transfer retains its latched source.
         self.assertEqual(dma.read(first + 0x0c, 4), 4)
         self.assertTrue(SdMaIrq(dma, 0).irq_pending())
         dma.write(0x08, 4, 1)
         dma.service_playback(110)
+        self.assertEqual(chunks, [(dma.MCBSP_TX, data[:20]), (dma.MCBSP_TX, data[20:40])])
         self.assertEqual(dma.playback_transfers, 1)
         self.assertFalse(dma.read(first, 4) & dma.ENABLE)
         self.assertTrue(dma.read(following, 4) & dma.ENABLE)
         dma.write(following, 4, dma.read(following, 4) & ~dma.ENABLE)
         dma.service_playback(200)
-        self.assertIsNone(dma.playback)
+        self.assertFalse(dma.playback)
         self.assertEqual(dma.playback_transfers, 1)
+
+    def test_guidance_and_media_mcbsp_finish_and_present_independent_pcm(self):
+        source = 0x81770000
+        dma = OmapSdMa(None, 0, (lambda start, size: source <= start and start + size <= source + 16,
+                                 lambda start, size: bytes([1 + (start - source) // 8]) * size, None))
+        dma.playback_clock = (44100, 44100)
+        events = []
+        dma.playback_sink = lambda endpoint, pcm: events.append((endpoint, pcm))
+        for index, endpoint in enumerate((dma.MCBSP_TX, dma.MCBSP_GUIDANCE)):
+            channel = dma.CHANNEL + dma.STRIDE * index
+            for offset, value in ((0x10, 2), (0x14, 2), (0x18, 1), (0x1c, source + index * 8),
+                                  (0x20, endpoint), (0, 0x0400105f | dma.ENABLE)):
+                dma.write(channel + offset, 4, value)
+        dma.service_playback(100)
+        dma.service_playback(102)
+        self.assertEqual(dma.playback_transfers, 2)
+        self.assertEqual(events, [(dma.MCBSP_TX, b'\x01' * 4)] * 2 + [(dma.MCBSP_GUIDANCE, b'\x02' * 4)] * 2)
 
     def test_dispc_preserves_stock_controls_over_video_at_the_graphics_key(self):
         display = LcdDisplay()
@@ -640,6 +668,36 @@ class Gd13myPeripheralTests(unittest.TestCase):
         _, image = display.capture(read, contains)
         length = struct.unpack_from('>I', image, 33)[0]
         self.assertEqual(zlib.decompress(image[41:41 + length]), bytes.fromhex('00 ff0000 00ff00'))
+
+    def test_dispc_composes_latched_vid2_at_graphics_key_and_removes_it_on_go(self):
+        display = LcdDisplay()
+        front = 0x84000000
+        rear = front + 16
+        key = 0xf818
+        inputs = {front: struct.pack('<8H', 0xf800, key, key, key, key, key, key, 0x001f),
+                  rear: bytes.fromhex('5a51f051 36229122 0000 80208020 80308030')}
+        display.uyvy_converter = uyvy_rgb_software
+        for reg, value in ((GFX_BA0, front), (GFX_SIZE, 0x10003), (GFX_ATTRIBUTES, 0x0d), (GFX_ROW_INC, 1),
+                           (GFX_PIXEL_INC, 1), (CONFIG, GFX_DESTINATION_KEY), (TRANS_COLOR, key),
+                           (0x14c, rear), (0x154, 0), (0x158, 0x10003), (0x15c, 0x17),
+                           (0x168, 3), (0x16c, 1), (0x174, 0x10003), (CONTROL, 0x21)):
+            display.write(DISPC + reg, 4, value)
+
+        def read(address, size):
+            return inputs[address][:size]
+
+        def contains(address, size):
+            return address in inputs and size <= len(inputs[address])
+
+        report, video = display.capture_rgb(read, contains)
+        self.assertEqual(report['uyvy_planes'], 1)
+        self.assertEqual(video[-24:-18], bytes.fromhex('ff0000 ff0000'))
+        self.assertEqual(video[-12:-9], bytes((19, 19, 19)))
+        self.assertEqual(video[-3:], bytes.fromhex('0000ff'))
+        display.write(DISPC + 0x15c, 4, 0)
+        self.assertIs(display.capture_rgb(read, contains)[1], video)
+        display.write(DISPC + CONTROL, 4, 0x21)
+        self.assertNotIn('uyvy_planes', display.capture_rgb(read, contains)[0])
 
     def test_map_rgb565_flips_rows_without_overwriting_padding(self):
         display = LcdDisplay()
@@ -674,6 +732,70 @@ class Gd13myPeripheralTests(unittest.TestCase):
                         lambda address, count: address in planes and count == size)
         self.assertEqual(display.calibration_contact(set()), (400, 240))
         self.assertIsNone(display.calibration_contact({(400, 240)}))
+
+    def test_eps_calendar_i2c_repeated_start_control_nack_and_date_write(self):
+        now = [datetime(2026, 12, 7, 20, 28, 9, tzinfo=timezone.utc).timestamp()]
+        clock = EpsonRtc(lambda: now[0])
+        bus = I2cBus(0x51, clock)
+        bus.write(bus.ADDRESS, 2, 0x51)
+        bus.write(4, 2, bus.TX | bus.RX | bus.READY)
+        bus.write(bus.COUNT, 2, 1)
+        bus.write(bus.CONTROL, 2, 0x8601)
+        self.assertEqual(bus.read(bus.STAT, 2), bus.BUSY | bus.TX)
+        self.assertTrue(bus.irq_pending())
+        bus.write(bus.DATA, 2, 0)
+        self.assertEqual(bus.read(bus.STAT, 2), bus.BUSY | bus.READY)
+        bus.write(bus.STAT, 2, bus.READY)
+        bus.write(bus.COUNT, 2, 1)
+        bus.write(bus.CONTROL, 2, 0x8403)
+        self.assertEqual(bus.read(bus.STAT, 2), bus.BUSY | bus.RX)
+        self.assertEqual(bus.read(bus.DATA, 2), 0x09)
+        self.assertEqual(bus.read(bus.STAT, 2), bus.READY)
+
+        bus.write(bus.STAT, 2, bus.READY)
+        bus.write(bus.COUNT, 2, 2)
+        bus.write(bus.CONTROL, 2, 0x8603)
+        bus.write(bus.DATA, 2, 0)
+        bus.write(bus.DATA, 2, 0x45)
+        self.assertEqual(clock.read(0), 0x45)
+        persisted = EpsonRtc(lambda: now[0], clock.offset)
+        now[0] += 16
+        self.assertEqual((persisted.read(0), persisted.read(1)), (0x01, 0x29))
+
+        bus.write(bus.ADDRESS, 2, 0x21)
+        bus.write(bus.COUNT, 2, 1)
+        bus.write(bus.CONTROL, 2, 0x8403)
+        self.assertEqual(bus.read(bus.STAT, 2), 6)
+
+    def test_virtual_gps_waits_for_uart_and_preserves_bounded_nmea(self):
+        fix = GnssFix(-37.5, 127.1, 18.52, 90)
+        now = datetime(2026, 12, 8, 3, 4, 5, tzinfo=timezone.utc)
+        message = nmea(fix, now)
+        first, second = message.splitlines()
+        self.assertIn(b'3745', nmea(GnssFix(37.75, 127.1), now))
+        self.assertIn(b'3730.0000,S,12706.0000,E,10.00,90.00,081226', first)
+        self.assertIn(b'GPGGA,030405.00,3730.0000,S', second)
+        for line in (first, second):
+            body, check = line[1:].split(b'*')
+            accum = 0
+            for value in body:
+                accum ^= value
+            self.assertEqual(int(check, 16), accum)
+        uart, gps = OmapUart(), VirtualGnss()
+        gps.update(uart, True, fix)
+        gps.service(uart, 0, 32768)
+        self.assertFalse(uart.input)
+        uart.write(4, 1, 1)
+        gps.service(uart, 0, 32768)
+        gps.service(uart, 2 * 32768, 32768)
+        self.assertTrue(uart.irq_pending())
+        self.assertEqual(gps.transmitted, 2)
+        while uart.input:
+            uart.read(0, 1)
+        gps.service(uart, 2 * 32768, 32768)
+        self.assertGreater(gps.fix.longitude, fix.longitude)
+        gps.update(uart, False, fix)
+        self.assertFalse(uart.input)
 
     def test_sync_timer_follows_virtual_clock_independently_of_reads(self):
         clock = 32768

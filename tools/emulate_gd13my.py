@@ -100,7 +100,7 @@ def executable_sections(rom, read):
 class KernelRun:
     def __init__(self, image, layout, periphery, *, guest_exceptions=False, empty_mmc=False, virtual_timer=False,
                  card=None, slot=1, display=False, timer_irq=False, boot_trace=False, touch=None,
-                 omap_public_rom=None, musb=None):
+                 omap_public_rom=None, musb=None, rtc=None, uart2=None):
         self.image = image
         self.rom, read = inspect_rom(image, include_reader=True)
         self.table, self.windows = oem_addresses(self.rom, read)
@@ -162,7 +162,7 @@ class KernelRun:
                 if layout == 'gd13my':
                     install_short_bulk_in(self.cpu, musb)
             devices = boot_devices(self.uart, empty_mmc=empty_mmc, timer_clock=timer_clock, card=card, slot=slot,
-                                   timer_irq=timer_irq, touch=touch, dma=self.dma, musb=musb)
+                                   timer_irq=timer_irq, touch=touch, dma=self.dma, musb=musb, rtc=rtc, uart2=uart2)
             if timer_irq:
                 self.irq_controller = devices[0x48200000][1]
                 self.power = devices[0x48306000][1]

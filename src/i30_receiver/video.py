@@ -11,29 +11,65 @@ MAX_PENDING = 2 * 1024 * 1024
 
 
 class H264Decoder:
-    def __init__(self, av):
-        self.codec = av.CodecContext.create("h264", "r")
-        self.codec.thread_count = 1
-        self.codec.options = {"max_pixels": str(MAX_PIXELS), "err_detect": "explode"}
-        self.codec.open()
-        if self.codec.options:
-            raise ValueError("The H.264 decoder did not accept its limits")
+    def __init__(self, av, backend="software"):
+        if backend not in ("software", "d3d11va", "dxva2"):
+            raise ValueError(f"Unsupported H.264 decoder backend: {backend}")
+        self.av = av
+        self.codec = None
+        self.fallback = False
+        self.needs_keyframe = False
+        if backend != "software":
+            try:
+                from av.codec.hwaccel import HWAccel
+
+                accelerator = HWAccel(backend, allow_software_fallback=True)
+                self.codec = self.open_codec(accelerator)
+            except (ImportError, TypeError, ValueError, OSError, av.FFmpegError):
+                self.fallback = True
+        if self.codec is None:
+            self.codec = self.open_codec()
+        self.parser = self.open_codec() if self.codec.is_hwaccel else self.codec
         self.pending = 0
+
+    def open_codec(self, accelerator=None):
+        factory = self.av.CodecContext.create
+        codec = factory("h264", "r") if accelerator is None else factory("h264", "r", hwaccel=accelerator)
+        codec.thread_count = 1
+        codec.options = {"max_pixels": str(MAX_PIXELS), "err_detect": "explode"}
+        codec.open()
+        if codec.options:
+            raise ValueError("The H.264 decoder did not accept its limits")
+        return codec
+
+    def decode_packet(self, packet):
+        if self.needs_keyframe and not packet.is_keyframe:
+            return ()
+        self.needs_keyframe = False
+        try:
+            return self.codec.decode(packet)
+        except self.av.FFmpegError:
+            if not self.codec.is_hwaccel:
+                raise
+            self.codec = self.open_codec()
+            self.fallback = True
+            self.needs_keyframe = not packet.is_keyframe
+            return () if self.needs_keyframe else self.codec.decode(packet)
 
     def push(self, data):
         if len(data) > MAX_PENDING:
             raise ValueError("H.264 input chunk exceeds 2 MiB")
-        packets = self.codec.parse(data)
+        packets = self.parser.parse(data)
         self.pending = max(0, self.pending + len(data) - sum(packet.size for packet in packets))
         if self.pending > MAX_PENDING:
             raise ValueError("H.264 parser buffered more than 2 MiB")
         for packet in packets:
-            yield from self.check_frames(self.codec.decode(packet))
+            yield from self.check_frames(self.decode_packet(packet))
 
     def finish(self):
-        for packet in self.codec.parse():
-            yield from self.check_frames(self.codec.decode(packet))
-        yield from self.check_frames(self.codec.decode())
+        for packet in self.parser.parse():
+            yield from self.check_frames(self.decode_packet(packet))
+        if not self.needs_keyframe:
+            yield from self.check_frames(self.codec.decode())
 
     @staticmethod
     def check_frames(frames):

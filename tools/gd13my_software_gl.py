@@ -130,7 +130,7 @@ class PFD(C.Structure):
 
 
 class BitmapGL:
-    def __init__(self):
+    def __init__(self, requested=None):
         self.gdi, self.dll = C.WinDLL("gdi32"), C.WinDLL("opengl32")
         self.user = C.WinDLL("user32", use_last_error=True)
         self.dc = self.surface = self.ctx = self.previous = self.window = None
@@ -139,7 +139,7 @@ class BitmapGL:
         self.backend = "software"
         self.vendor = self.renderer = self.version = "unknown"
         try:
-            requested = os.environ.get("GD13MY_GL_BACKEND", "software").casefold()
+            requested = (requested or os.environ.get("GD13MY_GL_BACKEND", "software")).casefold()
             if requested not in ("auto", "hardware", "software"):
                 raise ValueError("GD13MY_GL_BACKEND must be auto, hardware, or software")
             if requested != "software":
@@ -345,8 +345,9 @@ def thunks(path):
 
 
 class GuestGL:
-    def __init__(self, run, exe, *, preview=False):
+    def __init__(self, run, exe, *, preview=False, backend=None):
         self.preview = preview
+        self.backend = backend
         from texture2ddecoder import decode_etc1, decode_pvrtc
 
         self.run = run
@@ -646,7 +647,8 @@ class GuestGL:
             return 0
         if ordinal == 17:
             if not self.gl:
-                self.gl = BitmapGL()
+                self.gl = BitmapGL(self.backend)
+                self.run.messages.put(('host_gl', (self.gl.backend, self.gl.renderer)))
                 self.note("host OpenGL", self.gl.backend, self.gl.vendor,
                           self.gl.renderer, self.gl.version)
             self.u32(args[1], 1)

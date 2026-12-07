@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+PC 뷰어의 VID2 합성과 실험 DirectDraw 공급자의 순정 GFX 키 페인트를 고쳤다. 최종 LCD, GDI 폴백, NEON과 실험 DSP의 소프트웨어 복귀를 검증했다. 가상 I2C2 시계의 순정 읽기가 성공했고 호스트 WGL·D3D11VA·DXVA2 선택 경로를 확인했다. [검증과 경계](testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)
+
 AA 오디오 STOP의 리스 반환, Windows AOA 재시도 한도, 뷰어 프레임 대기와 DiskA3 설정 저장을 개선했다. 실기 설치는 HOLD이며, 최신 APP과 순정 복원은 PC에서 무결성을 확인했다. [검증 및 장시간 시험 준비](testing/GD13MY_FINAL_STABILITY.md)
 
 순정 영상·입력 계측 도구를 추가했다. 후방 경로는 PC 원시 표시와 WinCE 포커스 전환을, DMB 경로는 H.264 참조 프레임과 순정 앱의 튜너 검출 및 표면 인계 경계를 관측했다. 실제 장치의 영상 성능과 설치 판정은 기존 검증 조건을 따른다. [계측 결과](testing/GD13MY_NATIVE_VIDEO_INPUT_OBSERVATION.md)

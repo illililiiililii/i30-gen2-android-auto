@@ -6,6 +6,8 @@
 
 ## 먼저 읽을 문서
 
+- [GD13MY 에뮬레이터 LCD·오디오·가상 장치 검증](testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)
+
 - [AA 종료·복귀 안정성과 3시간 시험 준비](testing/GD13MY_FINAL_STABILITY.md)
 
 - [순정 후방 표시·DMB 디코더·MICOM 입력 계측](testing/GD13MY_NATIVE_VIDEO_INPUT_OBSERVATION.md)

@@ -12,7 +12,7 @@ import re
 import struct
 import sys
 from threading import Event, Lock, Thread
-from time import monotonic
+from time import monotonic, process_time
 import tkinter as tk
 from unicorn import UC_HOOK_CODE
 from unicorn.arm_const import UC_ARM_REG_CPSR, UC_ARM_REG_PC
@@ -208,15 +208,24 @@ class AppPartitionOverlay:
 
 class WindowedRun(KernelRun):
     projection = None
+    gnss = None
 
     def __init__(self, image, card, messages, pointer, menu_button, closing, output, *, omap_public_rom=None,
                  display_mode=3, assist_navi_start=False, assist_touch_calibration=False, phone_port=None,
                  controls=None, projection=None, auto_calibrate=False, boot_trace=False, usb_clock_units=None,
-                 live_png=False, musb=None, micom_version=None):
+                 live_png=False, musb=None, micom_version=None, rtc=None, virtual_gps=False):
         self.touch = TouchController()
+        self.gps_uart = None
+        if virtual_gps:
+            from gd13my_gnss import VirtualGnss
+            from gd13my_mmio import OmapUart
+
+            self.gnss = VirtualGnss()
+            self.gps_uart = OmapUart()
         super().__init__(image, 'gd13my', 'boot', guest_exceptions=True, virtual_timer=True,
                          card=card, display=True, timer_irq=True, boot_trace=boot_trace, touch=self.touch,
-                         omap_public_rom=omap_public_rom, musb=phone_port.controller if phone_port else musb)
+                         omap_public_rom=omap_public_rom, musb=phone_port.controller if phone_port else musb,
+                         rtc=rtc, uart2=self.gps_uart)
         self.phone_port = phone_port
         self.usb_clock_units = usb_clock_units
         self.projection = projection
@@ -292,7 +301,12 @@ class WindowedRun(KernelRun):
             return False
         if isinstance(button, tuple):
             name, pressed = button
-            if name == 'reverse':
+            if name == 'gps' and self.gnss is not None:
+                enabled, fix = pressed
+                self.gnss.update(self.gps_uart, enabled, fix)
+                label = '연결' if enabled else '분리'
+                self.messages.put(('menu', f'가상 GPS {label} · COM2'))
+            elif name == 'reverse':
                 self.micom.report_rear_view(pressed)
                 mode = '후진 활성' if pressed else '후진 해제'
                 self.messages.put(('menu', f'{mode} · MICOM 후방 신호 전송'))
@@ -455,6 +469,8 @@ class WindowedRun(KernelRun):
         ticks = self.clock_ticks()
         if self.dma is not None and self.dma.playback_clock is not None:
             self.dma.service_playback(ticks)
+        if self.gnss is not None:
+            self.gnss.service(self.gps_uart, ticks, TIMER_HZ)
         if self.touch.pending is None and ticks >= self.next_touch_tick:
             try:
                 sample = self.pointer.get_nowait()
@@ -635,7 +651,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
          software_gl_app, assist_navi_start, assist_touch_calibration, app_volume, usb_port, libusb, panel,
          state_path=None, usb_on_test=False, projection=None, auto_calibrate=False,
          boot_trace=False, show_map_preview=False, host_utc_offset=None, boot_clock_units=None, usb_clock_units=None,
-         live_png=False, sample_performance=False, guest_audio_settings=None, host_filetime=False):
+         live_png=False, sample_performance=False, guest_audio_settings=None, host_filetime=False,
+         host_gl_backend=None, guest_rtc=False, virtual_gps=False):
     phone_port = None
     try:
         if boot_clock_units is not None:
@@ -663,6 +680,15 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
             card = ReadOnlyHsMmc(backing, first_lba=DISK_START_LBA, writable_lbas=(DISK_START_LBA, end))
             state = persistent_diska(state_path, card) if state_path is not None else nullcontext()
             with state as restored:
+                rtc = rtc_path = None
+                if guest_rtc:
+                    from gd13my_rtc import EpsonRtc
+
+                    rtc_path = state_path.with_suffix('.rtc.json') if state_path is not None else None
+                    offset = json.loads(rtc_path.read_text(encoding='utf-8')) if rtc_path and rtc_path.is_file() else 0
+                    if not isinstance(offset, int) or not -100 * 366 * 86400 <= offset <= 100 * 366 * 86400:
+                        raise ValueError('Invalid saved guest RTC offset')
+                    rtc = EpsonRtc(offset=offset)
                 # The changing mailbox bytes are outside the persistent image identity.
                 if host_utc_offset is not None:
                     backing.enable_host_utc(host_utc_offset)
@@ -672,7 +698,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                                   display_mode=display_mode, assist_navi_start=assist_navi_start,
                                   assist_touch_calibration=assist_touch_calibration, phone_port=phone_port,
                                   controls=panel, projection=projection, auto_calibrate=auto_calibrate,
-                                  boot_trace=boot_trace, usb_clock_units=usb_clock_units, live_png=live_png)
+                                  boot_trace=boot_trace, usb_clock_units=usb_clock_units, live_png=live_png,
+                                  rtc=rtc, virtual_gps=virtual_gps)
                 if host_filetime:
                     from gd13my_guest_clock import install_test_filetime
 
@@ -682,19 +709,24 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                 if software_gl_app is not None:
                     from gd13my_software_gl import GuestGL
 
-                    renderer = GuestGL(run, software_gl_app, preview=show_map_preview)
+                    renderer = GuestGL(run, software_gl_app, preview=show_map_preview, backend=host_gl_backend)
                     run.stock_renderer = renderer
                 guest_audio = None
                 try:
                     if guest_audio_settings is not None:
-                        from gd13my_guest_audio import GuestAudioOutput, GuestWaveTap
+                        from gd13my_guest_audio import GuestAudioOutput, GuestWaveTap, PcmCapture
                         from i30_receiver.audio_win import WavePlayback
 
-                        candidate = GuestAudioOutput(WavePlayback(), guest_audio_settings,
+                        sink = (PcmCapture(output.with_suffix('.guest-pcm.wav')) if guest_audio_settings.capture_only
+                                else WavePlayback())
+                        candidate = GuestAudioOutput(sink, guest_audio_settings,
                                                      output.with_suffix('.guest-audio.json'),
                                                      lambda status: messages.put(('guest_audio', status)))
                         try:
-                            GuestWaveTap(run, candidate)
+                            if guest_audio_settings.source == 'dma' and run.dma is not None:
+                                candidate.bind_mcbsp(run.dma, TIMER_HZ)
+                            else:
+                                GuestWaveTap(run, candidate)
                         except (OSError, ValueError) as error:
                             messages.put(('guest_audio', f'게스트 오디오 사용 불가 · {error}'))
                         else:
@@ -727,6 +759,16 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                 if renderer is not None:
                     report['stock_map'] = renderer.map_report()
                 report['virtual_micom_requests'] = list(run.micom.exchanges)
+                if rtc is not None:
+                    report['guest_rtc'] = {'reads': rtc.read_count, 'writes': rtc.write_count, 'offset': rtc.offset}
+                    if rtc_path is not None and report['stop'] != 'guest_error':
+                        staging = rtc_path.with_suffix('.tmp')
+                        staging.write_text(json.dumps(rtc.offset), encoding='utf-8')
+                        staging.replace(rtc_path)
+                if run.gnss is not None:
+                    report['virtual_gps'] = {'nmea_sentences': run.gnss.transmitted, 'enabled': run.gnss.enabled,
+                                             'guest_tx_first_bytes': run.gps_uart.output[:64].hex(),
+                                             'rx_pending_bytes': len(run.gps_uart.input)}
                 report['media']['overlay_sectors'] = len(card.overlay)
                 if restored is not None:
                     report['media']['restored_diska_sectors'] = restored
@@ -755,6 +797,8 @@ def main():
     parser.add_argument('--host-utc-offset', type=int, help='Supply current UTC to the reserved DiskA mailbox')
     parser.add_argument('--host-filetime', action='store_true',
                         help='Supply current host UTC through the WinCE FILETIME API for emulator tests')
+    parser.add_argument('--guest-rtc', action='store_true', help='Attach the virtual Epson calendar on WinCE I2C2')
+    parser.add_argument('--virtual-gps', action='store_true', help='Attach the editable virtual NMEA receiver on COM2')
     parser.add_argument('--save-state', type=Path, help='Keep guest DiskA and DiskA3 writes in a separate state database')
     parser.add_argument('--live-png', action='store_true', help='Write each changed LCD frame as a diagnostic PNG')
     parser.add_argument('--usb-port', metavar='BUS-PORT|auto',
@@ -763,6 +807,8 @@ def main():
     projection_mode = parser.add_mutually_exclusive_group()
     projection_mode.add_argument('--projection-ca', type=Path, help='Enable phone projection with this enrolled CA')
     projection_mode.add_argument('--projection-mock', action='store_true', help='Use a local synthetic projection peer')
+    parser.add_argument('--projection-decode', choices=('software', 'd3d11va', 'dxva2'), default='software',
+                        help='Choose H.264 decoding for the host-owned projection surface')
     projection_peer = parser.add_mutually_exclusive_group()
     projection_peer.add_argument('--projection-peer-name')
     projection_peer.add_argument('--projection-peer-sha256')
@@ -770,6 +816,14 @@ def main():
     parser.add_argument('--projection-key', type=Path, help='Enrolled receiver client key')
     parser.add_argument('--projection-audio-out', type=int, help='WinMM device index for projected audio')
     parser.add_argument('--no-guest-audio', action='store_true', help='Do not send WinCE PCM to the Windows speaker')
+    parser.add_argument('--guest-audio-source', choices=('wave', 'dma'), default='wave',
+                        help='Use accepted WaveOut buffers or actual McBSP playback DMA data')
+    parser.add_argument('--guest-pcm-capture', action='store_true',
+                        help='Capture up to 120 seconds of guest playback to WAV with the speaker off')
+    parser.add_argument('--guest-volume', type=int, choices=range(101), metavar='0–100', default=65,
+                        help='Set the initial guest playback volume percentage')
+    parser.add_argument('--host-gl-backend', choices=('auto', 'software'),
+                        help='Use hardware WGL when available or explicitly use software OpenGL')
     parser.add_argument('--projection-mic-in', type=int, help='WinMM device index for the optional projection microphone')
     parser.add_argument('--libusb', type=Path, help='Optional libusb DLL path for the physical USB port')
     parser.add_argument('--omap-public-rom', type=Path, help='32 KiB OMAP35x public ROM at physical 0x40014000')
@@ -837,7 +891,8 @@ def main():
             tls = (client_context(args.projection_ca, args.projection_peer_name, args.projection_peer_sha256,
                                   args.projection_cert, args.projection_key) if args.projection_ca else None)
             projection = Projection(av, messages, output, tls_factory=tls, mock=args.projection_mock,
-                                    audio_out=args.projection_audio_out, mic_in=args.projection_mic_in)
+                                    audio_out=args.projection_audio_out, mic_in=args.projection_mic_in,
+                                    video_backend=args.projection_decode)
         except (ImportError, OSError, ValueError) as error:
             parser.error(str(error))
 
@@ -845,7 +900,8 @@ def main():
     if sys.platform == 'win32' and not args.no_guest_audio:
         from gd13my_guest_audio import GuestAudioSettings
 
-        guest_audio_settings = GuestAudioSettings()
+        guest_audio_settings = GuestAudioSettings(volume=args.guest_volume / 100, source=args.guest_audio_source,
+                                                 capture_only=args.guest_pcm_capture)
 
     root = tk.Tk()
     root.title('GD13MY 순정 펌웨어')
@@ -869,6 +925,14 @@ def main():
         tk.Label(root, textvariable=projection_status, anchor='w', padx=8, pady=4, wraplength=775).pack(fill='x')
     displayed_frame = picture = stock_frame = projected_frame = None
     reverse = tk.BooleanVar(value=False)
+    if args.software_gl_app:
+        gl_bar = tk.Frame(root)
+        gl_bar.pack(fill='x', padx=8, pady=4)
+        gl_status = tk.StringVar(value='호스트 OpenGL 확인 중')
+        gl_mode = tk.StringVar(value=args.host_gl_backend or '기존 설정')
+        tk.Label(gl_bar, textvariable=gl_status, anchor='w').pack(side='left')
+        tk.OptionMenu(gl_bar, gl_mode, 'auto', 'software').pack(side='right')
+        tk.Label(gl_bar, text='호스트 OpenGL · 다음 시동에 적용').pack(side='right')
 
     pointer = SimpleQueue()
     panel = SimpleQueue()
@@ -886,6 +950,8 @@ def main():
     guest_seconds = touches = 0
     map_view = map_picture = None
     presentation = {}
+    perf_wall, perf_cpu = monotonic(), process_time()
+    perf_frames, perf_submit_ms, perf_label = 0, 0.0, ''
     boot_output = None
 
     def save_presentation():
@@ -897,6 +963,7 @@ def main():
         nonlocal worker, closing, pointer, panel, menu_button, boot_output
         nonlocal displayed_frame, picture, stock_frame, projected_frame, guest_visible, navigation_ready, pressed
         nonlocal idle, last_heartbeat, guest_seconds, touches, map_view, map_picture, power_error
+        nonlocal perf_wall, perf_cpu, perf_frames, perf_submit_ms, perf_label
         if window_closing or power_stopping or (worker is not None and worker.is_alive()):
             return
         # The previous boot has released USB and committed its DiskA overlay before this starts.
@@ -912,6 +979,13 @@ def main():
         rear_control.configure(state='disabled')
         guest_visible = navigation_ready = idle = False
         power_error = None
+        perf_wall, perf_cpu = monotonic(), process_time()
+        perf_frames, perf_submit_ms, perf_label = 0, 0.0, ''
+        host_gl_backend = None
+        if args.software_gl_app:
+            mode = gl_mode.get()
+            host_gl_backend = mode if mode in ('auto', 'software') else None
+            gl_status.set('호스트 OpenGL 확인 중')
         last_heartbeat = None
         guest_seconds = touches = 0
         canvas.itemconfigure(viewport, image='')
@@ -938,12 +1012,15 @@ def main():
                   args.assist_touch_calibration, args.app_volume, args.usb_port, args.libusb, panel,
                   args.save_state, args.usb_on_test, projection, args.auto_calibrate, args.boot_trace,
                   args.show_map_preview, args.host_utc_offset, int(clock_units), usb_clock_units, args.live_png),
-            kwargs={'guest_audio_settings': guest_audio_settings, 'host_filetime': args.host_filetime},
+            kwargs={'guest_audio_settings': guest_audio_settings, 'host_filetime': args.host_filetime,
+                    'host_gl_backend': host_gl_backend, 'guest_rtc': args.guest_rtc, 'virtual_gps': args.virtual_gps},
             daemon=True,
         )
         ignition_on.configure(state='disabled')
         ignition_off.configure(state='normal')
         menu_control.configure(state='normal')
+        if args.virtual_gps:
+            change_gps(during_boot=True)
         worker.start()
 
     def power_off():
@@ -965,6 +1042,7 @@ def main():
         nonlocal displayed_frame, stock_frame, projected_frame
         nonlocal map_view, map_picture
         nonlocal power_stopping, power_error
+        nonlocal perf_wall, perf_cpu, perf_frames, perf_submit_ms, perf_label
         if window_closing:
             if worker.is_alive():
                 root.after(100, refresh)
@@ -1006,6 +1084,10 @@ def main():
                 usb_status.set(payload)
             elif kind == 'guest_audio':
                 audio_status.set(payload)
+            elif kind == 'host_gl' and args.software_gl_app:
+                backend, renderer = payload
+                label = 'GPU' if backend == 'hardware' else '소프트웨어'
+                gl_status.set(f'호스트 OpenGL · {label} · {renderer}')
             elif kind == 'projection':
                 projection_status.set(payload)
             elif kind == 'idle':
@@ -1046,6 +1128,9 @@ def main():
             picture = tk.PhotoImage(data=frame, format='PPM') if frame is not None else None
             canvas.itemconfigure(viewport, image=picture or '')
             displayed_frame = frame
+            if frame is not None:
+                perf_frames += 1
+                perf_submit_ms = (monotonic() - started) * 1000
             if frame is not None and projected_frame is None:
                 phase = 'ready' if navigation_ready else 'boot'
                 stats = presentation.setdefault(phase, {'frames': 0, 'tk_seconds': 0.0,
@@ -1054,13 +1139,20 @@ def main():
                 stats['tk_seconds'] += monotonic() - started
                 stats['last_submit'] = started
         if worker.is_alive() and not power_stopping:
+            now = monotonic()
+            elapsed = now - perf_wall
+            if elapsed >= 1:
+                cpu = process_time()
+                perf_label = (f' · CPU {(cpu - perf_cpu) / elapsed:.0%}'
+                              f' · LCD {perf_frames / elapsed:.1f}/s · Tk {perf_submit_ms:.1f}ms')
+                perf_wall, perf_cpu, perf_frames = now, cpu, 0
             if idle:
                 activity = '게스트 대기 중'
             elif last_heartbeat is not None and monotonic() - last_heartbeat > 6:
                 activity = '게스트 진행 신호 대기 중'
             else:
                 activity = '실행 중' if guest_visible else '부팅 중'
-            status.set(f'{activity} · 게스트 {guest_seconds}초 · 터치 수신 {touches}회')
+            status.set(f'{activity} · 게스트 {guest_seconds}초 · 터치 {touches}회{perf_label}')
         root.after(33, refresh)
 
     def close():
@@ -1102,6 +1194,32 @@ def main():
     def queue_panel(button):
         if guest_visible and worker.is_alive() and not power_stopping:
             panel.put(button)
+
+    if args.virtual_gps:
+        from gd13my_gnss import GnssFix
+
+        gps_bar = tk.Frame(root)
+        gps_bar.pack(fill='x', padx=8, pady=4)
+        gps_connected = tk.BooleanVar(value=True)
+        gps_fields = [tk.StringVar(value=value) for value in ('37.4700', '127.0400', '0', '0')]
+
+        def change_gps(during_boot=False):
+            try:
+                fix = GnssFix(*(float(field.get()) for field in gps_fields))
+            except ValueError:
+                input_status.set('위도·경도·속도·방향 값을 확인하세요.')
+                return
+            update = ('gps', (gps_connected.get(), fix))
+            if during_boot:
+                panel.put(update)
+            else:
+                queue_panel(update)
+
+        tk.Checkbutton(gps_bar, text='가상 GPS', variable=gps_connected, command=change_gps).pack(side='left')
+        for label, field in zip(('위도', '경도', 'km/h', '방향 °'), gps_fields):
+            tk.Label(gps_bar, text=label).pack(side='left', padx=(6, 2))
+            tk.Entry(gps_bar, width=9, textvariable=field).pack(side='left')
+        tk.Button(gps_bar, text='적용', command=change_gps).pack(side='left', padx=6)
 
     def panel_button(label, key, button):
         tk.Button(bezel, text=label, command=lambda: queue_panel(button)).pack(side='left', padx=3)
@@ -1174,7 +1292,8 @@ def main():
             guest_audio_settings.volume = float(value) / 100
 
         tk.Checkbutton(audio_bar, text='음소거', variable=mute, command=mute_guest_audio).pack(side='right')
-        volume = tk.Scale(audio_bar, label='PC 스피커 음량', from_=0, to=100, orient='horizontal',
+        volume_label = 'WAV 캡처 음량' if guest_audio_settings.capture_only else 'PC 스피커 음량'
+        volume = tk.Scale(audio_bar, label=volume_label, from_=0, to=100, orient='horizontal',
                           length=160, command=guest_audio_volume)
         volume.set(round(100 * guest_audio_settings.volume))
         volume.pack(side='right', padx=3)
