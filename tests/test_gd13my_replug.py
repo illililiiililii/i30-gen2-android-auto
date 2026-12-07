@@ -5,6 +5,7 @@ from pathlib import Path
 from queue import SimpleQueue
 from struct import pack_into
 from tempfile import TemporaryDirectory
+from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -161,6 +162,18 @@ class ReplugTests(unittest.TestCase):
         run.replace_phone.assert_called_once_with(attach=False)
         run.tap.assert_called_once_with(399, 439)
         self.assertEqual(run.stage, 'map-reopen-frame')
+
+    def test_reopened_first_frame_is_reported_once(self):
+        run = self.run
+        run.stage = 'map-reopen-frame'
+        run.phone_port = SimpleNamespace(tls=SimpleNamespace(ready=True), acks=1, controller=Mock())
+        run.projection_pixels = Mock(return_value=[(255, 0, 0)])
+        run.log_milestone, run.capture_evidence, run.closing = Mock(), Mock(), Event()
+        run.inspect_projection()
+        run.inspect_projection()
+        self.assertTrue(run.manual_reopened and run.closing.is_set())
+        run.log_milestone.assert_called_once_with('manual-reopen-frame', acks=1)
+        run.phone_port.controller.set_cable.assert_called_once_with(False)
 
     def test_closed_scanout_does_not_block_serial_progress(self):
         run = self.run

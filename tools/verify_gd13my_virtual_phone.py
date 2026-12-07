@@ -1098,6 +1098,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             pixels = self.projection_pixels()
             if pixels and all(r > 210 and g < 35 and b < 35 for r, g, b in pixels):
                 self.manual_reopened = True
+                self.stage = 'map-reopened'
                 self.log_milestone('manual-reopen-frame', acks=phone.acks)
                 self.capture_evidence('manual-reopened')
                 phone.controller.set_cable(False)
