@@ -31,3 +31,13 @@ class FieldLogSummary(unittest.TestCase):
         self.assertIsNone(report['fps'])
         with self.assertRaisesRegex(ValueError, '128 KiB'):
             summarize(bytes(LOG_LIMIT + 1))
+
+    def test_torn_final_line_cannot_be_counted_as_a_complete_sample(self):
+        blob = (b'1 perf_ms_frames 5000 25\n1 decode_calls_ms 50 400\n'
+                b'1 display_dropped_suppressed 1 3\n1 system_busy_ms_ram_free 1000 2000000\n'
+                b'1 ram_total_va_free 4000000 9')
+        report = summarize(blob)
+        self.assertEqual((report['complete_samples'], report['incomplete_samples'], report['malformed_lines']),
+                         (0, 1, 1))
+        self.assertIsNone(report['min_available_virtual_bytes'])
+        self.assertEqual(summarize(blob + b'00000\n')['min_available_virtual_bytes'], 900000)

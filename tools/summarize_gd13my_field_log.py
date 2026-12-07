@@ -23,8 +23,10 @@ def summarize(blob):
     samples = elapsed = frames = calls = decode_ms = dropped = suppressed = busy = cpu_ms = 0
     min_ram = min_va = None
 
-    for line in blob.splitlines():
-        match = RECORD.fullmatch(line)
+    for line in blob.splitlines(keepends=True):
+        # The guest emits LF-terminated records. A torn final write can still
+        # look numeric while containing only a prefix of its last parameter.
+        match = RECORD.fullmatch(line.rstrip(b'\r\n')) if line.endswith(b'\n') else None
         if match:
             tick, a, b = (int(match[index]) for index in (1, 3, 4))
         if not match or max(tick, a, b) > UNAVAILABLE:
