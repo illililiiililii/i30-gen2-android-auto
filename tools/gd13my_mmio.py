@@ -623,6 +623,7 @@ class ReadOnlyHsMmc(EmptyHsMmc):
         self._bytes_read = 0
         self.writable_lbas = writable_lbas
         self.overlay = {}
+        self.initial_sectors = {}
         self.write_lba = None
         self.write_payload = bytearray()
         self.position = 0
@@ -773,10 +774,13 @@ class ReadOnlyHsMmc(EmptyHsMmc):
                 if len(data) != count * self.SECTOR:
                     self.set_status(self.DTO | self.ERRI)
                     return (1 << 19) | (self.state << 9)
-                if self.overlay:
+                if self.overlay or self.initial_sectors:
                     data = bytearray(data)
                     for index in range(count):
-                        sector = self.overlay.get(argument + index)
+                        lba = argument + index
+                        sector = self.overlay.get(lba)
+                        if sector is None:
+                            sector = self.initial_sectors.get(lba)
                         if sector is not None:
                             start = index * self.SECTOR
                             data[start:start + self.SECTOR] = sector

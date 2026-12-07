@@ -1,5 +1,7 @@
 from importlib.util import find_spec
 from pathlib import Path
+from struct import pack
+from tempfile import TemporaryDirectory
 import sys
 from threading import Event
 import unittest
@@ -9,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from view_gd13my import NAVIGATION_MENU_ACK, WindowedRun
 
 if find_spec('pyfatfs') is not None:
-    from verify_gd13my_oem_media import OemMediaRun, installer_stage_passed
+    from verify_gd13my_oem_media import OemMediaRun, installer_stage_passed, read_partition_journal
 else:
     OemMediaRun = None
 
@@ -23,12 +25,29 @@ class OemMediaRunTests(unittest.TestCase):
             'marker_delete_return': {'r0': '0x0'}}}
         self.assertFalse(installer_stage_passed('applied', report))
         report['native_installer']['marker_delete_return']['r0'] = '0x1'
+        self.assertFalse(installer_stage_passed('applied', report))
+        report['native_installer']['app_member_dispatch'] = {}
         self.assertTrue(installer_stage_passed('applied', report))
         report['media']['write_outcomes']['completed'] = 9
         self.assertFalse(installer_stage_passed('applied', report))
         report['media']['write_outcomes']['completed'] = 10
         report['stop'] = 'timeout'
         self.assertFalse(installer_stage_passed('applied', report))
+
+    def test_settings_journal_rejects_torn_duplicate_or_outside_records(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'settings.bin'
+            data = b'S' * 512
+            first = pack('<I', 100) + data
+            second = pack('<I', 102) + data
+            path.write_bytes(first + second)
+            self.assertEqual(read_partition_journal(path, 100, 102), {100: data, 102: data})
+            for invalid in (first + second[:-1], first * 2, second + first, pack('<I', 99) + data,
+                            pack('<I', 103) + data):
+                with self.subTest(length=len(invalid)):
+                    path.write_bytes(invalid)
+                    with self.assertRaises(ValueError):
+                        read_partition_journal(path, 100, 102)
 
     def test_handoff_can_finish_when_guest_ticks_stop_advancing(self):
         run = OemMediaRun.__new__(OemMediaRun)

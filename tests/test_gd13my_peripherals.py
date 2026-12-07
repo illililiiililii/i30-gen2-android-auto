@@ -556,6 +556,8 @@ class Gd13myPeripheralTests(unittest.TestCase):
             image.write(data + bytes(512))
             image.flush()
             card = ReadOnlyHsMmc(image, writable_lbas=(1, 2))
+            seed = b'S' * 512
+            card.initial_sectors[1] = seed
             card.write(0x10c, 4, 7 << 24)
             card.write(0x104, 4, 512)
             memory = {}
@@ -573,6 +575,9 @@ class Gd13myPeripheralTests(unittest.TestCase):
             dma.write(8, 4, 1)
             self.assertFalse(irq.irq_pending())
             card.write(0x108, 4, 1)
+            card.write(0x10c, 4, (17 << 24) | (1 << 21))
+            self.assertEqual(card.read_data(512), seed)
+            self.assertFalse(card.overlay)
             card.write(0x10c, 4, (24 << 24) | (1 << 21))
             for (word,) in struct.iter_unpack('<I', data):
                 card.write(0x120, 4, word)

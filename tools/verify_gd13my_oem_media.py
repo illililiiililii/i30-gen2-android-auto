@@ -292,8 +292,25 @@ def installer_stage_passed(stage, report):
     if stage == 'app-started':
         return ('app_member_dispatch' in trace and 'apply_completion_status' not in trace
                 and 'marker_delete_return' not in trace)
-    return ('apply_completion_status' in trace and trace.get('apply_common_return_one', {}).get('r0') == '0x1'
+    return ({'app_member_dispatch', 'apply_completion_status'} <= trace.keys()
+            and trace.get('apply_common_return_one', {}).get('r0') == '0x1'
             and trace.get('marker_delete_return', {}).get('r0') == '0x1')
+
+
+def read_partition_journal(path, first, last):
+    """Load a sorted RAM journal limited to one existing MBR partition."""
+    sectors = {}
+    previous = first - 1
+    with path.open('rb') as source:
+        for record in iter(lambda: source.read(516), b''):
+            if len(record) != 516:
+                raise ValueError('Truncated settings journal sector')
+            lba, = unpack_from('<I', record)
+            if not previous < lba <= last:
+                raise ValueError('Settings journal sector is duplicated, unordered or outside DiskA3')
+            sectors[lba] = record[4:]
+            previous = lba
+    return sectors
 
 
 def main():
@@ -309,6 +326,8 @@ def main():
     launch_arg.add_argument('--probe-with-stock-handler', action='store_true',
                             help='Replace only SAFPlayer in a disposable DiskA to probe while stock UComH runs')
     parser.add_argument('--seconds', default=140, type=int, metavar='1..3600')
+    parser.add_argument('--settings-journal', type=Path,
+                        help='Seed DiskA3 sectors from a prior boot without copying the internal media')
     parser.add_argument('--ram-journal', type=Path,
                         help='Save final volatile sectors as little-endian LBA32 plus 512 bytes each')
     parser.add_argument('--virtual-recovery-input', action='store_true',
@@ -416,6 +435,11 @@ def main():
                 first, last = partition['lba']
                 writes = (first, last + 1)
             card = ReadOnlyHsMmc(backing, first_lba=DISK_START_LBA, writable_lbas=writes)
+            if args.settings_journal:
+                settings = next((entry for entry in partitions if entry['index'] == 2), None)
+                if mbr[510:] != b'\x55\xaa' or settings is None or settings['lba'][1] >= end:
+                    parser.error('The settings journal requires a valid DiskA3 partition')
+                card.initial_sectors = read_partition_journal(args.settings_journal, *settings['lba'])
             usb = ReadOnlyUsbStorage(removable) if removable is not None else None
             image = ROM_PATH.read_bytes()
             if args.calibrate:
@@ -490,7 +514,7 @@ def main():
                             raise ValueError('Invalid RAM sector length')
                         journal.write(pack('<I', lba) + sector)
             report.update(usb_storage=usb.report() if usb else None, write_scope='volatile' if writes else 'read-only',
-                          writable_lbas=writes,
+                          writable_lbas=writes, settings_seed_sectors=len(card.initial_sectors),
                           stock_launcher=args.stock_launcher, probe_with_stock_handler=args.probe_with_stock_handler,
                           overlay_lba_ranges=sector_ranges(card.overlay),
                           internal_partitions=partitions)
