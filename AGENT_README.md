@@ -1,5 +1,11 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-07 순정 포맷 프로필과 OEM 전체 설치
+
+`ed282ba` 후보의 USB CRC 검사, MICOM 인계, 순정 설치기 APP 125개 적용과 USB 없는 콜드 부팅 메뉴를 순서대로 확인했다. 일반 순정 복귀 사본에서 OEM `[del]`로 잔존 파일 여섯 개를 삭제했고 두 FAT에서 공식 APP 119개 및 USB 없는 순정 메뉴 부팅을 확인했다. PC 사본 전용 정리 도구도 추가했다.
+
+`moviDisk0\FATFS`의 `FormatClusterSize`는 실제 비상 포맷 경계에 전달된다. .061의 FATUTIL 두 버전은 FAT32에 고정 클러스터 표를 사용해 16 KiB 요청에서도 8 KiB를 선택했다. 독립 순정 복구는 미입증이라 실기 설치는 HOLD다. [검증과 재개 조건](docs/testing/GD13MY_OEM_RECOVERY_QUALIFICATION.md)
+
 ## 2026-12-07 가속 마무리와 OEM 설치·복구
 
 실험 VID1에 SPS·PPS와 슬라이스 검증을 추가했다. 지원 밖 입력은 h264bsd로 전환하며 DMA 완료가 불명확하면 기존 버퍼 격리 정책을 유지한다. DirectDraw의 일시 점유에는 GDI로 출력한 뒤 다시 가속을 시도한다. 64 MHz 가상 WinCE에서 후방카메라 선점과 투사 복귀를 확인했다. DSP는 기본 비활성화다.
