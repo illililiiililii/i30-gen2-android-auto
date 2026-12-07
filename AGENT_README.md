@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-08 `28cae52` 실폰 Android Auto 뷰어 복구
+
+모의 투사 뷰어를 실폰 WinUSB 전달로 교체하고 `--host-filetime`을 추가했다. 기존 엄격 GAL 신뢰 자료, AA USB 오디오 설정 및 APP 125개를 사용해 실제 Samsung AOA, AAP 1.7, TLS 1.2, 115바이트 서비스 응답, 첫 프레임과 TMAP을 확인했다. WinUSB 엔드포인트 재개방만으로 폰의 이전 세션이 종료되지 않아 실제 케이블 분리·재연결 뒤 영상 복귀를 검증했다. AA 종료 후 순정 메뉴에서 다시 실행하고 케이블 재연결 뒤 세 번째 실폰 세션의 첫 프레임을 확인했다. 실기 설치는 HOLD다. [실폰 로그와 실행 조건](docs/testing/GD13MY_PHYSICAL_GAL_AUDIO_DISCOVERY.md#2026-12-08-28cae52-실폰-재검증)
+
 ## 2026-12-08 종료·복귀 안정성 및 3시간 시험 준비
 
 AA PCM STOP에서 WaveOut을 반환하고 다음 PCM에 다시 연다. 가상 Windows 뷰어는 LCD·지도 프레임 대기를 제한하고, 후진 중 기존 투사 입력을 지우며, DiskA3 설정을 SQLite에 보관한다. 일시적 AOA 실패는 한 번 재시도하며 재열거 기한을 표시한다. 새 PC용 OEM 후보 APP 125개 중 이전 대비 `i30usb.dll`만 바뀌었고 순정 복원 119개를 원본과 대조했다. 3시간 시험은 `tools/run_gd13my_virtual_phone.ps1 -Stress -PlanOnly`에서 시작 조건을 확인한다. 실기 설치는 HOLD다. [결함 재현과 검증](docs/testing/GD13MY_FINAL_STABILITY.md)

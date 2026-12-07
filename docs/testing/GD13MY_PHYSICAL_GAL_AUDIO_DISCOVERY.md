@@ -21,3 +21,13 @@ Open Headunit 3.3.0과 그 전신은 헤드유닛 인증서·키로 TLS 연결�
 오류 뒤 남은 AOA 세션에서는 첫 Bulk OUT이 Windows 오류 121로 멈추기도 했다. USB 가상 포트 재연결과 스마트폰의 활성 USB 기능 재열거 뒤 일반 Samsung 장치에서 다시 AOA로 진입했다. ADB가 Windows의 일반 USB 구성 조회를 점유한 경우에는 시험에서 시작한 ADB 서버를 종료한 뒤 전환했다. 폰의 기본 USB 설정과 개인 데이터는 변경하지 않았다.
 
 이번 실폰에서 순정 메뉴, Android Auto 대시보드, TMAP, 앱 목록을 캡처했다. 새 30분 시험은 이번 결과에 포함하지 않았다. 뷰어는 검증된 로컬 USB 오디오 구성으로 유지했다. 저장한 비교 로그는 `build/physical-phone-gal-20261207-195008-716`의 `host-utc` 및 `usb-audio`에 있다. 배포 후보의 소스 오디오 기본값은 변경하지 않았다.
+
+## 2026-12-08 `28cae52` 실폰 재검증
+
+처음 켜져 있던 뷰어는 `--projection-mock`으로 실행돼 실제 USB를 WinCE에 전달하지 않았다. 경로를 실폰 `--usb-port 1-2 --usb-on-test`로 바꾸자 Samsung `04e8:6860` WinUSB, 순정 AOA 전환 후 `18d1:2d01`의 직접 WinUSB 벌크 인터페이스 0, AAP 1.7을 확인했다. 그다음 WinCE가 1601년을 반환해 엄격 TLS가 연결을 거부했다. 단독 `--host-utc-offset`은 APP의 예약 파일만 갱신하며 이 후보의 수동 메뉴 경로에서는 게스트 시계를 초기화하지 않았다. 이전 실폰 성공의 로컬 뷰어 래퍼는 WinCE `GetSystemTimeAsFileTime`에 호스트 UTC를 공급했다.
+
+PC 시험 뷰어는 `--host-filetime`을 지정하면 기존 UTC 공급기를 사용한다. `--usb-port 1-2 --usb-on-test --host-filetime`과 기존 엄격 GAL CA·핀·헤드유닛 신원이 있는 별도 APP 사본, DiskA3의 AA USB 오디오 설정으로 실행한다. APP 125개를 `28cae52` 후보와 바이트 대조했다. 실제 WinCE TLS 인증, `AUTH_COMPLETE`, 115바이트 서비스 응답, 영상 3 및 PCM 4·5 개방, 첫 프레임과 TMAP 화면을 확인했다. 진단 자료는 로컬 `build/physical-28cae52-retest/`에 있다.
+
+뷰어의 `USB 다시 연결`로 기존 AOA 인터페이스를 닫고 다시 열었으나 폰이 이전 세션에 머물러 AAP 응답이 오지 않았다. 같은 액세서리의 엔드포인트 초기화·AAP 재시도 두 번으로도 회복하지 않았다. 이 기종의 순정 AOA 전환에서는 `28cae52`의 새 범용 호스트 AOA 전환 분기를 타지 않는다. 강제 분리 중 송신 감시자가 화면을 반환하는 시점에 WinCE 임시 USB 등록 정리 경고가 한 차례 발생했다. 새 리스너는 기동했고, 사용자가 같은 포트에 케이블을 다시 꽂은 뒤 Samsung 일반 모드에서 AOA로 재열거하여 새 AAP·TLS와 첫 프레임을 확인했다.
+
+두 번째 투사의 종료에서 `projection_peer_ended_map_return`과 리스너 종료를 확인했고 그때는 등록 정리 경고가 없었다. 순정 Android Auto 메뉴에서 새 리스너를 열고, Windows에서 사라졌던 폰을 같은 포트에 다시 연결해 세 번째 AAP·엄격 TLS·첫 프레임을 확인했다. 케이블을 연결한 채 종료 직후 다시 실행되는지는 이번 시험에서 확인되지 않았다. 뷰어·재연결·실폰 프로브·투사 Python 회귀 65건을 통과했다. 실기 설치 판정은 HOLD다.

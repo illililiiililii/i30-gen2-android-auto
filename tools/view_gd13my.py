@@ -635,7 +635,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
          software_gl_app, assist_navi_start, assist_touch_calibration, app_volume, usb_port, libusb, panel,
          state_path=None, usb_on_test=False, projection=None, auto_calibrate=False,
          boot_trace=False, show_map_preview=False, host_utc_offset=None, boot_clock_units=None, usb_clock_units=None,
-         live_png=False, sample_performance=False, guest_audio_settings=None):
+         live_png=False, sample_performance=False, guest_audio_settings=None, host_filetime=False):
     phone_port = None
     try:
         if boot_clock_units is not None:
@@ -673,6 +673,10 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                                   assist_touch_calibration=assist_touch_calibration, phone_port=phone_port,
                                   controls=panel, projection=projection, auto_calibrate=auto_calibrate,
                                   boot_trace=boot_trace, usb_clock_units=usb_clock_units, live_png=live_png)
+                if host_filetime:
+                    from gd13my_guest_clock import install_test_filetime
+
+                    install_test_filetime(run)
                 renderer = None
                 run.sample_performance = sample_performance
                 if software_gl_app is not None:
@@ -749,6 +753,8 @@ def main():
     parser.add_argument('--boot-trace', action='store_true', help='Record detailed WinCE API calls for boot diagnosis')
     parser.add_argument('--app-volume', type=Path, help='Use DiskA from a compact image while retaining the original map volumes')
     parser.add_argument('--host-utc-offset', type=int, help='Supply current UTC to the reserved DiskA mailbox')
+    parser.add_argument('--host-filetime', action='store_true',
+                        help='Supply current host UTC through the WinCE FILETIME API for emulator tests')
     parser.add_argument('--save-state', type=Path, help='Keep guest DiskA and DiskA3 writes in a separate state database')
     parser.add_argument('--live-png', action='store_true', help='Write each changed LCD frame as a diagnostic PNG')
     parser.add_argument('--usb-port', metavar='BUS-PORT|auto',
@@ -932,7 +938,7 @@ def main():
                   args.assist_touch_calibration, args.app_volume, args.usb_port, args.libusb, panel,
                   args.save_state, args.usb_on_test, projection, args.auto_calibrate, args.boot_trace,
                   args.show_map_preview, args.host_utc_offset, int(clock_units), usb_clock_units, args.live_png),
-            kwargs={'guest_audio_settings': guest_audio_settings},
+            kwargs={'guest_audio_settings': guest_audio_settings, 'host_filetime': args.host_filetime},
             daemon=True,
         )
         ignition_on.configure(state='disabled')
