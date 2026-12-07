@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-07 새 실폰 Windows USB 바인딩
+
+새 폰은 포트 1-2의 04e8:6860으로 열거됐고 캐시 설명자는 읽혔다. 활성 구성 조회 전 libusb_open이 -5를 반환했다. 현재 이 폰은 MTP와 모뎀에 연결돼 WinUSB 경로가 없다. 명시한 포트의 새 제조사 폰을 호스트에서 AOA로 전환하고 등록된 WinUSB 인터페이스를 선택하도록 개선했다. USB 디버깅 없이 시험하려면 PC의 대상 기능에서 USB 제어 전송 경로를 확보해야 한다. WinCE 펌웨어와 폰 설정은 보존했다. [바인딩 비교와 재검증](docs/testing/GD13MY_WINDOWS_USB_BINDING.md)
+
 ## 2026-12-07 Google Android Auto 실폰 영상 복구
 
 같은 APP과 엄격한 GAL 인증에서 순정 BT 우선은 서비스 응답 76바이트 뒤 채널 열기 없이 2회 종료됐다. 시험 게스트에서 AA USB 오디오를 선택하니 과거 30분 성공과 같은 응답 115바이트, 영상·PCM 채널 열기, Video Focus 및 첫 프레임을 확인했다. 대시보드·TMAP·앱 목록을 캡처했다. 실차 HOLD와 소스 기본값을 유지했다. [실폰 순서 및 재개 조건](docs/testing/GD13MY_PHYSICAL_GAL_AUDIO_DISCOVERY.md)

@@ -20,6 +20,7 @@ from i30_receiver.platform import Platform
 from i30_receiver.session import SessionManager
 from i30_receiver.transport import AoaTransport, Device, InterfaceNotReady, Timeout, TransportError
 from i30_receiver.usb_pc import PyUsb, _has_adb_interface, _usb_error_detail
+from i30_receiver.usb_winusb import SAMSUNG_AOA_INTERFACE_GUID, open_aoa_bulk_handle
 
 try:
     import av
@@ -98,7 +99,7 @@ class UsbPcDiagnosticsTests(unittest.TestCase):
         self.assertEqual(link.transport, 'winusb-direct')
         self.assertEqual((link.input_endpoint, link.output_endpoint), (0x81, 0x01))
         backend.bulk_handle_factory.assert_called_once_with(
-            vendor=0x18d1, product=0x2d01, address=8,
+            vendor=0x18d1, product=0x2d01, address=8, interface_number=0,
             input_endpoint=0x81, output_endpoint=0x01)
         backend.util.claim_interface.assert_not_called()
         link.close()
@@ -253,7 +254,7 @@ class Gd13myProjectionTests(unittest.TestCase):
         self.assertIs(phone.link, link)
         phone.controller.set_cable.assert_called_once_with(True, True)
 
-    def test_samsung_entity_not_found_reports_windows_driver_binding(self):
+    def test_entity_not_found_reports_windows_driver_binding_for_non_samsung(self):
         from usb.core import USBError
 
         port = PhonePort.__new__(PhonePort)
@@ -261,7 +262,7 @@ class Gd13myProjectionTests(unittest.TestCase):
         port.next_poll = 0
         port.device = None
         port.controller, port.backend, port.notify = Mock(), Mock(), Mock()
-        port.backend.devices.return_value = [Device(port.port, 0x04e8, 0x6860, 13)]
+        port.backend.devices.return_value = [Device(port.port, 0x22b8, 0x2e82, 13)]
         error = TransportError('Entity not found')
         error.__cause__ = USBError('Entity not found', error_code=-5)
         port.backend.active_configuration.side_effect = error
@@ -272,6 +273,57 @@ class Gd13myProjectionTests(unittest.TestCase):
         self.assertIn('WinUSB 바인딩', port.notify.call_args.args[0])
         port.backend.dispose.assert_called_once_with(port.backend.get_device.return_value)
         port.controller.set_cable.assert_not_called()
+
+    def test_explicit_non_samsung_port_switches_once_before_guest_sees_accessory(self):
+        port = PhonePort.__new__(PhonePort)
+        port.port = '1-2'
+        port.next_poll = 0
+        port.device = None
+        port.controller, port.backend, port.notify = Mock(), Mock(), Mock()
+        phone = Device(port.port, 0x22b8, 0x2e82, 13)
+        port.backend.devices.return_value = [phone]
+        port.backend.get_device.return_value = Mock(speed=3, bMaxPacketSize0=64, bDeviceClass=0)
+        port.backend.active_configuration.return_value = _FakeConfiguration([])
+        port.backend.control_in.return_value = b'\x02\x00'
+
+        self.assertFalse(phone.accessory)
+        self.assertFalse(port.poll())
+        self.assertIsNone(port.device)
+        port.controller.set_cable.assert_not_called()
+        port.backend.control_in.assert_called_once_with(phone, 51, 2, 1000)
+        self.assertEqual([call.args[1] for call in port.backend.control_out.call_args_list],
+                         [52, 52, 52, 52, 53])
+        port.backend.release_control.assert_called_once_with(phone)
+        port.next_poll = 0
+        self.assertFalse(port.poll())
+        port.backend.control_in.assert_called_once()
+
+        accessory = Device(port.port, 0x18d1, 0x2d01, 14)
+        port.backend.devices.return_value = [accessory]
+        port.backend.open_accessory.return_value = object()
+        port.next_poll = 0
+        self.assertTrue(port.poll())
+        port.backend.open_accessory.assert_called_once()
+        port.controller.set_cable.assert_called_once_with(True, True)
+
+    def test_open_aoa_winusb_uses_registered_mi_and_keeps_samsung_binding(self):
+        guid = '{b71d9481-9258-476c-a633-4de218a89389}'
+        generic = r'\\?\usb#vid_18d1&pid_2d01&mi_00#other#' + guid
+        adb = r'\\?\usb#vid_18d1&pid_2d01&mi_01#other#' + guid
+        samsung = r'\\?\usb#vid_18d1&pid_2d01&ms_comp_mtp&samsung_android#s26#' + SAMSUNG_AOA_INTERFACE_GUID
+        args = dict(vendor=0x18d1, product=0x2d01, address=6, interface_number=0,
+                    input_endpoint=0x81, output_endpoint=1)
+        with (patch('i30_receiver.usb_winusb._registered_winusb_guids', return_value=[guid]),
+              patch('i30_receiver.usb_winusb.interface_paths',
+                    side_effect=lambda g: [generic, adb] if g == guid else []),
+              patch('i30_receiver.usb_winusb.WinUsbBulkHandle') as open_handle):
+            open_aoa_bulk_handle(**args)
+            open_handle.assert_called_once_with(generic, 6, 0x81, 1)
+        with (patch('i30_receiver.usb_winusb._registered_winusb_guids', return_value=[]),
+              patch('i30_receiver.usb_winusb.interface_paths', return_value=[samsung]),
+              patch('i30_receiver.usb_winusb.WinUsbBulkHandle') as open_handle):
+            open_aoa_bulk_handle(**args)
+            open_handle.assert_called_once_with(samsung, 6, 0x81, 1)
 
     def test_phone_port_control_uses_direct_winusb_control_transfer(self):
         port = PhonePort.__new__(PhonePort)

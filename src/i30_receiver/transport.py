@@ -68,6 +68,27 @@ class AccessoryIdentity:
                 raise ValueError("Invalid AOA identity string")
             yield encoded + b"\x00"
 
+# Keep the accessory identity already used by the GD13MY CE client.
+GD13MY_ACCESSORY_IDENTITY = AccessoryIdentity(description="i30 GD13MY USB test")
+
+
+def request_aoa(backend: UsbBackend, device: Device, identity: AccessoryIdentity) -> int:
+    """Request AOA on a selected device and release control before reenumeration."""
+    try:
+        report = backend.control_in(device, 51, 2, 1000)
+        protocol = int.from_bytes(report, "little")
+        if len(report) != 2 or protocol not in (1, 2):
+            raise TransportError("Selected device did not report AOA 1 or 2")
+        for index, value in enumerate(identity.strings()):
+            backend.control_out(device, 52, index, value, 1000)
+        try:
+            backend.control_out(device, 53, 0, b"", 1000)
+        except Disconnected:
+            pass  # Device may reenumerate before the control request returns.
+        return protocol
+    finally:
+        backend.release_control(device)
+
 
 class AoaTransport:
     def __init__(self, backend: UsbBackend, port: str, platform, identity=AccessoryIdentity(),
@@ -98,19 +119,8 @@ class AoaTransport:
         if self.original_identity is not None and fingerprint != self.original_identity:
             raise TransportError("A different USB device appeared on the selected port")
         self.original_identity = fingerprint
-        try:
-            data = self.backend.control_in(device, 51, 2, 1000)
-            if len(data) != 2 or int.from_bytes(data, "little") not in (1, 2):
-                raise TransportError("Selected device did not report AOA 1 or 2")
-            self.platform.log("aoa", port=self.port, protocol=int.from_bytes(data, "little"))
-            for index, value in enumerate(self.identity.strings()):
-                self.backend.control_out(device, 52, index, value, 1000)
-            try:
-                self.backend.control_out(device, 53, 0, b"", 1000)
-            except Disconnected:
-                pass  # Device may reenumerate before the control request returns.
-        finally:
-            self.backend.release_control(device)
+        protocol = request_aoa(self.backend, device, self.identity)
+        self.platform.log("aoa", port=self.port, protocol=protocol)
         deadline = self.platform.clock() + self.reenumerate_seconds
         last_error = None
         while not self.platform.stop_requested() and self.platform.clock() < deadline:

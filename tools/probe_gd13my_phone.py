@@ -10,12 +10,12 @@ from time import monotonic, sleep
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
 from emulate_ce_usb import USB_ENDPOINT_RECORD_BYTES, USB_ENDPOINT_TABLE_STRIDE, UsbClient
+from gd13my_usb_pc import AUTO_PHONE_IDS
 from i30_receiver.cli import libusb_path
-from i30_receiver.transport import ACCESSORY_PRODUCTS, Disconnected, InterfaceNotReady, Timeout, TransportError
+from i30_receiver.transport import (GD13MY_ACCESSORY_IDENTITY, Disconnected, InterfaceNotReady,
+                                    Timeout, TransportError, request_aoa)
 from i30_receiver.usb_pc import PyUsb
 
-SAMSUNG = (0x04e8, 0x6860)
-ACCESSORIES = {(0x18d1, product) for product in ACCESSORY_PRODUCTS}
 DEFAULT_DLL = Path(__file__).resolve().parents[1] / 'build/ce-aa-usb-v6/i30usb.dll'
 
 
@@ -128,15 +128,20 @@ class LiveUsbClient(UsbClient):
 
 def attach(backend, device, dll, log):
     raw = backend.get_device(device)
-    link = None
-    try:
-        if identity(device) == SAMSUNG:
-            backend.control(device)
-        config = backend.active_configuration(raw)
-        if identity(device) != SAMSUNG:
+    if device.accessory:
+        try:
             # Save the descriptors before the direct WinUSB open releases libusb.
-            config = list(config)
-            link = backend.open_accessory(device, raw=raw, release_libusb=True)
+            config = list(backend.active_configuration(raw))
+        except TransportError:
+            backend.dispose(raw)
+            raise
+        link = backend.open_accessory(device, raw=raw, release_libusb=True)
+    else:
+        raw = backend.control(device)
+        link = None
+    try:
+        if link is None:
+            config = list(backend.active_configuration(raw))
         client = LiveUsbClient(dll, backend, device, config, link)
         result = client.attach()
         log('arm_usb_attach', **result, version_response_packets=client.wire_reads,
@@ -147,10 +152,8 @@ def attach(backend, device, dll, log):
     finally:
         if link is not None:
             link.close()
-        elif identity(device) == SAMSUNG:
-            backend.release_control(device)
         else:
-            backend.dispose(raw)
+            backend.release_control(device)
 
 
 def run_probe(backend, port, dll, log):
@@ -163,12 +166,16 @@ def run_probe(backend, port, dll, log):
     device = on_port()
     if device is None:
         raise TransportError('No device on the selected physical USB port')
-    if device.mass_storage or identity(device) not in ({SAMSUNG} | ACCESSORIES):
-        raise TransportError('Device is outside the .061 Android Auto test allowlist')
+    if device.mass_storage:
+        raise TransportError('Selected device is USB mass storage')
     log('windows_usb_enumerated', port=port, vid=f'{device.vendor:04x}', pid=f'{device.product:04x}')
     log('opening_windows_usb')
-    switching = identity(device) == SAMSUNG
-    if switching:
+    switching = not device.accessory
+    initial_identity = identity(device)
+    if switching and initial_identity not in AUTO_PHONE_IDS:
+        protocol = request_aoa(backend, device, GD13MY_ACCESSORY_IDENTITY)
+        log('host_aoa_switch', protocol=protocol)
+    elif switching:
         result = attach(backend, device, dll, log)
         if 'Switch' not in result['signals'] or not result['accepted']:
             raise TransportError('The ARM driver did not start the AOA switch')
@@ -177,7 +184,7 @@ def run_probe(backend, port, dll, log):
     last_error = None
     while monotonic() < deadline:
         device = on_port()
-        if device is not None and identity(device) in ACCESSORIES and not device.mass_storage:
+        if device is not None and device.accessory and not device.mass_storage:
             if switching and last_error is None:
                 log('aoa_reenumerated', port=port, pid=f'{device.product:04x}')
             try:
@@ -186,7 +193,7 @@ def run_probe(backend, port, dll, log):
                 last_error = exc
             else:
                 break
-        elif device is not None and not (switching and identity(device) == SAMSUNG and not device.mass_storage):
+        elif device is not None and not (switching and identity(device) == initial_identity and not device.mass_storage):
             raise TransportError('A different USB device appeared on the selected port')
         sleep(0.1)
     else:
@@ -198,10 +205,37 @@ def run_probe(backend, port, dll, log):
     log('arm_aa_version_verified', projection=False)
 
 
+def inspect_port(backend, port, log):
+    matches = [row for row in backend.devices() if row.port == port]
+    if len(matches) != 1:
+        raise TransportError('USB port is empty or ambiguous')
+    row = matches[0]
+    raw = backend.get_device(row)
+    log('windows_usb_enumerated', port=port, vid=f'{row.vendor:04x}', pid=f'{row.product:04x}',
+        accessory=row.accessory, speed=raw.speed)
+    try:
+        for index in range(raw.bNumConfigurations):
+            config = backend.invoke(lambda: raw[index])
+            for interface in config:
+                log('cached_usb_interface', configuration=config.bConfigurationValue,
+                    number=interface.bInterfaceNumber, alternate=interface.bAlternateSetting,
+                    usb_class=f'{interface.bInterfaceClass:02x}',
+                    subclass=f'{interface.bInterfaceSubClass:02x}', protocol=f'{interface.bInterfaceProtocol:02x}',
+                    endpoints=[f'{endpoint.bEndpointAddress:02x}' for endpoint in interface])
+        active = backend.active_configuration(raw)
+        log('windows_usb_opened', active_configuration=active.bConfigurationValue)
+    except TransportError as exc:
+        log('windows_usb_open_failed', message=str(exc))
+        raise
+    finally:
+        backend.dispose(raw)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
-    modes.add_argument('--list', action='store_true', help='List supported device IDs and ports without opening them')
+    modes.add_argument('--list', action='store_true', help='List USB IDs and ports without opening them')
+    modes.add_argument('--inspect', metavar='BUS-PORT', help='Inspect cached descriptors and try opening the USB port')
     modes.add_argument('--device', metavar='BUS-PORT', help='Run AOA and the version exchange on this port')
     parser.add_argument('--libusb', type=Path, default=libusb_path())
     parser.add_argument('--dll', type=Path, default=DEFAULT_DLL)
@@ -214,8 +248,11 @@ def main():
         backend = PyUsb(args.libusb)
         if args.list:
             for row in backend.devices():
-                if identity(row) in ({SAMSUNG} | ACCESSORIES):
-                    log('windows_usb_enumerated', port=row.port, vid=f'{row.vendor:04x}', pid=f'{row.product:04x}')
+                if row.port:
+                    log('windows_usb_enumerated', port=row.port, vid=f'{row.vendor:04x}', pid=f'{row.product:04x}',
+                        accessory=row.accessory, device_mass_storage=row.mass_storage)
+        elif args.inspect:
+            inspect_port(backend, args.inspect, log)
         else:
             if not args.dll.is_file():
                 raise ValueError(f'Build the ARM CE client first: {args.dll}')

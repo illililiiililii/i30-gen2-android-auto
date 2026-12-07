@@ -12,11 +12,13 @@ from gd13my_musb import DEVCTL, DMA_INTR, INTRRX, INTRTX, INTRUSB, HostMusb, Usb
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
 from i30_receiver.cli import libusb_path
-from i30_receiver.transport import ACCESSORY_PRODUCTS, Disconnected, Timeout, TransportError
+from i30_receiver.transport import (GD13MY_ACCESSORY_IDENTITY, Disconnected, Timeout, TransportError,
+                                    request_aoa)
 from i30_receiver.usb_pc import PyUsb
 
 
-PHONE_IDS = {(0x04e8, 0x6860)} | {(0x18d1, product) for product in ACCESSORY_PRODUCTS}
+# Automatic selection never sends vendor requests to arbitrary USB hardware.
+AUTO_PHONE_IDS = {(0x04e8, 0x6860)}
 VERSION_REQUEST = bytes.fromhex('00030006000100010006')
 VERSION_PREFIX = b'\x00\x03\x00\x08\x00\x02'
 USB_DIAGNOSTICS = os.environ.get('I30_USB_DIAGNOSTICS') == '1'
@@ -48,6 +50,7 @@ def _count(value):
 class PhonePort:
     def __init__(self, port, library, status, trace=None, *, wait_for_test=False):
         self.requested_port = port
+        self.switch_requested = None
         self.port = port
         try:
             self.backend = PyUsb(library or libusb_path())
@@ -180,6 +183,7 @@ class PhonePort:
     def reconnect(self):
         self.close_device()
         self.port = self.requested_port
+        self.switch_requested = None
         self.next_poll = monotonic() + 0.75
         self.diag('reconnect_requested', port=self.port)
         self.notify(f'물리 USB {self.port} · 가상 포트 다시 연결 중')
@@ -212,7 +216,8 @@ class PhonePort:
                       control_handles=_count(getattr(self.backend, 'control_handles', {})))
             if self.port == 'auto':
                 matches = [item for item in devices if item.port and
-                           (item.vendor, item.product) in PHONE_IDS and not item.mass_storage]
+                           not item.mass_storage and
+                           (item.accessory or (item.vendor, item.product) in AUTO_PHONE_IDS)]
                 if len(matches) > 1:
                     self.notify('호환 폰이 여러 대입니다. 실행 시 -UsbPort로 포트를 지정하세요.')
                     return False
@@ -227,22 +232,28 @@ class PhonePort:
                 self.notify('기기 분리 · USB 재열거 대기')
                 return True
             if candidate is None:
+                self.switch_requested = None
                 self.notify(f'물리 USB {self.port} 연결 대기')
                 return False
-            if candidate == self.device:
+            if candidate == self.device or candidate == getattr(self, "switch_requested", None):
                 return False
-            if (candidate.vendor, candidate.product) not in PHONE_IDS or candidate.mass_storage:
+            if candidate.mass_storage:
                 self.notify(f'USB {self.port} · 지원 대상 외 기기')
+                return False
+            host_switch = not candidate.accessory and (candidate.vendor, candidate.product) not in AUTO_PHONE_IDS
+            if host_switch and getattr(self, 'requested_port', self.port) == 'auto':
+                self.notify('이 폰으로 AOA를 시작하려면 실행 시 -UsbPort로 포트를 지정하세요.')
                 return False
             raw = self.backend.get_device(candidate)
             self.diag('device_opened', port=candidate.port, address=candidate.address,
                       vendor=f'{candidate.vendor:04x}', product=f'{candidate.product:04x}',
                       accessory=candidate.accessory)
-            stage = f'{candidate.vendor:04x}:{candidate.product:04x} 구성 조회'
+            label = f'{candidate.vendor:04x}:{candidate.product:04x}'
+            stage = f'{label} 장치 열기 및 구성 조회'
             try:
                 config = self.backend.active_configuration(raw)
-                if any(item.bInterfaceClass == 8 for item in config):
-                    raise TransportError('USB mass storage interface is present')
+                if raw.bDeviceClass == 9 or any(item.bInterfaceClass in (8, 9) for item in config):
+                    raise TransportError('The selected USB device exposes storage or a hub interface')
                 if raw.speed is not None and raw.speed > 3:
                     raise TransportError('The selected device requires a USB 2.0 link for this host model')
             except TransportError:
@@ -252,6 +263,16 @@ class PhonePort:
             if packet_size not in (8, 16, 32, 64):
                 self.backend.dispose(raw)
                 raise TransportError('Unsupported endpoint zero packet size')
+            if host_switch:
+                # The unmodified WinCE client only starts AOA for the legacy
+                # Samsung ID. Switch an explicitly selected new phone here.
+                stage = f'{label} 호스트 AOA 전환'
+                self.switch_requested = candidate
+                protocol = request_aoa(self.backend, candidate, GD13MY_ACCESSORY_IDENTITY)
+                self.next_poll = now + 0.75
+                self.diag('host_aoa_switch', port=candidate.port, protocol=protocol)
+                self.notify(f'물리 USB {self.port} · AOA {protocol} USB 재열거 대기')
+                return False
             # A newly enumerated accessory can still be waiting for WinUSB.
             # Keep the guest disconnected until the data interface is usable.
             if candidate.accessory:
@@ -283,8 +304,8 @@ class PhonePort:
             hint = ''
             if code == -3:
                 hint = ' · ADB 등 같은 장치를 사용 중인 프로그램을 확인하세요'
-            elif sys.platform == 'win32' and code == -5 and stage == '04e8:6860 구성 조회':
-                hint = ' · Android Auto 시작 전 Windows USB 접근 단계입니다. 이 기기의 WinUSB 바인딩을 확인하세요'
+            elif sys.platform == 'win32' and code == -5 and stage.endswith('장치 열기 및 구성 조회'):
+                hint = ' · AOA 요청 전입니다. Windows 장치 관리자에서 이 USB 기능의 WinUSB 바인딩을 확인하세요'
             self.notify(f'Windows USB 접근 실패 · {stage} · {error}{hint}')
             return False
 

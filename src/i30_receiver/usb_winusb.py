@@ -1,9 +1,7 @@
-"""Direct WinUSB bulk transport for the AOA data interface on Windows.
+"""Direct access to the Windows AOA interface selected from USB descriptors.
 
-libusb can assign both Samsung custom-GUID interfaces in a 63-byte AOA
-configuration to interface 0 and open the ADB handle for AOA bulk transfers.
-This module opens the AOA interface path directly. It does not change USB
-drivers, device identity, or firmware.
+Keep the Samsung custom binding and use the Windows-registered WinUSB
+interface for other composite AOA devices.
 """
 
 from __future__ import annotations
@@ -143,7 +141,7 @@ def interface_paths(guid_text=SAMSUNG_AOA_INTERFACE_GUID):
             if required.value:
                 buffer = ctypes.create_string_buffer(required.value)
                 detail = ctypes.cast(buffer, ctypes.POINTER(_InterfaceDetail))
-                detail.contents.cbSize = ctypes.sizeof(_InterfaceDetail)
+                detail.contents.cbSize = 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6
                 if not setup.SetupDiGetDeviceInterfaceDetailW(handle, ctypes.byref(data), detail,
                                                               required.value,
                                                               ctypes.byref(required), None):
@@ -158,23 +156,69 @@ def interface_paths(guid_text=SAMSUNG_AOA_INTERFACE_GUID):
     return paths
 
 
-def _path_matches(path, vendor, product):
-    lowered = path.lower()
-    return (f'vid_{vendor:04x}&pid_{product:04x}' in lowered and
-            'adb' not in lowered and 'mi_01' not in lowered)
+def _registered_winusb_guids(hardware_id):
+    """Read the interface GUIDs for the exact standard MI hardware ID."""
+    import winreg
+
+    key = rf'SYSTEM\CurrentControlSet\Enum\USB\{hardware_id}'
+    guids = set()
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as instances:
+            count, _, _ = winreg.QueryInfoKey(instances)
+            for index in range(count):
+                try:
+                    with winreg.OpenKey(instances, winreg.EnumKey(instances, index)) as device:
+                        service, _ = winreg.QueryValueEx(device, 'Service')
+                        if not isinstance(service, str) or service.casefold() != 'winusb':
+                            continue
+                        with winreg.OpenKey(device, 'Device Parameters') as parameters:
+                            for field in ('DeviceInterfaceGUIDs', 'DeviceInterfaceGUID'):
+                                try:
+                                    values, _ = winreg.QueryValueEx(parameters, field)
+                                except FileNotFoundError:
+                                    continue
+                                if isinstance(values, str):
+                                    values = [values]
+                                if not isinstance(values, list):
+                                    continue
+                                for value in values:
+                                    try:
+                                        guids.add('{' + str(UUID(value.strip('{}'))) + '}')
+                                    except (AttributeError, ValueError):
+                                        continue
+                except FileNotFoundError:
+                    continue
+    except FileNotFoundError:
+        pass  # A non-present or differently bound MI has no direct path.
+    return sorted(guids)
 
 
-def open_aoa_bulk_handle(*, vendor, product, address, input_endpoint, output_endpoint,
-                         guid_text=SAMSUNG_AOA_INTERFACE_GUID):
-    """Open the live AOA interface instead of the ADB handle libusb picks."""
-    paths = [path for path in interface_paths(guid_text)
-             if _path_matches(path, vendor, product)]
+def open_aoa_bulk_handle(*, vendor, product, address, interface_number,
+                         input_endpoint, output_endpoint):
+    """Open the live registered AOA interface, without trying an ADB path."""
+    identity = f'vid_{vendor:04x}&pid_{product:04x}'
+    hardware_id = f'{identity}&mi_{interface_number:02x}'
+    hardware_ids = {hardware_id}
+    if interface_number == 0:
+        hardware_ids.add(identity + '&ms_comp_mtp&samsung_android')
+
+    # The prior Samsung INF uses a custom devnode instead of MI_00.
+    try:
+        guids = set(_registered_winusb_guids(hardware_id)) | {SAMSUNG_AOA_INTERFACE_GUID}
+    except OSError as exc:
+        raise InterfaceNotReady(f'Cannot read the WinUSB binding for {hardware_id}: {exc}') from exc
+    paths = {}
+    for guid in sorted(guids):
+        for path in interface_paths(guid):
+            parts = path.lower().split('#')
+            if len(parts) >= 4 and parts[1] in hardware_ids:
+                # Allow different GUID aliases of the same live device interface.
+                paths.setdefault(tuple(parts[1:3]), path)
     if not paths:
-        raise InterfaceNotReady(
-            f'AOA WinUSB interface path was not found for {vendor:04x}:{product:04x}')
+        raise InterfaceNotReady(f'No live WinUSB AOA path for {hardware_id}')
     if len(paths) > 1:
-        raise InterfaceNotReady('Multiple live AOA WinUSB interface paths are present')
-    return WinUsbBulkHandle(paths[0], address, input_endpoint, output_endpoint)
+        raise InterfaceNotReady(f'Multiple live WinUSB AOA paths for {hardware_id}')
+    return WinUsbBulkHandle(next(iter(paths.values())), address, input_endpoint, output_endpoint)
 
 
 class WinUsbBulkHandle:

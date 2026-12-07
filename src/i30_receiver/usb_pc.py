@@ -99,8 +99,8 @@ class PyUsb:
         # Many USB sticks identify as per-interface rather than device class 8.
         try:
             configuration = self.active_configuration(raw)
-            if any(interface.bInterfaceClass == 8 for interface in configuration):
-                raise TransportError("Selected configuration contains a USB mass-storage interface")
+            if raw.bDeviceClass == 9 or any(i.bInterfaceClass in (8, 9) for i in configuration):
+                raise TransportError("Selected configuration contains USB storage or a hub")
         except TransportError:
             self.dispose(raw)
             raise
@@ -156,6 +156,11 @@ class PyUsb:
                 # libusb can index both custom WinUSB interfaces as 0. Open the
                 # selected AOA path itself rather than retrying on ADB's pipes.
                 from .usb_winusb import open_aoa_bulk_handle
+                if any(
+                    other != device and (other.vendor, other.product) == (device.vendor, device.product)
+                    for other in self.inventory
+                ):
+                    raise InterfaceNotReady("Multiple accessories share this VID/PID on Windows")
                 factory = self.bulk_handle_factory or open_aoa_bulk_handle
                 if release_libusb:
                     # This host denies a second WinUSB handle while libusb owns
@@ -165,6 +170,7 @@ class PyUsb:
                 bulk_handle = factory(
                     vendor=device.vendor, product=device.product,
                     address=getattr(raw, 'address', None),
+                    interface_number=interface.bInterfaceNumber,
                     input_endpoint=input_endpoint, output_endpoint=output_endpoint)
                 return UsbLink(self, bulk_handle, input_endpoint, output_endpoint,
                                interface_number=interface.bInterfaceNumber,

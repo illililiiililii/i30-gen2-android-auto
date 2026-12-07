@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from probe_gd13my_phone import InterfaceNotReady, LiveUsbClient, UsbClient, run_probe
+from i30_receiver.transport import Device
 
 
 def interface(number, subclass, endpoints):
@@ -39,7 +40,7 @@ class LivePhoneProbeTests(unittest.TestCase):
 
     def test_retries_existing_accessory_during_driver_startup(self):
         backend, log = Mock(), Mock()
-        device = SimpleNamespace(port='1-2', vendor=0x18d1, product=0x2d01, mass_storage=False)
+        device = Device('1-2', 0x18d1, 0x2d01, 7)
         backend.devices.return_value = [device]
         with (patch('probe_gd13my_phone.attach', side_effect=[
                   InterfaceNotReady('driver starting'), {'accepted': True, 'signals': ['Ready']}]) as attach,
