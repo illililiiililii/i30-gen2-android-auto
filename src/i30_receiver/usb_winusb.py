@@ -267,6 +267,9 @@ class WinUsbBulkHandle:
                                             ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32),
                                             ctypes.c_void_p]
         winusb.WinUsb_WritePipe.restype = ctypes.c_long
+        for operation in (winusb.WinUsb_ResetPipe, winusb.WinUsb_FlushPipe):
+            operation.argtypes = [ctypes.c_void_p, ctypes.c_ubyte]
+            operation.restype = ctypes.c_long
         winusb.WinUsb_ControlTransfer.argtypes = [
             ctypes.c_void_p, _SetupPacket, ctypes.c_void_p, ctypes.c_uint32,
             ctypes.POINTER(ctypes.c_uint32), ctypes.c_void_p]
@@ -437,6 +440,16 @@ class WinUsbBulkHandle:
                                        ctypes.byref(transferred), None):
             raise self._transfer_failure('bulk write', ctypes.get_last_error(), endpoint)
         return transferred.value
+
+    def reset_bulk_endpoints(self):
+        if self._closed or self._interface_handle is None:
+            raise Disconnected('AOA WinUSB interface is closed')
+        _, winusb = self._api()
+        for endpoint in (self.input_endpoint, self.output_endpoint):
+            if not winusb.WinUsb_ResetPipe(self._interface_handle, endpoint):
+                raise self._transfer_failure('pipe reset', ctypes.get_last_error(), endpoint)
+        if not winusb.WinUsb_FlushPipe(self._interface_handle, self.input_endpoint):
+            raise self._transfer_failure('input flush', ctypes.get_last_error(), self.input_endpoint)
 
     def close(self):
         if self._closed:

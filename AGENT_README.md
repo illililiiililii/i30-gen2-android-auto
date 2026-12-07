@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-07 순정 BT 호환 및 런타임 가속
+
+순정 BT 우선에서 USB 오디오·마이크 채널을 협상하고 WaveOut은 획득하지 않는다. 가상 WinCE에서 115바이트 응답, 영상 ACK 14개 및 순정 화면 복귀를 확인했다. Windows 뷰어는 AAP 버전 무응답 시 동일 액세서리의 파이프에 한해 최대 두 번 복구한다. 순정 AA 설정에서 소프트웨어, NEON, DirectDraw, 실험 DSP를 선택할 수 있으며 다음 AA 세션에 적용한다. DSP 기본 비활성화와 실기 설치 HOLD를 유지한다. [검증과 설정](docs/testing/GD13MY_BT_COMPAT_RUNTIME_ACCEL.md)
+
 ## 2026-12-07 WinCE 게스트 오디오
 
 순정 .061 WaveOut 드라이버가 승인한 PCM을 Windows 기본 재생 장치로 연결했다. 뷰어에 PC 음량과 음소거를 추가했고, McBSP 오디오 DMA의 프레임 완료를 가상 OMAP에서 처리한다. 실폰 TLS·TMAP 화면과 초기 PCM 제출을 확인했다. 실기 HOLD다. [오디오 경로 및 시험 기록](docs/testing/GD13MY_GUEST_AUDIO.md)

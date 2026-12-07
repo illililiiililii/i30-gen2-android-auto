@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+순정 BT 호환과 런타임 가속은 `build/gd13my-bt-runtime/`에 있다. 이전 후보와 동일한 WinCE에서 선택별 검증을 재개할 수 있다. [설정 및 시험](testing/GD13MY_BT_COMPAT_RUNTIME_ACCEL.md)
+
 가상 WinCE 오디오의 DMA 추적, 실폰 UART 및 Windows 출력 집계는 `build/gd13my-guest-audio/`에 있다. [오디오 경로와 시험](testing/GD13MY_GUEST_AUDIO.md)
 
 `build/gd13my-recovery-writer-and-video/`에 USB DLL만 바뀐 별도 APP 125개, 순정 APP 검증, 64 MHz 헤드리스 시험과 DiskA 쓰기 추적을 보관한다. TFAT부터 다시 조사할 때는 `application-entry-audit.json`과 `allocator-boundaries.jsonl`을 연다. [재현 범위와 보류 근거](testing/GD13MY_RECOVERY_WRITER_AND_VIDEO.md)

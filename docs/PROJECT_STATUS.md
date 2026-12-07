@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+순정 BT 우선으로 USB 채널 4·5와 영상을 함께 협상하는 경로를 가상 WinCE에서 통과했다. 소프트웨어 기본 가속 선택을 순정 AA 설정에 추가했고 실기 설치 HOLD를 유지한다. [시험 범위](testing/GD13MY_BT_COMPAT_RUNTIME_ACCEL.md)
+
 Windows 뷰어는 순정 .061 드라이버가 승인한 WaveOut PCM을 기본 재생 장치에 출력하며 PC 음량·음소거를 제공한다. [지원 형식과 시험 범위](testing/GD13MY_GUEST_AUDIO.md)
 
 가상 순정 비상 복구에서 `Application` 루트 엔트리를 포함한 상대 LBA 4113 쓰기가 드라이버에서 거부되는 것을 직접 확인했다. USB 장치 모드와 RAPI의 ROM 구성은 확인됐고 포트·권한·복구 가능성은 미확인이다. 별도 APP 125개 후보의 영상 수신 복사와 읽기 기한 진단을 개선해 가상 WinCE 및 순정 APP 검증을 통과했다. 실기 HOLD다. [직접 원인 및 신규 후보](testing/GD13MY_RECOVERY_WRITER_AND_VIDEO.md)

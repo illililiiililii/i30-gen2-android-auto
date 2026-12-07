@@ -1604,6 +1604,8 @@ class Settings(Machine):
         self.disabled = False
         self.dialog = None
         self.audio_options = False
+        self.acceleration_options = False
+        self.acceleration_file = b''
         self.projection_owner = None
         self.checks = {}
         self.files = set()
@@ -1643,8 +1645,9 @@ class Settings(Machine):
             return 0
         assert module == self.base and not owner and not data
         count, = struct.unpack('<H', self.cpu.mem_read(template + 8, 2))
-        assert count in (6, 8)
-        self.audio_options = count == 8
+        assert count in (6, 8, 12)
+        self.audio_options = count >= 8
+        self.acceleration_options = count == 12
         title = self.text(template + 22)
         assert title == 'Android Auto'
         cursor = (template + 24 + len(title.encode('utf-16-le')) + 3) & ~3
@@ -1661,6 +1664,9 @@ class Settings(Machine):
         if self.audio_options:
             expected += [(1006, 0xffff, 0x80, 9), (1007, 0xffff, 0x80, 9)]
             assert labels[2:4] == ['순정 블루투스 우선', 'Android Auto USB 오디오']
+        if self.acceleration_options:
+            expected += [(control, 0xffff, 0x80, 9) for control in range(1008, 1012)]
+            assert labels[4:8] == ['소프트웨어 (기본)', 'NEON', 'DirectDraw', 'DSP (실험용)']
         expected += [(1004, 0xffff, 0x82, 0), (1, 0xffff, 0x80, 1),
                      (2, 0xffff, 0x80, 0), (1002, 0xffff, 0x80, 0)]
         assert controls == expected
@@ -1673,12 +1679,12 @@ class Settings(Machine):
         return control
 
     def SetWindowPos(self, window, sibling, x, y, width, height, flags):
-        top = 84 if self.audio_options else 116
+        top = 12 if self.acceleration_options else (84 if self.audio_options else 116)
         assert (window, sibling, x, y, width, height, flags) == (20, 0, 194, top, 0, 0, 0x15)
         return 1
 
     def SendMessageW(self, checkbox, message, selected, reserved, *_):
-        assert checkbox in (1003, 1005, 1006, 1007) and not reserved
+        assert checkbox in (1003, 1005, 1006, 1007, 1008, 1009, 1010, 1011) and not reserved
         if message == 0xf1:
             self.checks[checkbox] = selected
             return 0
@@ -1686,18 +1692,37 @@ class Settings(Machine):
         return self.checks[checkbox]
 
     def CreateFileW(self, name, flags, share, security, disposition, attrs, template):
+        path = self.text(name)
         if flags == 0x80000000:
-            assert self.text(name) == r'\DiskA\Application\NAVI\i30-emu-utc.bin'
             assert (share, security, disposition, attrs, template) == (1, 0, 3, 0x80, 0)
+            if path == r'\DiskA3\i30-aa-accel.opt':
+                return 202 if path in self.files else -1
+            assert path == r'\DiskA\Application\NAVI\i30-emu-utc.bin'
             return 201 if self.case == 'clock-boot' else -1
         assert (flags, share, security, disposition, attrs, template) == (0x40000000, 0, 0, 2, 0x80, 0)
-        self.files.add(self.text(name))
+        self.files.add(path)
+        if path == r'\DiskA3\i30-aa-accel.opt':
+            self.acceleration_file = b''
+            return 202
         return 200
 
     def ReadFile(self, handle, out, length, consumed, overlapped, *_):
+        if handle == 202:
+            assert (length, overlapped) == (2, 0)
+            data = self.acceleration_file[:length]
+            if data:
+                self.cpu.mem_write(out, data)
+            self.put(consumed, len(data))
+            return 1
         assert (handle, length, overlapped) == (201, 24, 0)
         self.cpu.mem_write(out, struct.pack('<8s8H', b'I30UTC01', 2026, 11, 1, 23, 0, 52, 0, 0))
         self.put(consumed, length)
+        return 1
+
+    def WriteFile(self, handle, source, length, written, overlapped, *_):
+        assert (handle, length, overlapped) == (202, 1, 0)
+        self.acceleration_file = bytes(self.cpu.mem_read(source, length))
+        self.put(written, length)
         return 1
 
     def SetSystemTime(self, value, *_):
@@ -1727,7 +1752,7 @@ class Settings(Machine):
 
     def GetFileAttributesW(self, path, *_):
         name = self.text(path)
-        if name == r'\DiskA3\i30-aa-usb-audio.opt':
+        if name in (r'\DiskA3\i30-aa-usb-audio.opt', r'\DiskA3\i30-aa-neon-bgra.opt'):
             return 0x80 if name in self.files else 0xffffffff
         if name == r'\DiskA\i30-aa-safe.opt':
             return 0x80 if name in self.files else 0xffffffff
@@ -1775,6 +1800,8 @@ class Settings(Machine):
         return 1
 
     def GetLastError(self, *_):
+        if self.case == 'preferences':
+            return 2
         return 183 if self.case in ('already-running', 'duplicate-settings') else 0
 
     def Sleep(self, milliseconds, *_):
@@ -1872,23 +1899,25 @@ class Settings(Machine):
         self.start()
         assert self.dialog is not None
         audio_defaults = {1006: 1, 1007: 0} if self.audio_options else {}
+        accel_checks = {i: int(i == 1008) for i in range(1008, 1012)} if self.acceleration_options else {}
+        all_defaults = {**audio_defaults, **accel_checks}
         self.run(self.dialog, (20, 0x110, 0, 0))
-        assert self.checks == {1003: 0, 1005: 0, **audio_defaults}
+        assert self.checks == {1003: 0, 1005: 0, **all_defaults}
         self.checks[1003] = 1
         self.run(self.dialog, (20, 0x111, 1, 0))
         assert self.files == {r'\DiskA\i30auto.opt'}
         self.run(self.dialog, (20, 0x110, 0, 0))
-        assert self.checks == {1003: 1, 1005: 0, **audio_defaults}
+        assert self.checks == {1003: 1, 1005: 0, **all_defaults}
         self.checks[1005] = 1
         self.run(self.dialog, (20, 0x111, 1, 0))
         assert self.files == {r'\DiskA\i30auto.opt', r'\DiskA\i30boot.opt'}
         self.run(self.dialog, (20, 0x110, 0, 0))
-        assert self.checks == {1003: 1, 1005: 1, **audio_defaults}
+        assert self.checks == {1003: 1, 1005: 1, **all_defaults}
         self.checks[1003] = 0
         self.run(self.dialog, (20, 0x111, 1, 0))
         assert self.files == {r'\DiskA\i30boot.opt'}
         self.run(self.dialog, (20, 0x110, 0, 0))
-        assert self.checks == {1003: 0, 1005: 1, **audio_defaults}
+        assert self.checks == {1003: 0, 1005: 1, **all_defaults}
         self.checks[1005] = 0
         self.run(self.dialog, (20, 0x111, 1, 0))
         assert not self.files
@@ -1897,12 +1926,25 @@ class Settings(Machine):
             self.run(self.dialog, (20, 0x111, 1, 0))
             assert self.files == {r'\DiskA3\i30-aa-usb-audio.opt'}
             self.run(self.dialog, (20, 0x110, 0, 0))
-            assert self.checks == {1003: 0, 1005: 0, 1006: 0, 1007: 1}
+            assert self.checks == {1003: 0, 1005: 0, 1006: 0, 1007: 1, **accel_checks}
             self.checks.update(audio_defaults)
             self.run(self.dialog, (20, 0x111, 1, 0))
             assert not self.files
             self.run(self.dialog, (20, 0x110, 0, 0))
-            assert self.checks == {1003: 0, 1005: 0, **audio_defaults}
+            assert self.checks == {1003: 0, 1005: 0, **all_defaults}
+        if self.acceleration_options:
+            self.files.add(r'\DiskA3\i30-aa-neon-bgra.opt')
+            self.run(self.dialog, (20, 0x110, 0, 0))
+            assert self.checks[1009] == 1  # Existing runtime NEON preference
+            for selected in (1011, 1010, 1009, 1008):
+                self.checks.update({i: int(i == selected) for i in accel_checks})
+                self.run(self.dialog, (20, 0x111, 1, 0))
+                assert self.acceleration_file == bytes((b'SNDX'[selected - 1008],))
+                self.run(self.dialog, (20, 0x110, 0, 0))
+                assert self.checks[selected] == 1
+            self.acceleration_file = b'XX'
+            self.run(self.dialog, (20, 0x110, 0, 0))
+            assert self.checks[1008] == 1
         self.run(self.dialog, (20, 0x111, 1002, 0))
         assert 'No supported phone' in self.messages[-1]
         assert not self.values and self.removed == list(reversed(self.registrations))

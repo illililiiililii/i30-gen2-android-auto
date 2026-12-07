@@ -426,6 +426,7 @@ class GearheadStartupPhone(StreamingPhone):
     def __init__(self, context, frames, fps, startup, av_mode, audio_route=None):
         super().__init__(context, frames, fps)
         self.startup, self.av_mode = startup, av_mode
+        self.audio_route = audio_route
         self.expect_usb_audio = audio_route != 'stock-bt'
         self.advertised_channels = []
         self.opens = iter(())
@@ -498,7 +499,7 @@ class GearheadStartupPhone(StreamingPhone):
             self.steps.append(f'audio-focus-{data[1]}')
             # Only the solicited startup decision starts channel discovery.
             if data[2:] == b'\x10\x00':
-                if not self.expect_usb_audio:
+                if self.audio_route in ('stock-bt', 'stock-bt-compat'):
                     assert data == b'\x08\x03\x10\x00'
                 self.open_next()
         elif code == self.OPENED and channel in (1, 2, 3, 4, 5):
@@ -1028,7 +1029,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
     def replace_phone(self, *, attach):
         old = self.phone_port
         if isinstance(old, GearheadStartupPhone):
-            route = 'aa-usb' if old.expect_usb_audio else 'stock-bt'
+            route = old.audio_route
             phone = GearheadStartupPhone(old.context, 12, old.fps, old.startup, old.av_mode, route)
         else:
             phone = StreamingPhone(old.context, min(old.frames, 4), old.fps)
@@ -1254,9 +1255,12 @@ def verify_display_publishers(files, manifest):
             raise ValueError(f'Native navigation display publisher mismatch: {name}')
 
 
-def bench_settings(disk, staging, route, field_log, neon_bgra=False):
+ACCELERATION_MARKERS = {'software': b'S', 'neon': b'N', 'directdraw': b'D', 'dsp': b'X'}
+
+
+def bench_settings(disk, staging, route, field_log, neon_bgra=False, acceleration=None):
     """Seed changed DiskA3 sectors in the volatile MMC overlay."""
-    if route is None and not field_log and not neon_bgra:
+    if route is None and not field_log and not neon_bgra and acceleration is None:
         return {}
     with disk.open('rb') as stream:
         mbr = stream.read(512)
@@ -1271,7 +1275,12 @@ def bench_settings(disk, staging, route, field_log, neon_bgra=False):
     if neon_bgra:
         markers['/i30-aa-neon-bgra.opt'] = True
     with PyFatFS(str(disk), offset=start * 512, read_only=True) as fs:
-        changes = {name: wanted for name, wanted in markers.items() if fs.isfile(name) != wanted}
+        changes = {name: b'' if wanted else None for name, wanted in markers.items() if fs.isfile(name) != wanted}
+        if acceleration is not None:
+            path = '/i30-aa-accel.opt'
+            selection = ACCELERATION_MARKERS[acceleration]
+            if not fs.isfile(path) or fs.readbytes(path) != selection:
+                changes[path] = selection
     if not changes:
         return {}
     copy = staging / 'settings-seed.img'
@@ -1284,11 +1293,11 @@ def bench_settings(disk, staging, route, field_log, neon_bgra=False):
                 raise ValueError('DiskA3 image ended during the bench settings copy')
             volume.write(block)
     with PyFatFS(str(copy), preserve_case=True) as fs:
-        for name, wanted in changes.items():
-            if wanted:
-                fs.writebytes(name, b'')
-            else:
+        for name, content in changes.items():
+            if fs.isfile(name):
                 fs.remove(name)
+            if content is not None:
+                fs.writebytes(name, content)
     sectors = {}
     with disk.open('rb') as source, copy.open('rb') as volume:
         source.seek(start * 512)
@@ -1410,7 +1419,7 @@ def verify(args):
             phone.ui_config_experiment = args.ui_config_experiment
             phone.ui_config_discovery = args.ui_config_discovery
         phone.drop_after_discovery = args.drop_after_discovery
-        settings = bench_settings(args.disk, staging, args.audio_route, args.field_log, args.neon_bgra)
+        settings = bench_settings(args.disk, staging, args.audio_route, args.field_log, args.neon_bgra, args.acceleration)
         with args.disk.open('rb') as disk, patch.open('rb') as app:
             media = AppPartitionOverlay(disk, app)
             if manifest.get('emulator_utc_offset') is not None:
@@ -1562,6 +1571,8 @@ def verify(args):
                     status['field_log_malformed_lines'] = summary['malformed_lines']
                 neon_states = re.findall(rb' neon_bgra ([0-2]) 0\n', field_log)
                 status['field_neon_states'] = sorted({int(state) for state in neon_states})
+                modes = re.findall(rb' video_mode ([0-9]+) 0\n', field_log)
+                status['field_video_modes'] = sorted({int(mode) for mode in modes})
             if args.stream_frames and run.startup_error:
                 status['projection_startup_error'] = run.startup_error
     (args.output / 'virtual-phone.json').write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
@@ -1573,6 +1584,8 @@ def verify(args):
     if args.field_log and not status['field_log_complete']:
         return False
     if args.neon_bgra and status['field_neon_states'] not in ([1], [2]):
+        return False
+    if args.acceleration and status['field_video_modes'] != list(ACCELERATION_MARKERS[args.acceleration]):
         return False
     if args.startup_fault:
         return (status['stock_navigation'] and status['stock_menu'] and status['observed_after_tap'] and
@@ -1592,7 +1605,7 @@ def verify(args):
             return False
         if args.gearhead_av in ('microphone', 'both') and (phone.mic_status != 0 or not phone.mic_closed):
             return False
-        if args.audio_route == 'stock-bt' and status['gearhead']['waveout_queued']:
+        if args.audio_route in ('stock-bt', 'stock-bt-compat') and status['gearhead']['waveout_queued']:
             return False
     if args.expect_night_sensor and (status['night_mode'] is None or
                                     (args.replug_after_frame and status['replug_night_mode'] is None)):
@@ -1695,7 +1708,7 @@ def main():
                         help='Replay the stock handset handshake, then send or wait for video focus')
     parser.add_argument('--gearhead-av', choices=('inactive', 'playback', 'microphone', 'both'), default='inactive',
                         help='Exercise WaveOut or WaveIn after the replayed startup')
-    parser.add_argument('--audio-route', choices=('stock-bt', 'aa-usb'),
+    parser.add_argument('--audio-route', choices=('stock-bt', 'stock-bt-compat', 'aa-usb'),
                         help='Set the DiskA3 preference and require the corresponding Gearhead discovery channels')
     parser.add_argument('--fps', type=int, choices=(15, 24, 30), default=15)
     parser.add_argument('--cycles', type=int, default=1, help='Repeat native USB attach, input and display release')
@@ -1705,6 +1718,8 @@ def main():
                         help='Enable and extract the native diagnostics from a disposable DiskA3')
     parser.add_argument('--neon-bgra', action='store_true',
                         help='Select the gated GDI NEON converter in the disposable DiskA3')
+    parser.add_argument('--acceleration', choices=ACCELERATION_MARKERS,
+                        help='Test a runtime video selection through the disposable DiskA3')
     parser.add_argument('--camera', action='store_true', help='Inject the OEM reverse-gear event during the first stream')
     parser.add_argument('--restore-map', action='store_true', help='Tap the stock map button after the last USB detach')
     parser.add_argument('--reopen', action='store_true', help='Check a fresh TLS session after manually reopening AA')
@@ -1747,6 +1762,8 @@ def main():
         parser.error('--field-log requires an audited CE build and the native streaming test')
     if args.neon_bgra and not args.field_log:
         parser.error('--neon-bgra requires --field-log to verify the selected route')
+    if args.acceleration and not args.field_log:
+        parser.error('--acceleration requires --field-log to verify the runtime selection')
     if args.gearhead_av != 'inactive' and not args.gearhead_startup:
         parser.error('--gearhead-av requires --gearhead-startup')
     if args.audio_route and not args.gearhead_startup:

@@ -219,6 +219,13 @@ class UsbLink:
         if written != len(data):
             raise TransportError("Short USB bulk write")
 
+    def reset_bulk_endpoints(self):
+        if getattr(self.device, '_i30_direct_bulk', False) is True:
+            self.device.reset_bulk_endpoints()
+        else:
+            for endpoint in (self.input_endpoint, self.output_endpoint):
+                self.adapter.invoke(self.device.clear_halt, endpoint)
+
     def close(self):
         if getattr(self.device, '_i30_direct_bulk', False) is True:
             self.device.close()

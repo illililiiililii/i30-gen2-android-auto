@@ -62,6 +62,7 @@ struct I30Video {
 #endif
 #ifdef I30_CE_DSP_VIDEO
     I30DspVideo *dsp;
+    int dsp_requested;
     uint8_t *dsp_i420;
     unsigned dsp_i420_bytes;
 #endif
@@ -90,16 +91,24 @@ void free(void *memory)
         HeapFree(GetProcessHeap(), 0, memory);
 }
 
+#ifdef I30_RUNTIME_ACCELERATION
+I30Video *i30_video_open_selected(enum I30Acceleration acceleration)
+#else
 I30Video *i30_video_open(void)
+#endif
 {
     I30Video *video = malloc(sizeof(*video));
     if (!video)
         return 0;
     video->picture = 0;
 #ifdef I30_VIDEO_NEON_BGRA_OPT_IN
-    uint32_t marker = GetFileAttributesW(L"\\DiskA3\\i30-aa-neon-bgra.opt");
     video->neon_bgra = NEON_BGRA_OFF;
+#ifdef I30_RUNTIME_ACCELERATION
+    if (acceleration == I30_ACCEL_NEON)
+#else
+    uint32_t marker = GetFileAttributesW(L"\\DiskA3\\i30-aa-neon-bgra.opt");
     if (marker != UINT32_MAX && !(marker & 0x10U))
+#endif
         video->neon_bgra = IsProcessorFeaturePresent(I30_PF_ARM_NEON) ?
                            NEON_BGRA_ENABLED : NEON_BGRA_UNAVAILABLE;
 #endif
@@ -117,7 +126,12 @@ I30Video *i30_video_open(void)
         return 0;
     }
 #ifdef I30_CE_DSP_VIDEO
-    video->dsp = i30_dsp_video_open();
+#ifdef I30_RUNTIME_ACCELERATION
+    video->dsp_requested = acceleration == I30_ACCEL_DSP;
+#else
+    video->dsp_requested = 1;
+#endif
+    video->dsp = video->dsp_requested ? i30_dsp_video_open() : 0;
     video->dsp_i420 = 0;
     video->dsp_i420_bytes = 0;
 #endif
@@ -137,7 +151,7 @@ void i30_video_measure(I30Video *video, I30FieldDiag *diag)
 #ifdef I30_CE_DSP_VIDEO
     if (video->dsp)
         i30_dsp_video_measure(video->dsp, diag);
-    else
+    else if (video->dsp_requested)
         i30_field_event(diag, "dsp_fallback", I30_DSP_STATE_ALLOC_FAILED, 0);
 #endif
 }

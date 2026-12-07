@@ -235,11 +235,12 @@ class Gd13myProjectionTests(unittest.TestCase):
         phone = PhonePort.__new__(PhonePort)
         phone.requested_port = phone.port = '1-2'
         phone.next_poll = 0
+        phone.version_deadline = phone.recovery_candidate = None
         phone.device = phone.raw = phone.link = None
         phone.controller, phone.backend, phone.notify = Mock(), Mock(), Mock()
         accessory = Device(phone.port, 0x18d1, 0x2d01, 6)
         raw = Mock(speed=3, bMaxPacketSize0=64)
-        link = object()
+        link = Mock(input_endpoint=0x81, output_endpoint=0x01)
         phone.backend.devices.return_value = [accessory]
         phone.backend.get_device.return_value = raw
         phone.backend.active_configuration.return_value = Configuration()
@@ -250,8 +251,11 @@ class Gd13myProjectionTests(unittest.TestCase):
         phone.controller.set_cable.assert_not_called()
 
         phone.next_poll = 0
+        phone.recovery_candidate = accessory
         self.assertTrue(phone.poll())
         self.assertIs(phone.link, link)
+        link.reset_bulk_endpoints.assert_called_once_with()
+        self.assertIsNone(phone.recovery_candidate)
         phone.controller.set_cable.assert_called_once_with(True, True)
 
     def test_entity_not_found_reports_windows_driver_binding_for_non_samsung(self):
@@ -260,6 +264,7 @@ class Gd13myProjectionTests(unittest.TestCase):
         port = PhonePort.__new__(PhonePort)
         port.port = '1-2'
         port.next_poll = 0
+        port.version_deadline = None
         port.device = None
         port.controller, port.backend, port.notify = Mock(), Mock(), Mock()
         port.backend.devices.return_value = [Device(port.port, 0x22b8, 0x2e82, 13)]
@@ -278,6 +283,7 @@ class Gd13myProjectionTests(unittest.TestCase):
         port = PhonePort.__new__(PhonePort)
         port.port = '1-2'
         port.next_poll = 0
+        port.version_deadline = port.recovery_candidate = None
         port.device = None
         port.controller, port.backend, port.notify = Mock(), Mock(), Mock()
         phone = Device(port.port, 0x22b8, 0x2e82, 13)
@@ -416,7 +422,7 @@ class Gd13myProjectionTests(unittest.TestCase):
         self.assertIsNone(port.take_projection_link())
         self.assertEqual(port.next_poll, float('inf'))
 
-    def test_version_write_timeout_reports_physical_replug_and_discards_old_response(self):
+    def test_version_write_timeout_schedules_reset_and_discards_old_response(self):
         port = PhonePort.__new__(PhonePort)
         port.link, port.backend, port.notify = Mock(), Mock(), Mock()
         port.device, port.config = Mock(), 1
@@ -429,10 +435,26 @@ class Gd13myProjectionTests(unittest.TestCase):
 
         message, = port.notify.call_args.args
         self.assertIn('WinCE Android Auto 버전 요청', message)
-        self.assertIn('휴대폰 USB 케이블을 뺐다가 다시 연결하세요', message)
+        self.assertIsNotNone(port.version_deadline)
         self.assertIsNone(port.version_input)
         self.assertIsNone(port.take_projection_link())
         port.link.close.assert_not_called()
+
+    def test_stale_version_retry_is_limited_and_uses_the_same_accessory(self):
+        port = PhonePort.__new__(PhonePort)
+        port.requested_port = port.port = '1-2'
+        port.device = Device('1-2', 0x18d1, 0x2d01, 6)
+        port.version_retries = 0
+        port.version_deadline = 1
+        port.close_device, port.notify = Mock(), Mock()
+        with patch('gd13my_usb_pc.monotonic', return_value=2):
+            self.assertTrue(port.poll())
+        self.assertEqual(port.recovery_candidate, port.device)
+        self.assertIsNone(port.version_deadline)
+        self.assertTrue(port.recover_version())
+        self.assertFalse(port.recover_version())
+        self.assertEqual(port.close_device.call_count, 2)
+        self.assertIn('케이블을 다시 연결', port.notify.call_args.args[0])
 
     def test_pending_physical_read_does_not_wait_on_the_guest_thread(self):
         ready = Event()

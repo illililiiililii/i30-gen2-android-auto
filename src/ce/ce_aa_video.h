@@ -2,6 +2,7 @@
 #define I30_CE_AA_VIDEO_H
 
 #include "ce_minimal.h"
+#include "ce_aa_acceleration.h"
 #include "ce_aa_video_frame.h"
 
 enum { I30_VIDEO_INPUT_LIMIT = 2 * 1024 * 1024 };
@@ -30,7 +31,11 @@ void i30_video_set_overlay(I30Video *video, struct I30UyvyOverlay *overlay);
 void i30_video_yield_overlay(I30Video *video);
 #endif
 
+#ifdef I30_RUNTIME_ACCELERATION
+I30Video *i30_video_open_selected(enum I30Acceleration acceleration);
+#else
 I30Video *i30_video_open(void);
+#endif
 void i30_video_close(I30Video *video);
 #ifdef I30_FIELD_DIAGNOSTICS
 struct I30FieldDiag;

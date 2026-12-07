@@ -243,8 +243,13 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           local_mtls_test=False, custom_peer_validation=None, custom_key_type='all', aa_diagnostics=False,
           night_sensor=False, audio_playback=False, audio_capture=False, neon_bgra=False,
           h264_neon_chroma=False, directdraw_output=False, video_decoder='h264bsd', neon_uyvy=False,
-          neon_bgra_opt_in=False):
-    dsp_video = video_decoder == 'dsp'
+          neon_bgra_opt_in=False, runtime_acceleration=False):
+    if runtime_acceleration and (neon_bgra or h264_neon_chroma):
+        raise ValueError('Runtime acceleration cannot use an always-on NEON bench implementation')
+    dsp_video = video_decoder == 'dsp' or runtime_acceleration
+    directdraw_output = directdraw_output or runtime_acceleration
+    neon_uyvy = neon_uyvy or runtime_acceleration
+    neon_bgra_opt_in = neon_bgra_opt_in or runtime_acceleration
     if dsp_video and (virtual_lcd_bench or not h264_source or not bearssl_source):
         raise ValueError('The DSP experiment requires a native-window h264bsd fallback build')
     if neon_uyvy and not directdraw_output:
@@ -294,6 +299,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 ('i30aa.exe', 'ce_aa_usb_settings.c', SETTINGS_API, False),
                 (NAVIGATION_MODULE, 'ce_aa_native_display.cpp', NATIVE_API, True)):
             tls = target == DRIVER and tls_library is not None
+            if runtime_acceleration and target == 'i30aa.exe':
+                api = (*api, 'WriteFile')
             if tls:
                 api = (*api, *TLS_API)
             video = tls and h264_source is not None
@@ -321,6 +328,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
             asm.write_text(import_assembly(exports, api), encoding='ascii')
             elf = work / (target + '.elf')
             units = [asm]
+            if runtime_acceleration and target != NAVIGATION_MODULE:
+                units.append('-DI30_RUNTIME_ACCELERATION')
             if target == DRIVER:
                 units.extend((f'-DI30_AOA_MANUFACTURER="{aoa_manufacturer}"',
                               f'-DI30_AOA_MODEL="{aoa_model}"', f'-DI30_AOA_VERSION="{aoa_version}"',
@@ -543,6 +552,8 @@ def main():
                         help='Advertise and handle a WinCE PCM media sink when its WaveOut format is available')
     parser.add_argument('--audio-capture', action='store_true',
                         help='Advertise a WaveIn microphone that opens on a projected voice request')
+    parser.add_argument('--runtime-acceleration', action='store_true',
+                        help='Build the stock settings selector and all optional video paths with software as the safe default')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
     if args.video_decoder == 'dsp' and (args.virtual_lcd_bench or not args.h264_source):
@@ -573,6 +584,9 @@ def main():
         parser.error('--audio-playback requires --h264-source')
     if args.audio_capture and not args.audio_playback:
         parser.error('--audio-capture requires --audio-playback')
+    if args.runtime_acceleration and (not args.h264_source or args.virtual_lcd_bench or
+                                      args.neon_bgra or args.h264_neon_chroma):
+        parser.error('--runtime-acceleration requires native h264bsd and runtime-gated NEON')
     try:
         manufacturer_bytes = args.aoa_manufacturer.encode('ascii')
     except UnicodeEncodeError:
@@ -613,7 +627,7 @@ def main():
                    audio_capture=args.audio_capture, neon_bgra=args.neon_bgra,
                    h264_neon_chroma=args.h264_neon_chroma, directdraw_output=args.directdraw_output,
                    video_decoder=args.video_decoder, neon_uyvy=args.neon_uyvy,
-                   neon_bgra_opt_in=args.neon_bgra_opt_in)
+                   neon_bgra_opt_in=args.neon_bgra_opt_in, runtime_acceleration=args.runtime_acceleration)
     print(json.dumps(report, indent=2))
 
 

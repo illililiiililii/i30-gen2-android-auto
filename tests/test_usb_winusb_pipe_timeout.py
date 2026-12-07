@@ -2,7 +2,7 @@ import ctypes
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -53,6 +53,13 @@ class WinUsbPipeTimeoutTests(unittest.TestCase):
         self.handle._set_timeout(0x81, 20)
         self.handle._set_timeout(0x81, 20)
         self.assertEqual(self.winusb.WinUsb_SetPipePolicy.call_count, 4)
+
+    def test_recovery_resets_only_the_accessor_endpoints_and_flushes_input(self):
+        interface = self.handle._interface_handle
+        self.handle.reset_bulk_endpoints()
+        self.assertEqual(self.winusb.mock_calls, [call.WinUsb_ResetPipe(interface, 0x81),
+                                                call.WinUsb_ResetPipe(interface, 0x01),
+                                                call.WinUsb_FlushPipe(interface, 0x81)])
 
     def test_pending_control_transfer_is_drained_before_closing_event(self):
         for wait, failure, cancel_result, completed in (

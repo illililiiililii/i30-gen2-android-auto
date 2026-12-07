@@ -105,7 +105,7 @@ USB_TEST_EVENT = re.compile(b'|'.join(re.escape(marker) for marker in USB_MARKER
 LCD_BLIT_EVENT = re.compile(rb'i30 LCD blit (begin|end)\r*\n')
 USB_TEST_TAIL = max(map(len, USB_MARKERS)) - 1
 PROJECTION_RELEASED = b'i30 CE projection released the display.'
-USB_SESSION_READY = b'i30 CE authenticated service discovery completed.'
+USB_SESSION_READY = b'i30 CE projection frame presented.'
 USB_RECOVERY_LIMIT = 3
 NAVIGATION_KEYS = {
     'position': (b'\x60\x02\x1f\x01', '현위치'),

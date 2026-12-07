@@ -40,6 +40,7 @@ class Vid1(Machine):
         self.heap_next = 0x21000000
         self.allocations = {}
         self.history_requests = []
+        self.neon_queries = 0
         self.cpu.mem_map(self.heap_next, 32 * 1024 * 1024)
         self.cpu.mem_map(INPUT, 3 * 1024 * 1024)
         self.target = RAM + 0x500
@@ -48,6 +49,12 @@ class Vid1(Machine):
 
     def call(self, symbol, *args):
         return self.run(self.functions[symbol], args)
+
+    def open_decoder(self):
+        if 'i30_video_open_selected' in self.functions:
+            selection = {'software-selected': 'S', 'neon-unavailable': 'N'}.get(self.mode, 'X')
+            return self.call('i30_video_open_selected', ord(selection))
+        return self.call('i30_video_open')
 
     def send(self, video, data, expected=None):
         self.expected = expected if expected is not None else data
@@ -76,6 +83,11 @@ class Vid1(Machine):
     def GetFileAttributesW(self, path, *_):
         assert self.text(path) == r'\DiskA3\i30-aa-neon-bgra.opt'
         return 0xffffffff
+
+    def IsProcessorFeaturePresent(self, feature, *_):
+        assert feature == 0x8000001b
+        self.neon_queries += 1
+        return 0
 
     def SetLastError(self, value, *_):
         self.error = value
@@ -207,7 +219,7 @@ def verify(build, mode, width, height):
     packets = [bytes(packet) for packet in codec.parse(fixture) + codec.parse()]
     assert len(packets) == 4
     test = Vid1(build, mode, width, height)
-    decoder = test.call('i30_video_open')
+    decoder = test.open_decoder()
     assert decoder
     if mode in ('split-headers', 'restart-idr-then-fail'):
         idr = re.search(rb'\x00\x00\x00?\x01[\x25\x45\x65]', packets[0])
@@ -242,8 +254,9 @@ def verify(build, mode, width, height):
         assert commands == normal[:4] + normal[-4:]
         assert (test.hardware_frames, test.software_frames) == (1, 2)
         assert test.history_requests[:2] == [65536, 131072]
-    elif mode == 'no-device':
+    elif mode in ('no-device', 'software-selected', 'neon-unavailable'):
         assert not commands and (test.hardware_frames, test.software_frames) == (0, 3)
+        assert test.neon_queries == int(mode == 'neon-unavailable')
     elif mode == 'second-alloc-fails':
         assert commands == [ALLOC, ALLOC, FREE] and test.software_frames == 3
     elif mode in ('short-input', 'short-output'):
@@ -263,7 +276,7 @@ def verify(build, mode, width, height):
                            'restart-idr-then-fail', 'cleanup-fails')
     assert (test.claim_open, test.device_open, bool(test.buffers)) == (quarantined,) * 3
     if quarantined:
-        retry = test.call('i30_video_open')
+        retry = test.open_decoder()
         assert test.send(retry, packets[0]) == 1
         test.call('i30_video_close', retry)
         assert [entry for entry in test.events if isinstance(entry, int)] == commands
@@ -280,3 +293,7 @@ if __name__ == '__main__':
     for case in ('split-headers', 'gdi-output', 'no-device', 'second-alloc-fails', 'short-input', 'short-output', 'bad-slot',
                  'second-decode-fails', 'second-status-fails', 'restart-idr-then-fail', 'cleanup-fails', 'large-history', 'history-grow-fails'):
         verify(args.build, case, 320, 240)
+    runtime = json.loads((args.build / 'abi.json').read_bytes())['i30usb.dll']['video_function_rvas']
+    if 'i30_video_open_selected' in runtime:
+        for case in ('software-selected', 'neon-unavailable'):
+            verify(args.build, case, 320, 240)

@@ -8,6 +8,10 @@ static unsigned acquires, releases, writes, losses, gains, acks, stock_focus_rep
 static Projection session;
 static const BYTE *last_pcm;
 static unsigned pcm_head, pcm_tail;
+static uint8_t scratch[I30_PLAYBACK_BYTES];
+
+void *LocalAlloc(uint32_t flags, uint32_t bytes) { (void)flags; return bytes == sizeof(scratch) ? scratch : 0; }
+void *LocalFree(void *buffer) { (void)buffer; return 0; }
 
 void OutputDebugStringW(const CE_WCHAR *text) { (void)text; }
 I30Playback *i30_playback_acquire(void)
@@ -61,14 +65,19 @@ int exercise(void)
     session.state = CONFIGURED;
     session.granted_focus = NATIVE;
     session.stock_focus_pending = 1;
+    session.playback = 1;
     if (!audio_focus(&session, focus, sizeof(focus)) || stock_focus_replies != 1 ||
         acquires || session.audio_output || session.audio_focused)
         return 7;
     if (!offer_stock_focus(&session) || session.stock_focus_pending || session.granted_focus != PROJECTED ||
         video_gains != 1 || !offer_stock_focus(&session) || video_gains != 1)
         return 8;
+    session.audio_state = STREAMING;
+    if (!audio_message(&session, 0, DATA, pcm, sizeof(pcm)) || acks != 1 || writes || session.audio_block)
+        return 13;
 
-    session.playback = 1;
+    session.usb_audio = 1;
+    session.audio_state = ADVERTISED;
     session.granted_focus = NATIVE;
     session.requested_focus = 0;
     session.stock_focus_pending = 1;
@@ -88,7 +97,7 @@ int exercise(void)
     if (!yield_preempted_audio(&session) || releases != 1 || losses != 1)
         return 4;
     session.window = (CE_HANDLE)1;
-    if (!audio_message(&session, 0, DATA, pcm, sizeof(pcm)) || session.audio_used || acks != 3)
+    if (!audio_message(&session, 0, DATA, pcm, sizeof(pcm)) || session.audio_used || acks != 4)
         return 5;
     if (!audio_focus(&session, focus, sizeof(focus)) || !session.audio_focused || gains != 2 || writes)
         return 6;

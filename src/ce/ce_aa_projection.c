@@ -71,6 +71,9 @@ typedef struct Projection {
     CE_HANDLE window;
     CE_HANDLE video_stopped;
     I30Video *decoder;
+#ifdef I30_RUNTIME_ACCELERATION
+    enum I30Acceleration acceleration;
+#endif
 #ifdef I30_FIELD_DIAGNOSTICS
     I30FieldDiag *diag;
     unsigned diag_presented;
@@ -87,12 +90,12 @@ typedef struct Projection {
     int rendered;
     int input, input_open, input_bound, touch_enabled, pointer_down;
 #ifdef I30_CE_WAVE_NATIVE
-    int playback, audio_focused;
+    int playback, usb_audio, audio_focused;
     enum VideoState audio_state;
     uint32_t audio_session;
     I30Playback *audio_output;
     unsigned audio_used;
-    uint8_t audio_block[I30_PLAYBACK_BYTES];
+    uint8_t *audio_block;
 #if I30_AA_DIAGNOSTICS
     int first_audio_queued;
 #endif
@@ -301,7 +304,9 @@ static void reset_video(Projection *video)
 #ifdef I30_CE_DDRAW_OUTPUT
     yield_ddraw(video);
     free_ddraw_frame(video);
+#ifndef I30_RUNTIME_ACCELERATION
     video->ddraw_disabled = 0;
+#endif
 #endif
     i30_video_close(video->decoder);
     video->decoder = 0;
@@ -362,6 +367,10 @@ static int present_ddraw(void *context, const I30VideoGeometry *geometry, const 
                          unsigned tag)
 {
     Projection *video = context;
+#ifdef I30_RUNTIME_ACCELERATION
+    if (video->acceleration != I30_ACCEL_DDRAW)
+        return 0;
+#endif
     const CE_HANDLE window = video->window;
     const unsigned size = i30_ddraw_packet_pixels(geometry, tag);
     if (video->ddraw_disabled || !size || window != FindWindowW(I30_NAVIGATION_PROJECTION_CLASS, 0) ||
@@ -453,7 +462,7 @@ static int offer_stock_focus(Projection *video)
         i30_projection_surface() != video->window)
         return 1;
 #ifdef I30_CE_WAVE_NATIVE
-    if (video->playback && video->audio_state < CONFIGURED)
+    if (video->usb_audio && video->playback && video->audio_state < CONFIGURED)
         return 1;
 #endif
     video->stock_focus_pending = 0;
@@ -681,6 +690,10 @@ static void release_audio(Projection *video)
 {
     video->audio_focused = 0;
     video->audio_used = 0;
+    if (video->audio_block) {
+        LocalFree(video->audio_block);
+        video->audio_block = 0;
+    }
     if (video->audio_output) {
         MMRESULT result = i30_playback_release(video->audio_output);
         if (result != MMSYSERR_NOERROR)
@@ -690,20 +703,23 @@ static void release_audio(Projection *video)
     }
 }
 
-static int yield_preempted_audio(Projection *video)
+static int lose_audio_focus(Projection *video)
 {
-    if (!video->audio_focused || i30_projection_surface() == video->window)
-        return 1;
     release_audio(video);
     const uint8_t loss[] = {0, 19, 8, 3, 16, 1};
     return video->wire->send(video->wire->context, 0, 0, loss, sizeof(loss));
+}
+
+static int yield_preempted_audio(Projection *video)
+{
+    return !video->audio_focused || i30_projection_surface() == video->window || lose_audio_focus(video);
 }
 
 static int audio_focus(Projection *video, const uint8_t *message, unsigned length)
 {
     uint32_t request = 0, ignored = 0;
     const int present = fields(message + 2, length - 2, &request, &ignored);
-    if (video->playback && present > 0 && (present & 1) && request >= 1U && request <= 3U &&
+    if (video->usb_audio && video->playback && present > 0 && (present & 1) && request >= 1U && request <= 3U &&
         i30_projection_surface() == video->window) {
         if (!video->audio_output)
             video->audio_output = i30_playback_acquire();
@@ -754,6 +770,14 @@ static int audio_message(Projection *video, unsigned flags, unsigned code,
             const uint8_t *pcm = message + offset;
             offset += count;
             if (count < I30_PLAYBACK_BYTES) {
+                if (!video->audio_block) {
+                    video->audio_block = LocalAlloc(0, I30_PLAYBACK_BYTES);
+                    if (!video->audio_block) {
+                        if (!lose_audio_focus(video))
+                            return 0;
+                        break;
+                    }
+                }
                 memcpy(video->audio_block + video->audio_used, pcm, count);
                 video->audio_used += count;
                 if (video->audio_used < I30_PLAYBACK_BYTES)
@@ -771,7 +795,8 @@ static int audio_message(Projection *video, unsigned flags, unsigned code,
 #endif
             if (result != MMSYSERR_NOERROR && result != WAVERR_STILLPLAYING) {
                 FIELD_EVENT(video, "waveout_error", result, 0);
-                release_audio(video);
+                if (!lose_audio_focus(video))
+                    return 0;
             }
         }
         uint8_t ack[10] = {0x80, 4, 8};
@@ -1038,7 +1063,11 @@ static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
     case START:
         if (present != 3 || (one & 0x80000000U) || two || video->state != CONFIGURED)
             return 0;
+#ifdef I30_RUNTIME_ACCELERATION
+        video->decoder = i30_video_open_selected(video->acceleration);
+#else
         video->decoder = i30_video_open();
+#endif
         if (!video->decoder)
             return 0;
 #ifdef I30_FIELD_DIAGNOSTICS
@@ -1079,16 +1108,21 @@ static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
 }
 
 int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int input,
-                         int playback, int microphone, int stock_focus, struct I30FieldDiag *diag)
+                         int playback, int microphone, int usb_audio, int stock_focus, struct I30FieldDiag *diag)
 {
     Projection video = { .wire = wire, .window = window, .state = ADVERTISED, .granted_focus = NATIVE,
                          .stock_focus_pending = stock_focus, .input = input, .last_tick = GetTickCount() };
     int graceful = 0;
     unsigned exit_reason = 0;
+#ifdef I30_RUNTIME_ACCELERATION
+    video.acceleration = i30_acceleration_preference();
+#endif
 #ifdef I30_CE_WAVE_NATIVE
     video.playback = playback;
+    video.usb_audio = usb_audio;
 #else
     (void)playback;
+    (void)usb_audio;
 #endif
 #ifdef I30_CE_WAVE_CAPTURE
     video.microphone = microphone;
@@ -1098,6 +1132,9 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
 #ifdef I30_FIELD_DIAGNOSTICS
     video.diag = diag;
     i30_field_begin_samples(diag);
+#ifdef I30_RUNTIME_ACCELERATION
+    i30_field_event(diag, "video_mode", (unsigned)video.acceleration, 0);
+#endif
 #else
     (void)diag;
 #endif

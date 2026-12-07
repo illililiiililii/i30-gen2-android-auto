@@ -1,5 +1,7 @@
 # 다음 작업
 
+순정 BT에 연결된 실폰에서 음악의 A2DP 출력, HFP 통화, AA 음성 안내와 음성인식 라우팅을 각각 확인한다. 실차 가속 시험은 기존 설치 HOLD가 해결된 뒤 진행한다. [실폰 및 가속 확인 조건](testing/GD13MY_BT_COMPAT_RUNTIME_ACCEL.md)
+
 Windows 뷰어에서 실폰 음악과 TMAP 안내 및 순정 안내를 각각 재생하고 DMA 완료·PCM 블록·Windows 출력 레벨을 비교한다. [오디오 재개 조건](testing/GD13MY_GUEST_AUDIO.md)
 
 복구의 새 근거는 순정 도구가 실제로 생성한 동일 부품의 비상 파티션 배치 또는 승인된 서비스 복원 자료다. 확보되면 일반 루트 쓰기가 4113의 보호 구간과 겹치는지 확인하고 USB를 분리한 콜드 부팅에서 `Application`과 순정 UI를 확인한다. USB 장치 모드는 물리 포트 역할, 호스트 지원 및 승인된 접근을 각각 확인해야 한다. [검증된 쓰기 거부와 서비스 조건](testing/GD13MY_RECOVERY_WRITER_AND_VIDEO.md)

@@ -21,6 +21,8 @@ from i30_receiver.usb_pc import PyUsb
 AUTO_PHONE_IDS = {(0x04e8, 0x6860)}
 VERSION_REQUEST = bytes.fromhex('00030006000100010006')
 VERSION_PREFIX = b'\x00\x03\x00\x08\x00\x02'
+VERSION_REPLY_SECONDS = 4
+VERSION_RECOVERY_LIMIT = 2
 USB_DIAGNOSTICS = os.environ.get('I30_USB_DIAGNOSTICS') == '1'
 STARTUP_BULK_OUT_TRACE_LIMIT = 24
 
@@ -63,6 +65,9 @@ class PhonePort:
         self.config = 0
         self.version_input = None
         self.version_packet = None
+        self.version_deadline = None
+        self.version_retries = 0
+        self.recovery_candidate = None
         self.control_packet_size = 64
         self.next_poll = float('inf') if wait_for_test else 0
         self.next_bulk_retry = 0
@@ -143,6 +148,7 @@ class PhonePort:
             wait((pending,))
         self.config = 0
         self.version_input = self.version_packet = None
+        self.version_deadline = None
 
     def close_device(self, *, keep_link=False):
         raw, link = self.raw, self.link
@@ -181,12 +187,25 @@ class PhonePort:
         self.trace('물리 USB 세션 종료 · 읽기 작업 및 핸들 반환')
 
     def reconnect(self):
+        if self.device is not None and self.device.accessory:
+            self.recovery_candidate = self.device
         self.close_device()
         self.port = self.requested_port
         self.switch_requested = None
         self.next_poll = monotonic() + 0.75
         self.diag('reconnect_requested', port=self.port)
         self.notify(f'물리 USB {self.port} · 가상 포트 다시 연결 중')
+
+    def recover_version(self):
+        self.version_deadline = None
+        if self.version_retries >= VERSION_RECOVERY_LIMIT:
+            self.notify('Android Auto 버전 응답 없음 · 같은 USB 포트에 케이블을 다시 연결하세요')
+            return False
+        self.version_retries += 1
+        self.reconnect()
+        self.notify(f'Android Auto 버전 응답 없음 · USB 초기화 {self.version_retries}/{VERSION_RECOVERY_LIMIT}')
+        self.diag('version_recovery', attempt=self.version_retries)
+        return True
 
     def take_projection_link(self):
         """Give the already-open handle to the receiver once CE releases its pipes."""
@@ -203,6 +222,8 @@ class PhonePort:
 
     def poll(self):
         now = monotonic()
+        if self.version_deadline is not None and now >= self.version_deadline and self.recover_version():
+            return True
         if now < self.next_poll:
             if self.controller.pending_reads and now >= self.next_bulk_retry:
                 self.next_bulk_retry = now + 0.005
@@ -228,11 +249,15 @@ class PhonePort:
                 self.diag('device_lost', previous_address=getattr(self.device, 'address', None),
                           candidate_address=getattr(candidate, 'address', None))
                 self.close_device()
+                self.version_retries = 0
+                self.recovery_candidate = None
                 self.next_poll = now + 0.75
                 self.notify('기기 분리 · USB 재열거 대기')
                 return True
             if candidate is None:
                 self.switch_requested = None
+                self.version_retries = 0
+                self.recovery_candidate = None
                 self.notify(f'물리 USB {self.port} 연결 대기')
                 return False
             if candidate == self.device or candidate == getattr(self, "switch_requested", None):
@@ -278,6 +303,17 @@ class PhonePort:
             if candidate.accessory:
                 stage = f'{candidate.vendor:04x}:{candidate.product:04x} 액세서리 인터페이스'
                 link = self.backend.open_accessory(candidate, raw=raw, release_libusb=True)
+                if candidate == self.recovery_candidate:
+                    self.recovery_candidate = None
+                    try:
+                        link.reset_bulk_endpoints()
+                    except Disconnected:
+                        link.close()
+                        raise
+                    except TransportError as error:
+                        self.diag('accessory_reset_failed', error=str(error))
+                    else:
+                        self.diag('accessory_reset_ok', address=candidate.address)
                 self.diag('accessory_claimed', address=candidate.address,
                           interface=getattr(link, 'interface_number', None),
                           config=getattr(link, 'configuration', None),
@@ -318,6 +354,8 @@ class PhonePort:
     def transfer_failed(self, label, error, pending_on_timeout=False):
         if isinstance(error, Disconnected):
             self.close_device()
+            self.version_retries = 0
+            self.recovery_candidate = None
             self.next_poll = monotonic() + 0.75
             self.notify('물리 USB 재열거 대기')
         elif pending_on_timeout and isinstance(error, Timeout):
@@ -416,6 +454,7 @@ class PhonePort:
         label = f'WinCE Android Auto 버전 요청 · 엔드포인트 {address:#04x}' if version_request else 'USB bulk 출력'
         if version_request:
             self.version_input = self.version_packet = None
+            self.version_deadline = monotonic() + VERSION_REPLY_SECONDS
             self.diag('first_bulk_out_start', address=getattr(link.device, 'address', None),
                       endpoint=_hex(address), length=len(data),
                       interface=getattr(link, 'interface_number', None))
@@ -432,7 +471,7 @@ class PhonePort:
                           endpoint=_hex(address), error=str(error),
                           backend_error_code=_backend_code(error), native_error=_native_code(error))
             if version_request and isinstance(error, Timeout):
-                self.notify(f'{label} 실패 · {error} · 휴대폰 USB 케이블을 뺐다가 다시 연결하세요')
+                self.notify(f'{label} 실패 · {error}')
                 raise UsbTransferError(str(error)) from error
             self.transfer_failed(label, error)
         if written != len(data):
@@ -456,6 +495,8 @@ class PhonePort:
                     major, minor, status = unpack_from('>HHh', packet, 6)
                     if major == 1 and minor >= 6 and status == 0:
                         self.version_packet = packet
+                        self.version_deadline = None
+                        self.version_retries = 0
                         self.diag('version_response', address=getattr(link.device, 'address', None),
                                   endpoint=_hex(address), hex=packet.hex())
                         self.notify(f'WinCE에서 실폰 Android Auto 버전 응답 수신 · {packet.hex()}')
