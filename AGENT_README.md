@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-07 Google Android Auto 실폰 영상 복구
+
+같은 APP과 엄격한 GAL 인증에서 순정 BT 우선은 서비스 응답 76바이트 뒤 채널 열기 없이 2회 종료됐다. 시험 게스트에서 AA USB 오디오를 선택하니 과거 30분 성공과 같은 응답 115바이트, 영상·PCM 채널 열기, Video Focus 및 첫 프레임을 확인했다. 대시보드·TMAP·앱 목록을 캡처했다. 실차 HOLD와 소스 기본값을 유지했다. [실폰 순서 및 재개 조건](docs/testing/GD13MY_PHYSICAL_GAL_AUDIO_DISCOVERY.md)
+
 ## 2026-12-07 순정 루트 쓰기 추적·TLS 영상 수신
 
 가상 순정 드라이버가 거부한 DiskA 상대 LBA 4113 쓰기 버퍼에 `Application` 루트 엔트리와 시작 클러스터 6이 직접 기록돼 있었다. 설치기가 요청한 524,288섹터는 파티션 계산을 거쳐 시작 1, 길이 524,287로 포맷터에 전달됐다. ROM에서 USB 장치 모드와 RAPI 구성 요소를 확인했으며 물리 포트, 실제 서비스 정책과 권한은 미확인이다. 최신 별도 PC APP은 `build/gd13my-recovery-writer-and-video/app`이다. 영상 수신에서 평문 복사를 줄이고 빈 Bulk IN 뒤 읽기 기한 진단을 수정했다. 64 MHz 가상 WinCE와 순정 APP 검증을 통과했다. 독립 복구 미확보로 실기 HOLD다. [복구 캡처와 후보 검증](docs/testing/GD13MY_RECOVERY_WRITER_AND_VIDEO.md)
