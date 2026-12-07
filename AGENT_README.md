@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-08 WinCE 셸 TFAT16 복구와 정상 업데이트
+
+손상 DiskA에서 순정 `UComH_New.EXE` 실행이 실패하자 ROM의 WinCE 셸이 열렸다. Explorer에서 USB의 별도 PC 시험 도구 `TFAT16.EXE`를 실행해 `FormatFatVersion=16`을 읽어 확인한 뒤, 같은 세션에서 원래 `AVNRecovery.exe`를 열었다. 공식 119개와 USB 없는 순정 콜드 부팅을 확인했다. TFAT16에 비상 복구를 한 번 더 시작하면 524,286 → 524,285섹터가 됐고, 정상 OEM APP 적용은 524,286섹터를 유지했다. 서비스용 실행 파일의 실제 장치 승인과 실기 부팅은 미확인이라 HOLD다. 새 내비 훅은 투사 창이 없을 때 순정 터치를 Android Auto로 전달하지 않는다. [실행 절차와 증거](docs/testing/GD13MY_TFAT16_SERVICE_FOLLOWUP.md)
+
 ## 2026-12-08 TFAT16 독립 복구와 메뉴 장애 격리
 
 이전 비상 복구가 만든 손상 DiskA 사본에서, 순정 WinCE 레지스트리 API로 `HKLM\System\StorageManager\Profiles\moviDisk\FATFS`의 `FormatFatVersion=16`을 공급했다. 원래 AVNRecovery와 설치기가 TFAT16을 생성하고 고정 루트를 LBA 289–320에 기록했다. 공식 APP 119개, 순정 로더, USB 없는 새 WinCE의 순정 메뉴를 확인했다. 실기에서 순정 UI 없이 같은 값을 설정할 승인된 서비스 진입점은 미확인이라 설치는 HOLD다. 새 PC 후보 `build/gd13my-final-recovery/app`은 자동 시작이 꺼진 순정 화면에서 `i30nav.dll`을 불러오지 않는다. OEM 적용 125개, USB 없는 콜드 부팅, 가상폰 수동 투사와 후방카메라 선점·복귀를 확인했다. [시험과 재현](docs/testing/GD13MY_TFAT16_RECOVERY.md)

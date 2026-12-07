@@ -9,16 +9,20 @@ from struct import unpack_from
 from pyfatfs.PyFatFS import PyFatBytesIOFS
 
 from build_gd13my_app_archive import ARCHIVE_NAMES, stock_members
-from verify_gd13my_oem_media import DISK_START_LBA, installer_stage_passed, read_recovery_journal
+from verify_gd13my_oem_media import (DISK_START_LBA, disk_partition_ranges, installer_stage_passed,
+                                     read_recovery_journal, read_update_journal)
 
 
-def audit(source, journal_path, stock):
+def audit(source, journal_path, stock, updates=()):
     expected = {key.casefold(): value for key, value in stock_members(*(
         (stock / name).read_bytes() for name in ARCHIVE_NAMES)).items()}
     with source.open('rb') as stream:
         source_mbr = stream.read(512)
         records = read_recovery_journal(journal_path, source_mbr, source.stat().st_size // 512)
         recovered = records.pop(DISK_START_LBA)
+        partitions = disk_partition_ranges(recovered)
+        for update in updates:
+            records.update(read_update_journal(update, partitions))
         start, count = unpack_from('<II', recovered, 454)
         stream.seek(start * 512)
         volume = bytearray(stream.read(count * 512))
@@ -70,16 +74,26 @@ def main():
     parser.add_argument('journal', type=Path)
     parser.add_argument('report', type=Path, help='OEM bench JSON from the same recovery run')
     parser.add_argument('--stock', type=Path, required=True, help='Official GD13MY APP directory')
+    parser.add_argument('--update-journal', type=Path, action='append', default=[],
+                        help='Replay later normal-update journals in order and give the final apply report')
     args = parser.parse_args()
     report = json.loads(args.report.read_bytes())
-    if not report.get('virtual_recovery_input') or not installer_stage_passed('applied', report):
-        raise ValueError('The OEM bench has not proved external recovery and successful installer completion')
+    if not report.get('usb_storage') or not installer_stage_passed('applied', report):
+        raise ValueError('Expected the matching OEM apply report with successful installer completion')
+    if args.update_journal:
+        if 'app_format_helper' in report['native_installer']:
+            raise ValueError('A normal follow-up apply must preserve the recovery volume')
+        expected_sectors = sum(p['overlay_sectors'] for p in report['internal_partitions'])
+        if args.update_journal[-1].stat().st_size != expected_sectors * 516:
+            raise ValueError('Final normal update journal and report disagree')
+    elif 'app_force_format_call' not in report['native_installer']:
+        raise ValueError('Expected the stock emergency APP format path')
     for partition in report['internal_partitions']:
         if partition['index'] != 0 and partition['overlay_sectors']:
             raise ValueError('The recovery journal changed a non-APP partition')
-    result = audit(args.media, args.journal, args.stock)
-    if result['journal_sectors'] != 1 + next(item['overlay_sectors'] for item in report['internal_partitions']
-                                             if item['index'] == 0):
+    result = audit(args.media, args.journal, args.stock, args.update_journal)
+    if not args.update_journal and result['journal_sectors'] != 1 + next(
+            item['overlay_sectors'] for item in report['internal_partitions'] if item['index'] == 0):
         raise ValueError('Expected only the recorded original DiskA changes and the MBR record')
     print(json.dumps(result, indent=2))
 

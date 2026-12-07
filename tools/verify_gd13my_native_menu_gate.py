@@ -15,7 +15,7 @@ from inspect_ce_pe import rom_exports
 from patch_gd13my_settings import MENU_RECT
 
 
-def run_case(image, imports, messages, files, *, module=0, load_result=0):
+def run_case(image, imports, messages, files, *, module=0, load_result=0, popup=0):
     cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     base = image.OPTIONAL_HEADER.ImageBase
     cpu.mem_map(base, image.OPTIONAL_HEADER.SizeOfImage)
@@ -39,6 +39,8 @@ def run_case(image, imports, messages, files, *, module=0, load_result=0):
             result = now
         elif name == 'GetModuleHandleW':
             result = module
+        elif name == 'FindWindowW':
+            result = popup
         elif name == 'LoadLibraryW':
             result = load_result
         elif name == 'GetFileAttributesW':
@@ -83,7 +85,10 @@ def main():
         'failed_load': ([(paint, 1000), (timer, 1050), (paint, 2000)], {boot: 0x20}, {}, (2, 0, 4)),
         'missing_export': ([(paint, 1000)], {auto: 0x20}, {'load_result': 1}, (1, 1, 3)),
         'already_loaded': ([(paint, 1000)], {}, {'module': 1}, (0, 1, 0)),
-        'manual_release': ([(0x201, 1000), (0x202, 1030)], {}, {}, (1, 0, 0)),
+        'stock_touch_after_projection': ([(0x201, 1000)], {}, {'module': 1}, (0, 0, 0)),
+        'map_touch_with_projection': ([(0x201, 1000)], {}, {'module': 1, 'popup': 20}, (0, 1, 0)),
+        'manual_release': ([(0x201, 1000), (0x202, 1030)], {}, {}, (1, 0, 1)),
+        'manual_safe_mode': ([(0x201, 1000), (0x202, 1030)], {safe: 0x20}, {}, (0, 0, 1)),
     }
     results = {}
     for name, (messages, files, settings, expected) in cases.items():

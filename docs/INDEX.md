@@ -6,6 +6,8 @@
 
 ## 먼저 읽을 문서
 
+- [WinCE 셸의 TFAT16 비상 복구와 정상 업데이트](testing/GD13MY_TFAT16_SERVICE_FOLLOWUP.md)
+
 - [TFAT16 비상 복구와 순정 메뉴 장애 격리](testing/GD13MY_TFAT16_RECOVERY.md)
 
 - [순정 메뉴 누름 표시, 실폰 TLS 및 TFAT 배치 검증](testing/GD13MY_NATIVE_MENU_TLS_TFAT.md)

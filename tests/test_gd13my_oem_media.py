@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from view_gd13my import DISK_START_LBA, NAVIGATION_MENU_ACK, WindowedRun
 
 if find_spec('pyfatfs') is not None:
-    from verify_gd13my_oem_media import OemMediaRun, installer_stage_passed, read_partition_journal, read_recovery_journal
+    from verify_gd13my_oem_media import (OemMediaRun, installer_stage_passed, read_partition_journal,
+                                        read_recovery_journal, read_update_journal)
 else:
     OemMediaRun = None
 
@@ -93,6 +94,20 @@ class OemMediaRunTests(unittest.TestCase):
                 path.write_bytes(invalid)
                 with self.assertRaises(ValueError):
                     read_recovery_journal(path, original, 48)
+
+    def test_followup_journal_excludes_mbr_and_maps(self):
+        partitions = [{'index': index, 'lba': bounds} for index, bounds in
+                      enumerate(((101, 119), (120, 139), (140, 159)))]
+        data = bytes(512)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'normal-update.bin'
+            path.write_bytes(pack('<I', 105) + data + pack('<I', 142) + data)
+            self.assertEqual(read_update_journal(path, partitions), {105: data, 142: data})
+            for lba in (100, 120, 139, 160):
+                with self.subTest(lba=lba):
+                    path.write_bytes(pack('<I', lba) + data)
+                    with self.assertRaises(ValueError):
+                        read_update_journal(path, partitions)
 
     def test_menu_event_without_menu_pixels_does_not_finish(self):
         run = OemMediaRun.__new__(OemMediaRun)

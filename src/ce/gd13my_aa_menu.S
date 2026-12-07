@@ -64,7 +64,7 @@ route_touch:
     mov     r1, #0
     bl      stock_find_window
     cmp     r0, #0
-    beq     route_map_touch
+    beq     touch_done               @ With no projection popup, leave stock input alone.
     ldr     r1, [sb]
     cmp     r0, r1
     bne     route_map_touch
@@ -214,6 +214,10 @@ manual_launch:
     bl      stock_get_module
     cmp     r0, #0
     bne     resolve_native
+    adrl    r0, safe_pref
+    bl      preference_exists
+    cmp     r0, #0
+    bne     launch_done
     adrl    r0, native_path
     bl      stock_load_library
     cmp     r0, #0

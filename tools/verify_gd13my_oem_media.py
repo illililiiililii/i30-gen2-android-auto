@@ -332,6 +332,27 @@ def read_recovery_journal(path, mbr, media_sectors):
     return seeds
 
 
+def read_update_journal(path, partitions):
+    """Read normal OEM update writes limited to APP and settings on the booted layout."""
+    allowed = [entry['lba'] for entry in partitions if entry['index'] in (0, 2)]
+    if not allowed:
+        raise ValueError('An update journal requires DiskA or DiskA3')
+    sectors = read_partition_journal(path, min(low for low, _ in allowed), max(high for _, high in allowed))
+    if any(not any(low <= lba <= high for low, high in allowed) for lba in sectors):
+        raise ValueError('The update journal contains a write outside DiskA and DiskA3')
+    return sectors
+
+
+def disk_partition_ranges(mbr):
+    partitions = []
+    for index in range(4):
+        start, size = unpack_from('<II', mbr, 454 + 16 * index)
+        if size:
+            first = DISK_START_LBA + start
+            partitions.append({'index': index, 'lba': [first, first + size - 1]})
+    return partitions
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--disk', type=Path, help='Compact DiskA overlay; omit for a stock cold boot or external recovery from one full image')
@@ -344,11 +365,15 @@ def main():
     launch_arg.add_argument('--stock-launcher', action='store_true', help='Boot with the stock DiskA applications')
     launch_arg.add_argument('--probe-with-stock-handler', action='store_true',
                             help='Replace only SAFPlayer in a disposable DiskA to probe while stock UComH runs')
+    parser.add_argument('--shell-profile-probe', action='store_true',
+                        help='Add a separate TFAT16 registry probe to the virtual USB for manual WinCE shell launch')
     parser.add_argument('--seconds', default=140, type=int, metavar='1..3600')
     parser.add_argument('--settings-journal', type=Path,
                         help='Seed DiskA3 sectors from a prior boot without copying the internal media')
     parser.add_argument('--recovery-journal', type=Path,
-                        help='Replay the MBR and DiskA writes from recovery on the same full media for a USB-free boot')
+                        help='Replay the MBR and DiskA writes from recovery on the same full media')
+    parser.add_argument('--update-journal', type=Path, action='append', default=[],
+                        help='Seed a subsequent OEM update RAM journal on top of recovered DiskA, in order')
     parser.add_argument('--ram-journal', type=Path,
                         help='Save final volatile sectors as little-endian LBA32 plus 512 bytes each')
     parser.add_argument('--virtual-recovery-input', action='store_true',
@@ -401,11 +426,15 @@ def main():
     if args.without_usb and (not (args.stock_launcher and args.calibrate and args.software_gl_app)
                              or args.ui_control or args.ui_replay or args.attach_marker or args.stop_after):
         parser.error('--without-usb requires a stock calibrated cold boot with the stock GLES model')
-    if args.disk is None and (not (args.without_usb or args.virtual_recovery_input)
-                              or args.trace_ucomh or args.ui_control or args.ui_replay):
-        parser.error('--disk is required except for full-image stock cold boot or external recovery without compact DiskA tracing')
-    if args.recovery_journal and (not args.without_usb or args.disk or args.settings_journal):
-        parser.error('--recovery-journal requires a USB-free boot from the full recovery source image')
+    if args.disk is None and (not args.stock_launcher or args.trace_ucomh):
+        parser.error('--disk is required without a full-media stock boot or with compact DiskA tracing')
+    if args.recovery_journal and (not (args.stock_launcher and args.calibrate) or args.disk or args.settings_journal):
+        parser.error('--recovery-journal requires a calibrated stock boot from the full recovery source image')
+    if args.update_journal and (not args.recovery_journal or args.virtual_recovery_input):
+        parser.error('--update-journal requires a recovered full-media boot outside emergency mode')
+    if args.shell_profile_probe and (not (args.usb_disk and args.stock_launcher and args.calibrate and args.compiler)
+                                     or args.virtual_recovery_input):
+        parser.error('--shell-profile-probe requires external USB, --stock-launcher, --calibrate and --compiler')
     ui_replay = ()
     if args.ui_replay:
         try:
@@ -443,14 +472,16 @@ def main():
         usb_source = args.usb_disk.open('rb') if args.usb_disk else nullcontext()
         with (app_source as app, args.media.open('rb') as media, usb_source as removable):
             mbr = media.read(512)
-            partitions = []
-            for index in range(4):
-                start, size = unpack_from('<II', mbr, 454 + 16 * index)
-                if size:
-                    first = DISK_START_LBA + start
-                    partitions.append({'index': index, 'lba': [first, first + size - 1]})
-            backing = AppPartitionOverlay(media, app) if app is not None else media
             end = DISK_START_LBA + args.media.stat().st_size // 512
+            recovery_seed = {}
+            if args.recovery_journal:
+                try:
+                    recovery_seed = read_recovery_journal(args.recovery_journal, mbr, end - DISK_START_LBA)
+                except (OSError, ValueError) as error:
+                    parser.error(str(error))
+                mbr = recovery_seed[DISK_START_LBA]
+            partitions = disk_partition_ranges(mbr)
+            backing = AppPartitionOverlay(media, app) if app is not None else media
             writes = (0, end) if args.volatile_writes else None
             if args.volatile_partition is not None:
                 partition = next((entry for entry in partitions if entry['index'] == args.volatile_partition), None)
@@ -464,11 +495,19 @@ def main():
                 if mbr[510:] != b'\x55\xaa' or settings is None or settings['lba'][1] >= end:
                     parser.error('The settings journal requires a valid DiskA3 partition')
                 card.initial_sectors = read_partition_journal(args.settings_journal, *settings['lba'])
-            elif args.recovery_journal:
+            recovery_seed_count = len(recovery_seed)
+            if recovery_seed:
+                card.initial_sectors = recovery_seed
                 try:
-                    card.initial_sectors = read_recovery_journal(args.recovery_journal, mbr, end - DISK_START_LBA)
+                    for journal in args.update_journal:
+                        card.initial_sectors.update(read_update_journal(journal, partitions))
                 except (OSError, ValueError) as error:
                     parser.error(str(error))
+            shell_probe = None
+            if args.shell_profile_probe:
+                from gd13my_shell_recovery_usb import shell_probe_usb
+
+                removable, shell_probe = shell_probe_usb(removable, args.compiler.resolve(strict=True), work)
             usb = ReadOnlyUsbStorage(removable) if removable is not None else None
             image = ROM_PATH.read_bytes()
             if args.calibrate:
@@ -501,13 +540,18 @@ def main():
                 run.stop_at_installer = installer_trace, checkpoint, settle
             if args.ui_control or ui_replay:
                 run.ui_replay = ui_replay
-                with PyFatFS(str(args.disk), offset=PARTITION_OFFSET, read_only=True) as fs:
-                    navi, = (path for path in fs.walk.files('/Application')
-                             if path.casefold() == '/application/navi/gddnavi.exe')
-                    navi_trace = trace_native_checkpoints(run, fs.readbytes(navi), (
-                        ('prepare_update_event', 0xe2454, None),
-                        ('confirm_update_event', 0xe24d8, None),
-                    ))
+            if (args.ui_control or ui_replay) and (args.disk or args.software_gl_app):
+                if args.disk:
+                    with PyFatFS(str(args.disk), offset=PARTITION_OFFSET, read_only=True) as fs:
+                        navi, = (path for path in fs.walk.files('/Application')
+                                 if path.casefold() == '/application/navi/gddnavi.exe')
+                        navi_image = fs.readbytes(navi)
+                else:
+                    navi_image = args.software_gl_app.read_bytes()
+                navi_trace = trace_native_checkpoints(run, navi_image, (
+                    ('prepare_update_event', 0xe2454, None),
+                    ('confirm_update_event', 0xe24d8, None),
+                ))
             try:
                 report = run.run_window(args.seconds) if args.calibrate else run.run(instructions=0, seconds=args.seconds)
             finally:
@@ -519,6 +563,8 @@ def main():
                 report['native_ucomh'] = ucomh_trace
             if navi_trace is not None:
                 report['native_navigation'] = navi_trace
+            if shell_probe is not None:
+                report['shell_profile_usb'] = shell_probe
             if args.calibrate:
                 report['virtual_recovery_input'] = args.virtual_recovery_input
                 report['calibration_contacts'] = sorted(run.calibration_points)
@@ -545,14 +591,14 @@ def main():
             report.update(usb_storage=usb.report() if usb else None, write_scope='volatile' if writes else 'read-only',
                           writable_lbas=writes,
                           settings_seed_sectors=0 if args.recovery_journal else len(card.initial_sectors),
-                          recovery_seed_sectors=len(card.initial_sectors) if args.recovery_journal else 0,
+                          recovery_seed_sectors=recovery_seed_count,
                           stock_launcher=args.stock_launcher, probe_with_stock_handler=args.probe_with_stock_handler,
                           overlay_lba_ranges=sector_ranges(card.overlay),
                           internal_partitions=partitions)
     if args.stop_after:
         report['requested_stage'] = args.stop_after
         report['requested_stage_passed'] = installer_stage_passed(args.stop_after, report)
-    if args.recovery_journal:
+    if args.recovery_journal and args.without_usb:
         report['recovery_cold_boot_passed'] = bool(
             report['stop'] == 'guest_stopped' and report['usb_storage'] is None
             and 'menu_rendered' in report['stock_menu']

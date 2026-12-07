@@ -1,5 +1,7 @@
 # 다음 작업
 
+가상 GD13MY의 WinCE 셸에서 USB의 별도 프로필 도구를 명시적으로 실행하고 순정 복구를 완료했다. 실기에서 동일 부품의 셸 진입과 승인된 도구 실행 여부, 옵션 설정 뒤 순정 복구 및 USB 없는 부팅을 서비스 절차로 확인한다. 정상 업데이트는 기존 TFAT16을 유지했고 반복 비상 복구는 한 섹터를 줄였다. [후속 검증](testing/GD13MY_TFAT16_SERVICE_FOLLOWUP.md)
+
 PC에서는 `moviDisk\FATFS`에 `FormatFatVersion=16`을 공급하면 순정 USB 비상 복구와 콜드 부팅이 성립한다. 다음 실기 게이트는 순정 UI 없이 같은 저장소 프로필을 설정할 GD13MY용 승인된 서비스 진입점, 순정 매체 배치, 재부팅 후 로더·메뉴 확인이다. 이 작업에서는 실기 설치를 하지 않았다. [복구 재현과 실기 항목](testing/GD13MY_TFAT16_RECOVERY.md)
 
 일반 APP 복귀는 정상 볼륨에서 공식 파일 확인과 OEM `[del]` 삭제 결과 확인을 각각 수행한다. 가속의 남은 실기 증거는 VID1의 DMA·캐시·DPB 반환과 카메라 선점 계측이다. [일반 OEM 적용과 복귀 시험](testing/GD13MY_OEM_RECOVERY_QUALIFICATION.md)
