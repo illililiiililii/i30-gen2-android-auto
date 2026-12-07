@@ -202,7 +202,10 @@ class UsbClient(Machine):
             endpoint_sets = [[bytes((7, 5, 0x83, 2, 0, 2, 0)), bytes((7, 5, 0x03, 2, 0, 2, 0))],
                              [bytes((7, 5, 0x81, 2, 0, 2, 0)), bytes((7, 5, 0x01, 2, 0, 2, 0))]]
             selected = 0  # The OEM attach callback may hand us the ADB interface.
+        elif case == 'reserved-endpoint':
+            endpoint_sets = [[bytes((7, 5, 0x91, 2, 0, 2, 0)), endpoints[1]]]
         elif case == 'extra-endpoints':
+            interfaces = [bytes((9, 4, 0, 0, 3, cls, 0, 0, 0))]
             endpoint_sets = [endpoints + [bytes((7, 5, 0x82, 3, 0, 2, 0))]]
         elif case == 'missing-bulk':
             endpoint_sets = [[endpoints[0], bytes((7, 5, 0x01, 3, 0, 2, 0))]]
@@ -389,7 +392,7 @@ class UsbClient(Machine):
         return 1
 
     def complete(self, *_):
-        return int(self.case != 'timeout')
+        return int(self.case != 'timeout' and not (self.case == 'read-timeout' and self.version_header_sent))
 
     def status(self, transfer, length, error, *_):
         self.put(length, self.transfers[transfer])
@@ -2305,9 +2308,9 @@ def main():
     client = {}
     if not args.local_mtls_test and not args.custom_peer_validation:
         usb_cases = ('switch', 'version', 'not-armed', 'storage', 'unsupported', 'wrong-interface',
-                     'second-pipe-fails', 'timeout', 'version-disconnect', 'pid-2d04', 'pid-2d05',
+                     'second-pipe-fails', 'timeout', 'read-timeout', 'version-disconnect', 'pid-2d04', 'pid-2d05',
                      'audio-only', 'adb-first', 'extra-endpoints', 'missing-bulk', 'malformed-interface',
-                     'malformed-endpoint', 'unrelated-vendor', 'version-options', 'version-short',
+                     'malformed-endpoint', 'reserved-endpoint', 'unrelated-vendor', 'version-options', 'version-short',
                      'version-overlength', 'version-status', 'version-unsupported', 'version-old-minor')
         client = {case: UsbClient(args.artifacts / 'i30usb.dll', case).attach() for case in usb_cases}
         assert client['switch']['accepted'] and client['switch']['controls'] == [51, 52, 52, 52, 52, 53]
@@ -2316,14 +2319,18 @@ def main():
         for case in ('pid-2d04', 'pid-2d05', 'adb-first', 'extra-endpoints', 'version-options'):
             assert client[case]['accepted'] and client[case]['signals'] == ['Switch', 'Ready'], case
             assert client[case]['opened'] == [0x81, 0x01], case
-        for case in ('timeout', 'version-disconnect', 'version-short', 'version-overlength',
+        for case in ('timeout', 'read-timeout', 'version-disconnect', 'version-short', 'version-overlength',
                      'version-status', 'version-unsupported', 'version-old-minor'):
             assert client[case]['accepted'] and client[case]['signals'] == ['Switch', 'Failure'], case
         assert all(not client[case]['accepted'] for case in ('not-armed', 'storage', 'unsupported',
                                                             'wrong-interface', 'second-pipe-fails',
                                                             'audio-only', 'missing-bulk',
-                                                            'malformed-interface', 'malformed-endpoint',
+                                                            'malformed-interface', 'malformed-endpoint', 'reserved-endpoint',
                                                             'unrelated-vendor'))
+        assert not client['reserved-endpoint']['opened']
+        assert client['read-timeout']['closed_transfers'] == 2
+        assert any('read deadline reached' in message for message in client['read-timeout']['debug'])
+        assert any('write deadline reached' in message for message in client['timeout']['debug'])
         assert client['adb-first']['controls'] == []
         assert client['timeout']['wait_ms'] == 3000 and client['timeout']['closed_transfers'] == 1
     settings = {case: Settings(args.artifacts / 'i30aa.exe', case).start()

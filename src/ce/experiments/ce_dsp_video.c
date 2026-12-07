@@ -106,7 +106,8 @@ static int allocate_memory(I30DspVideo *video, VidMemory *memory, unsigned bytes
 {
     uint32_t status;
     memory->bytes = bytes;
-    return ioctl_call(video, VID_ALLOC, memory, sizeof(*memory), &status) && memory->va && memory->pa;
+    return ioctl_call(video, VID_ALLOC, memory, sizeof(*memory), &status) &&
+           memory->va && memory->pa && memory->bytes >= bytes;
 }
 
 static int start(I30DspVideo *video)

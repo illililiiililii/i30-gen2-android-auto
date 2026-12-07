@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-07 독립 안전성 검토
+
+최신 기본 APP은 `build/independent-safety-review/app`이다. 순정 119개에서 4개 교체·6개 추가, 직전 후보에서는 USB DLL 하나가 바뀌었다. USB 주소와 기한 만료 진단, 별도 DSP 빌드의 짧은 할당 처리를 수정했다. ARM USB 사례 26개, VID1 사례 15개와 OEM APP 검증을 통과했다. 전체 회귀 195건 중 192건 통과, 3건 생략이다. 독립 복구는 실기 미입증이며 HOLD를 유지한다. [설치 위험 비교·TFAT 교차 대조·판정 기준](docs/testing/GD13MY_INDEPENDENT_SAFETY.md)
+
 먼저 `git status --short --branch`와 `git log -6 --oneline`을 확인한다. 현재 통합 작업 루트는 `D:\gd13my-h264-neon`, 브랜치는 `experiment/internal-temp-stability`다. 이전 기준 작업 경로 `G:\i30-gen2-android-auto`와 C: 작업 폴더는 보존한다. 주요 단계 완료 또는 중단 시 판정, 증거 경로와 재개 지점을 갱신한다. [문서 인덱스](docs/INDEX.md)에서 필요한 항목을 찾는다.
 
 ## 2026-12-07 무인 안정화

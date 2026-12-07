@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+기본 APP의 USB 처리와 별도 DSP의 할당 길이 검사를 수정하고 PC에서 검증했다. 공식 119개와 최신 125개의 차이 및 실기 HOLD 근거는 [독립 안전성 검토](testing/GD13MY_INDEPENDENT_SAFETY.md)에 있다.
+
 최신 PC 후보 `build/gd13my-native-press-final/`의 APP 125개 및 OEM USB 44개를 검증했다. 순정 WinCE에서 Android Auto의 누름 강조와 취소·실행을 확인했다. 현재 폰의 승인된 신뢰 CA와 핀은 미확보다. 순정 포맷터의 고정 정렬과 기존 MBR 배치가 상대 LBA 4113을 만드는 과정은 확인했고, 독립 복구의 콜드 부팅은 미해결이라 실기 HOLD다. [최신 검증](testing/GD13MY_NATIVE_MENU_TLS_TFAT.md)
 
 최신 APP 125개 후보의 일반 OEM 설치와 USB 없는 가상 콜드 부팅을 확인했다. 비상 복구 파티션 시작 1과 순정 드라이버 보호 구간이 어긋나고, ARM·MMC 대조로 상대 LBA 4113의 거부 위치를 분리했다. 공식 외부 복구 후 DiskA 마운트 실패가 재현돼 실제 기기 설치는 HOLD다. [OEM 설치·복구 점검](testing/GD13MY_OEM_RELEASE_CHECK.md)

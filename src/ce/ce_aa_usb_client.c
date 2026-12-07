@@ -307,7 +307,7 @@ static int finish(UsbLink *link, CE_HANDLE transfer, unsigned capacity, int read
         result = -1;
     }
     if (!completed && !interrupted)
-        report_deadline(link, 0U);
+        report_deadline(link, kind);
 #if I30_AA_DIAGNOSTICS
     {
         unsigned sequence = ++link->diag_transfer_count[kind < 3U ? kind : 0U];
@@ -383,7 +383,7 @@ static int write_link(void *opaque, const uint8_t *data, unsigned size)
     uint8_t request[16];
     unsigned i;
     if (!transfer_allowed(link)) {
-        report_deadline(link, 2U);
+        report_deadline(link, USB_TRANSFER_BULK_OUT);
         return -1;
     }
     if (size > sizeof(request))
@@ -402,7 +402,7 @@ static int read_link(void *opaque, uint8_t *data, unsigned capacity)
     if (!capacity)
         return -1;
     if (!transfer_allowed(link)) {
-        report_deadline(link, 1U);
+        report_deadline(link, USB_TRANSFER_BULK_IN);
         return -1;
     }
     if (link->offset == link->used) {
@@ -547,7 +547,7 @@ static int bulk_pair(const UsbInterface *interface, const uint8_t **input, const
         const UsbEndpoint *endpoint = &interface->endpoints[i];
         const uint8_t *desc = endpoint->descriptor;
         if (endpoint->size != sizeof(*endpoint) || desc[0] != 7U || desc[1] != 5U ||
-            !(desc[2] & 0x7fU) || !le16(desc + 4))
+            (desc[2] & 0x70U) || !(desc[2] & 0x0fU) || !le16(desc + 4))
             return 0;
         if ((desc[3] & 3U) != USB_BULK)
             continue;

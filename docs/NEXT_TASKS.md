@@ -1,5 +1,7 @@
 # 다음 작업
 
+복구의 다음 증거는 동일 부품의 실제 비상 배치와 UI 독립 복원·콜드 부팅 또는 모델별 서비스 복원 근거다. [재판정 범위](testing/GD13MY_INDEPENDENT_SAFETY.md)
+
 실폰 시험은 해당 폰의 승인된 CA와 리프 핀이 등록된 뒤 TLS부터 이어간다. 복구는 해당 모델의 순정 비상 MBR 생성 경로를 확보한 뒤 파티션 시작·유형과 첫 마운트를 검증한다. 새 메뉴와 USB 무결성 증거는 최종 PC 후보에 있다. [재개 조건](testing/GD13MY_NATIVE_MENU_TLS_TFAT.md)
 
 최신 USB의 OEM 검증·MICOM 인계, 다음 부팅의 APP 설치, USB 없는 순정 메뉴 진입을 확인했다. `SkipSector1`만으로는 복구 배치와 4113 거부가 바뀌지 않았다. 해당 기종의 공식 비상 매체와 진입 절차 또는 포맷터의 파티션 시작값을 설명할 새 근거가 들어오면 마운트 검증을 잇는다. 원시 근거는 `build/oem-neon-bt-qualification/`에 있다. [재개 지점](testing/GD13MY_OEM_RELEASE_CHECK.md)

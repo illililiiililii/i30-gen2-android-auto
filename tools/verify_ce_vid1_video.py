@@ -125,6 +125,9 @@ class Vid1(Machine):
                 self.buffers.append(address)
                 self.put(request, address)
                 self.put(request + 4, address + 0x1000)
+                if ((self.mode == 'short-input' and address == INPUT) or
+                        (self.mode == 'short-output' and address == OUTPUT)):
+                    self.put(request + 8, length - 1)
             else:
                 self.buffers.remove(va)
             return 1
@@ -227,6 +230,10 @@ def verify(build, mode, width, height):
         assert not commands and (test.hardware_frames, test.software_frames) == (0, 3)
     elif mode == 'second-alloc-fails':
         assert commands == [ALLOC, ALLOC, FREE] and test.software_frames == 3
+    elif mode in ('short-input', 'short-output'):
+        count = 1 if mode == 'short-input' else 2
+        assert commands == [ALLOC] * count + [FREE] * count
+        assert (test.hardware_frames, test.software_frames) == (0, 3)
     elif mode == 'bad-slot':
         assert commands == normal[:3] and test.software_frames == 3
     elif mode in ('second-decode-fails', 'second-status-fails'):
@@ -254,6 +261,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
     for dims in ((320, 240), (480, 272), (640, 352), (800, 480)):
         verify(args.build, 'normal', *dims)
-    for case in ('split-headers', 'gdi-output', 'no-device', 'second-alloc-fails', 'bad-slot',
+    for case in ('split-headers', 'gdi-output', 'no-device', 'second-alloc-fails', 'short-input', 'short-output', 'bad-slot',
                  'second-decode-fails', 'second-status-fails', 'restart-idr-then-fail', 'cleanup-fails'):
         verify(args.build, case, 320, 240)
