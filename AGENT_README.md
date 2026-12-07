@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-08 DirectDraw 최종 LCD 출력 복구
+
+뷰어가 DISPC VID2 UYVY를 합성하고, 별도 DirectDraw 공급자가 표시권을 가진 창에 순정 GFX 색상 키를 적용한다. 기존 공급자는 VID2 원시 적색을 기록했으나 최종 LCD가 바뀌지 않았다. 새 공급자로 최종 LCD 적색→녹색, ACK 14/14, 후진 선점·복귀 및 순정 메뉴를 확인했다. 실기 설치는 HOLD다. [호출 근거와 픽셀 결과](docs/testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)
+
 ## 2026-12-08 `28cae52` 실폰 Android Auto 뷰어 복구
 
 모의 투사 뷰어를 실폰 WinUSB 전달로 교체하고 `--host-filetime`을 추가했다. 기존 엄격 GAL 신뢰 자료, AA USB 오디오 설정 및 APP 125개를 사용해 실제 Samsung AOA, AAP 1.7, TLS 1.2, 115바이트 서비스 응답, 첫 프레임과 TMAP을 확인했다. WinUSB 엔드포인트 재개방만으로 폰의 이전 세션이 종료되지 않아 실제 케이블 분리·재연결 뒤 영상 복귀를 검증했다. AA 종료 후 순정 메뉴에서 다시 실행하고 케이블 재연결 뒤 세 번째 실폰 세션의 첫 프레임을 확인했다. 실기 설치는 HOLD다. [실폰 로그와 실행 조건](docs/testing/GD13MY_PHYSICAL_GAL_AUDIO_DISCOVERY.md#2026-12-08-28cae52-실폰-재검증)

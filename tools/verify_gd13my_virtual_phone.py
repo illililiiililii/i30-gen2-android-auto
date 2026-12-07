@@ -617,7 +617,24 @@ class GuestVideoRun(WindowedRun):
             sample = sample_uyvy_overlay(self.display, self.cpu.mem_read, self.contains_ram)
             if sample is not None:
                 self.ddraw_sample = sample
-                return sample['rgb']
+                report, frame = self.display.capture_rgb(self.cpu.mem_read, self.contains_ram)
+                probe = self.output.with_suffix('.ddraw-scanout.json')
+                if not getattr(self, 'ddraw_scanout_probed', False):
+                    self.ddraw_scanout_probed = True
+                    active, _ = self.display.layout(self.display.active, self.contains_ram)
+                    primary = [] if active is None else [int.from_bytes(self.cpu.mem_read(active[0] + y * active[3] + x * 2, 2),
+                                                                       'little') for x, y in PROJECTION_SAMPLE_POINTS]
+                    probe.write_text(json.dumps(dict(report, primary_rgb565=primary,
+                                                     key=self.display.color_key, video=self.display.uyvy,
+                                                     control=self.display.reg(0x40), config=self.display.reg(0x44),
+                                                     trans_color=self.display.reg(0x54),
+                                                     global_alpha=self.display.reg(0x74)), indent=2), encoding='utf-8')
+                if report.get('uyvy_planes') and (report['width'], report['height']) == LCD_SIZE:
+                    width, height = LCD_SIZE
+                    start = len(frame) - width * height * 3
+                    return [list(frame[start + (y * width + x) * 3:start + (y * width + x) * 3 + 3])
+                            for x, y in PROJECTION_SAMPLE_POINTS]
+                return None
         layout, _ = self.display.layout(self.display.active, self.contains_ram)
         if layout is None:
             return None

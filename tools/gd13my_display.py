@@ -1,4 +1,4 @@
-"""Capture OMAP35x DISPC LCD scanout for the GD13MY RGB565 planes."""
+"""Capture OMAP35x DISPC LCD scanout for GD13MY graphics and video planes."""
 
 from hashlib import sha256
 import struct
@@ -9,12 +9,15 @@ from gd13my_mmio import ResetBank
 BASE = 0x48050000  # DSS and DISPC share a 4 KiB host mapping.
 DISPC = 0x400
 CONTROL = 0x40
-CONFIG, TRANS_COLOR = 0x44, 0x54
+CONFIG, TRANS_COLOR, GLOBAL_ALPHA = 0x44, 0x54, 0x74
 GFX_DESTINATION_KEY = 1 << 10
 KEY_SELECTION_MASK = 3 << 10
+LCD_ALPHA_ENABLE = 1 << 18
 GFX_BA0, GFX_POSITION, GFX_SIZE = 0x80, 0x88, 0x8c
 GFX_ATTRIBUTES, GFX_ROW_INC, GFX_PIXEL_INC = 0xa0, 0xac, 0xb0
 VID1_REGISTERS = (0xbc, 0xc4, 0xc8, 0xcc, 0xd8, 0xdc)
+VIDEO_PLANES = (0xbc, 0x14c)
+UYVY422 = 11
 RGB565 = tuple(bytes(((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)))
                for r in range(32) for g in range(64) for b in range(32))
 RED_HIGH = bytes((value & 0xf8) for value in range(256))
@@ -47,15 +50,83 @@ def scanout_png(width, height, frame):
                                       for start in range(0, len(pixels), stride)))
 
 
+def uyvy_layout(registers, lcd_width, lcd_height, contains_ram):
+    base, position, output, attributes, row_inc, pixel_inc, picture = registers
+    if (attributes & 0x1f != ((UYVY422 << 1) | 1) or output != picture or
+            pixel_inc != 1 or not 1 <= row_inc <= 16384):
+        return None
+    x, y = position & 0x7ff, (position >> 16) & 0x7ff
+    width, height = (output & 0x7ff) + 1, ((output >> 16) & 0x7ff) + 1
+    stride = width * 2 + row_inc - 1
+    span = stride * (height - 1) + width * 2
+    if (not base or width % 2 or x + width > lcd_width or y + height > lcd_height or
+            span > 16 * 1024 * 1024 or not contains_ram(base, span)):
+        return None
+    return base, x, y, width, height, stride, span
+
+
+def uyvy_rgb_software(source, width, height, stride):
+    """BT.601 limited-range conversion for the .061 UYVY overlay."""
+    rgb = bytearray(width * height * 3)
+    index = 0
+    for row in range(height):
+        for u, y0, v, y1 in struct.iter_unpack('4B', source[row * stride:row * stride + width * 2]):
+            d, e = u - 128, v - 128
+            red, green, blue = 409 * e + 128, -100 * d - 208 * e + 128, 516 * d + 128
+            for luma in (y0, y1):
+                c = 298 * (luma - 16)
+                rgb[index] = max(0, min(255, (c + red) >> 8))
+                rgb[index + 1] = max(0, min(255, (c + green) >> 8))
+                rgb[index + 2] = max(0, min(255, (c + blue) >> 8))
+                index += 3
+    return rgb
+
+
+class UyvyConverter:
+    def __init__(self):
+        from av import FFmpegError, VideoFrame
+        from av.video.reformatter import VideoReformatter
+
+        self.new_frame = VideoFrame
+        self.reformatter = VideoReformatter()
+        self.error = FFmpegError
+        self.frame = None
+
+    def __call__(self, source, width, height, stride):
+        if self.frame is None or (self.frame.width, self.frame.height) != (width, height):
+            self.frame = self.new_frame(width, height, 'uyvy422')
+        plane = self.frame.planes[0]
+        packed_width = width * 2
+        if stride == plane.line_size == packed_width:
+            plane.update(source)
+        else:
+            padding = bytes(plane.line_size - packed_width)
+            plane.update(b''.join(source[start:start + packed_width] + padding
+                                  for start in range(0, len(source), stride)))
+        try:
+            converted = self.reformatter.reformat(self.frame, format='rgb24', src_colorspace='ITU601')
+        except self.error as exc:
+            raise ValueError('Native UYVY conversion failed') from exc
+        plane = converted.planes[0]
+        pixels = memoryview(plane)
+        row_bytes = width * 3
+        if plane.line_size == row_bytes:
+            return pixels[:row_bytes * height]
+        return b''.join(pixels[start:start + row_bytes] for start in range(0, plane.line_size * height, plane.line_size))
+
+
 class LcdDisplay(ResetBank):
     def __init__(self):
         super().__init__(DISPC + 0x10, DISPC + 0x14)
         self.active = None
         self.video = None
+        self.uyvy = ()
         self.color_key = None
+        self.global_alpha = None
         self._last_scanout = None
         self._last_capture = None
         self._png_frame = self._png_data = None
+        self.uyvy_converter = None
 
     def reg(self, offset):
         return self.read(DISPC + offset, 4)
@@ -64,17 +135,23 @@ class LcdDisplay(ResetBank):
         self.active = tuple(self.reg(r) for r in (GFX_BA0, GFX_POSITION, GFX_SIZE, GFX_ATTRIBUTES,
                                                  GFX_ROW_INC, GFX_PIXEL_INC))
         self.video = tuple(self.reg(r) for r in VID1_REGISTERS)
+        self.uyvy = tuple(tuple(self.reg(plane + off) for off in (0, 8, 12, 16, 28, 32, 40))
+                          for plane in VIDEO_PLANES)
         config, key = self.reg(CONFIG), self.reg(TRANS_COLOR)
         self.color_key = key if config & KEY_SELECTION_MASK == GFX_DESTINATION_KEY and key <= 0xffff else None
+        alpha = self.reg(GLOBAL_ALPHA)
+        self.global_alpha = (alpha & 255, alpha >> 16 & 255) if config & LCD_ALPHA_ENABLE else None
 
     def write(self, offset, size, value):
         if offset == self.reset and value & 2:
             self.active = None
+            self.video, self.uyvy = None, ()
         if offset == DISPC + 0x18 and size == 4:
             value = self.reg(0x18) & ~value
         if offset == DISPC + CONTROL and size == 4:
             if not value & 1:
                 self.active = None
+                self.video, self.uyvy = None, ()
             elif value & (1 << 5) or not self.reg(CONTROL) & 1:
                 self.latch()
             value &= ~(1 << 5)  # Latch GOLCD immediately. No scanout interrupts.
@@ -133,6 +210,18 @@ class LcdDisplay(ResetBank):
             self._png_frame = frame
         return report, self._png_data
 
+    def convert_uyvy(self, source, width, height, stride):
+        if self.uyvy_converter is None:
+            try:
+                self.uyvy_converter = UyvyConverter()
+            except (ImportError, OSError):
+                self.uyvy_converter = uyvy_rgb_software
+        try:
+            return self.uyvy_converter(source, width, height, stride)
+        except (ValueError, RuntimeError, OSError):
+            self.uyvy_converter = uyvy_rgb_software
+            return self.uyvy_converter(source, width, height, stride)
+
     def capture_rgb(self, read_ram, contains_ram):
         layout, status = self.layout(self.active, contains_ram)
         if layout is None:
@@ -151,8 +240,13 @@ class LcdDisplay(ResetBank):
             if candidate_key in source:
                 backdrop = read_ram(video[0], video[4])
                 key_bytes = candidate_key
-        scanout = (layout, source, video if backdrop is not None else None, backdrop, self.color_key)
-        if scanout == self._last_scanout:
+        overlays = []
+        for layer, registers in enumerate(self.uyvy):
+            plane = uyvy_layout(registers, width, height, contains_ram)
+            if plane is not None:
+                overlays.append((layer, plane, read_ram(plane[0], plane[-1])))
+        scanout = (layout, source, video if backdrop is not None else None, backdrop, key, overlays)
+        if scanout == self._last_scanout and self.global_alpha == self._last_alpha:
             report, frame = self._last_capture
             return report.copy(), frame
         row_bytes = width * 2
@@ -185,16 +279,58 @@ class LcdDisplay(ResetBank):
         rgb[len(header)::3] = high.translate(RGB565_RED)
         rgb[len(header) + 1::3] = green.to_bytes(width * height, 'little')
         rgb[len(header) + 2::3] = low.translate(RGB565_BLUE)
+        for layer, (_, x, y, w, h, video_stride, _), data in overlays:
+            graphics_alpha, video_alpha = self.global_alpha or (255, 255)
+            if layer == 0:
+                video_alpha = 255
+            if not video_alpha:
+                continue
+            mask = struct.pack('<H', key) if key is not None and graphics_alpha else None
+            if self.global_alpha is not None and graphics_alpha == 255 and mask is None:
+                continue
+            overlay = self.convert_uyvy(data, w, h, video_stride)
+            uniform_alpha = 255 if self.global_alpha is None else 255 - graphics_alpha
+            if mask is None and uniform_alpha == video_alpha == 255 and (x, y, w, h) == (0, 0, width, height):
+                rgb[len(header):] = overlay
+                continue
+            key_row = mask * w if mask is not None else None
+            for row in range(h):
+                dst = len(header) + ((y + row) * width + x) * 3
+                src = row * w * 3
+                start = (y + row) * stride + x * 2
+                keyed = source[start:start + w * 2] if mask is not None else None
+                if (keyed is not None and keyed == key_row or keyed is None and uniform_alpha == 255) and video_alpha == 255:
+                    rgb[dst:dst + w * 3] = overlay[src:src + w * 3]
+                    continue
+                if uniform_alpha == 0 and mask not in keyed:
+                    continue
+                for col in range(w):
+                    effective_alpha = uniform_alpha
+                    if keyed is not None and keyed[col * 2:col * 2 + 2] == mask:
+                        effective_alpha = 255
+                    elif keyed is not None and self.global_alpha is None:
+                        effective_alpha = 0
+                    strength = effective_alpha * video_alpha // 255
+                    if strength == 255:
+                        rgb[dst + col * 3:dst + col * 3 + 3] = overlay[src + col * 3:src + col * 3 + 3]
+                    elif strength:
+                        for component in range(3):
+                            off = col * 3 + component
+                            rgb[dst + off] = (rgb[dst + off] * (255 - strength) + overlay[src + off] * strength + 127) // 255
         report = {'status': 'captured', 'base': hex(base), 'width': width, 'height': height,
                   'stride': stride, 'uniform': packed == packed[:2] * (width * height)}
+        if overlays:
+            report.update(uyvy_planes=len(overlays), uniform=rgb[len(header):] == rgb[len(header):len(header) + 3] *
+                          (width * height))
         frame = bytes(rgb)
         self._last_scanout = scanout
+        self._last_alpha = self.global_alpha
         self._last_capture = report.copy(), frame
         return report, frame
 
     @staticmethod
     def scanout_pixel(scanout, x, y):
-        layout, source, video, backdrop, color_key = scanout
+        layout, source, video, backdrop, color_key, _ = scanout
         offset = y * layout[3] + x * 2
         value = int.from_bytes(source[offset:offset + 2], 'little')
         if backdrop is not None and value == color_key:
@@ -204,12 +340,17 @@ class LcdDisplay(ResetBank):
 
     def scanout_matches(self, width, height, samples):
         scanout = self._last_scanout
+        if scanout and scanout[-1] and scanout[0][1:3] == (width, height):
+            frame = self._last_capture[1]
+            start = len(frame) - width * height * 3
+            return all(frame[start + (y * width + x) * 3:start + (y * width + x) * 3 + 3] == color
+                       for x, y, color in samples)
         return bool(scanout and scanout[0][1:3] == (width, height) and all(
             RGB565[self.scanout_pixel(scanout, x, y)] == color for x, y, color in samples))
 
     def calibration_contact(self, visited):
         """Recognize the stock .061 calibration screens on the LCD scanout."""
-        if self._last_scanout is None:
+        if self._last_scanout is None or self._last_scanout[-1]:
             return None
         _, width, height, _, _ = self._last_scanout[0]
         if (width, height) != (800, 480):

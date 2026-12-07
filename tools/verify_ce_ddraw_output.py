@@ -37,6 +37,8 @@ class DirectDraw(Machine):
         self.safe_to_present = True
         self.lose_surface = self.bad_pitch = self.bad_unlock = self.reject_show = self.preempt = False
         self.short_surface = self.reject_overlay = False
+        self.reject_key = False
+        self.key_paints = 0
         self.busy = False
         self.objects = set()
         self.lifecycle = []
@@ -103,6 +105,28 @@ class DirectDraw(Machine):
         assert window == WINDOW
         return 1
 
+    def GetDCEx(self, window, region, flags, *_):
+        assert (window, region, flags) == (WINDOW, 0, 0x12)
+        return 0 if self.reject_key else 1
+
+    def CreateSolidBrush(self, color, *_):
+        assert color == 0xc600ff
+        return 2
+
+    def FillRect(self, dc, rect, brush, *_):
+        assert (dc, brush) == (1, 2)
+        assert struct.unpack('<4i', self.cpu.mem_read(rect, 16)) == (0, 0, 800, 480)
+        self.key_paints += 1
+        return 1
+
+    def DeleteObject(self, brush, *_):
+        assert brush == 2
+        return 1
+
+    def ReleaseDC(self, window, dc, *_):
+        assert (window, dc) == (WINDOW, 1)
+        return 1
+
     def lock(self, instance, rect, desc, flags, event, *_):
         assert instance == OVERLAY and not (rect or event) and flags == 2
         if self.busy:
@@ -161,6 +185,13 @@ def verify(path):
     assert normal.present() == 1
     assert normal.cpu.mem_read(SURFACE, len(expected)) == expected
     assert normal.present() == 1 and normal.calls['create_draw'] == 1
+    if normal.calls['GetDCEx']:
+        assert normal.key_paints == 1 and normal.calls['ReleaseDC'] == 1
+        key_failure = DirectDraw(path)
+        key_failure.reject_key = True
+        assert key_failure.present() == 0 and not key_failure.objects
+        assert key_failure.lifecycle == ['hide', OVERLAY, PRIMARY, DRAW]
+        assert key_failure.key_paints == 0
     normal.yield_output()
     assert normal.lifecycle == ['hide', OVERLAY, PRIMARY, DRAW]
     lost = DirectDraw(path)

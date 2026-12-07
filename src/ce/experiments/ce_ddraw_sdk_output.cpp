@@ -17,6 +17,20 @@ HWND owner;
 unsigned width, height;
 bool shown;
 
+bool paint_destination_key(HWND window, const RECT &client)
+{
+    // GD13MY .061 uses RGB565 0xf818 as its graphics destination key.
+    HDC dc = GetDCEx(window, 0, DCX_CACHE | DCX_CLIPSIBLINGS);
+    if (!dc)
+        return false;
+    HBRUSH key = CreateSolidBrush(RGB(255, 0, 198));
+    bool painted = key && FillRect(dc, &client, key) != 0;
+    if (key)
+        DeleteObject(key);
+    ReleaseDC(window, dc);
+    return painted;
+}
+
 void release()
 {
     if (overlay) {
@@ -74,6 +88,7 @@ HRESULT paint(HWND window, const I30VideoGeometry &geometry, const unsigned char
     POINT top_left, bottom_right;
     if (!GetClientRect(window, &destination))
         return E_FAIL;
+    const RECT client = destination;
     top_left.x = destination.left;
     top_left.y = destination.top;
     bottom_right.x = destination.right;
@@ -111,8 +126,11 @@ HRESULT paint(HWND window, const I30VideoGeometry &geometry, const unsigned char
         return E_FAIL;
     RECT source = {0, 0, (LONG)width, (LONG)height};
     hr = overlay->UpdateOverlay(&source, primary, &destination, DDOVER_SHOW, 0);
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr) && !shown) {
         shown = true;
+        if (!safe(context) || !paint_destination_key(window, client))
+            return E_FAIL;
+    }
     return hr;
 }
 
