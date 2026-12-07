@@ -2,11 +2,13 @@
 
 기준 후보는 커밋 `ed282ba`의 `build/gd13my-accel-recovery-focus/app`이다. 실제 기기 설치는 HOLD다.
 
+후속 시험에서 실제 WinCE 저장소 키가 `moviDisk\FATFS`임을 확인했다. 같은 8 KiB 클러스터를 유지하고 FAT 유형만 16으로 지정해 비상 복구와 USB 없는 콜드 부팅을 이어서 검증했다. [TFAT16 복구와 남은 실기 조건](GD13MY_TFAT16_RECOVERY.md)
+
 ## 순정 FAT 포맷 설정
 
 .061 ROM의 `exfat.dll!FSD_FormatVolume`(`0xc02c33c8`)은 내부 함수 `0xc02c36ac`에서 FSDMGR를 통해 저장소 프로필을 조회한다. `0xc02c372c`에서 `FormatClusterSize`, `0xc02c373c`에서 `FormatFatVersion`을 읽는다. `0xc02c37ac`은 클러스터 바이트 수를 60바이트 `FORMAT_PARAMS`의 `fo.dwClusSize`에 저장하고 `0xc02c3878`에서 같은 저장소 핸들과 이 구조체를 전달한다. 미지정 값은 0이며 포맷터가 선택한다. [FORMAT_OPTIONS](https://learn.microsoft.com/en-us/previous-versions/windows/embedded/ms890413%28v%3Dmsdn.10%29)
 
-ROM의 `default.hv`에서 `StorageManager → Profiles → moviDisk0 → FATFS`와 `Part00 → Folder=DiskA`를 확인했다. `moviDisk0` 레코드의 하위 키 인덱스 `0x662`는 `FATFS`를 가리킨다. 이 프로필에 `FormatTFAT=1`과 `Flags=0x14`가 있으며 `FormatClusterSize` DWORD는 기본 하이브에서 발견되지 않았다. 따라서 DiskA의 정상 FAT 포맷 옵션 후보는 이 프로필에서 `FormatClusterSize=0x4000`을 공급하는 것이다. FAT 형식을 고정하는 대조에서는 `FormatFatVersion=32`도 함께 확인했다. 일반 파일 시스템 설정과 저장소별 재정의는 CE 저장소 프로필 규약을 따른다. [Windows Embedded CE 저장소 프로필](https://www.bitsavers.org/pdf/microsoft/windows_CE/X14-95994_Pavlov_-_Windows_Embedded_CE_6.0_Fundamentals_2008.pdf#page=161)
+ROM의 `default.hv`에서 `StorageManager → Profiles → moviDisk → FATFS`와 `Part00 → Folder=DiskA`를 확인했다. `moviDisk` 레코드의 하위 키 인덱스 `0x662`는 `FATFS`를 가리킨다. 원시 문자열 추출에서 보였던 끝 문자 `0`은 바로 다음 필드의 `0x30`이 붙은 결과다. 이 프로필에 `FormatTFAT=1`과 `Flags=0x14`가 있으며 `FormatClusterSize` DWORD는 기본 하이브에서 발견되지 않았다. 16 KiB 시험에서는 `FormatClusterSize=0x4000`을 공급하고 FAT 형식 대조에 `FormatFatVersion=32`를 사용했다. 일반 파일 시스템 설정과 저장소별 재정의는 CE 저장소 프로필 규약을 따른다. [Windows Embedded CE 저장소 프로필](https://www.bitsavers.org/pdf/microsoft/windows_CE/X14-95994_Pavlov_-_Windows_Embedded_CE_6.0_Fundamentals_2008.pdf#page=161)
 
 순정 ARM 포맷 진입점을 실행하고 레지스트리 및 최종 디스크 포맷 API 경계에 대역을 공급했다. 같은 저장소 핸들로 `dwClusSize` 0·8192·16384를 각각 확인했다. FAT32 지정 대조의 `dwFatVersion=32`와 FAT 두 개, 기존 TFAT 플래그도 확인했다. 가상 WinCE의 순정 비상 복구에서 기존 모델별 설정을 유지하고, 재생성된 첫 파티션의 FSDMGR 조회에 위 두 DWORD를 공급했다. 순정 코드가 `[60, 16384, 512, 32, 2, 22]`를 포맷터로 넘겼으나 FAT32 산술 직전에 기록된 값은 클러스터당 16섹터, 즉 8 KiB였다.
 

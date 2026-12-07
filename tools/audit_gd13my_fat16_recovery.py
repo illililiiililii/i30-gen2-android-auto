@@ -1,0 +1,88 @@
+"""Verify both FAT views of stock APP restored by a PC TFAT16 recovery run."""
+
+import argparse
+from io import BytesIO
+import json
+from pathlib import Path
+from struct import unpack_from
+
+from pyfatfs.PyFatFS import PyFatBytesIOFS
+
+from build_gd13my_app_archive import ARCHIVE_NAMES, stock_members
+from verify_gd13my_oem_media import DISK_START_LBA, installer_stage_passed, read_recovery_journal
+
+
+def audit(source, journal_path, stock):
+    expected = {key.casefold(): value for key, value in stock_members(*(
+        (stock / name).read_bytes() for name in ARCHIVE_NAMES)).items()}
+    with source.open('rb') as stream:
+        source_mbr = stream.read(512)
+        records = read_recovery_journal(journal_path, source_mbr, source.stat().st_size // 512)
+        recovered = records.pop(DISK_START_LBA)
+        start, count = unpack_from('<II', recovered, 454)
+        stream.seek(start * 512)
+        volume = bytearray(stream.read(count * 512))
+    for lba, data in records.items():
+        offset = (lba - DISK_START_LBA - start) * 512
+        if 0 <= offset < len(volume):
+            volume[offset:offset + 512] = data
+
+    bytes_per_sector, cluster, reserved, fat_count, entries = unpack_from('<HBHBH', volume, 11)
+    sectors_per_fat, = unpack_from('<H', volume, 22)
+    total = unpack_from('<H', volume, 19)[0] or unpack_from('<I', volume, 32)[0]
+    first_root = start + reserved + fat_count * sectors_per_fat
+    root_sectors = (entries * 32 + 511) // 512
+    if (recovered[450] != 6 or volume[54:62] != b'TFAT16  ' or volume[510:512] != b'\x55\xaa'
+            or (bytes_per_sector, cluster, fat_count, entries) != (512, 16, 2, 512)
+            or total != count or not reserved or not sectors_per_fat or first_root + root_sectors > 4098):
+        raise ValueError('Expected a stock TFAT16 boot record and fixed root before the protected sectors')
+
+    def check_files():
+        with PyFatBytesIOFS(BytesIO(volume)) as fs:
+            paths = list(fs.walk.files('/'))
+            observed = {path.casefold(): path for path in paths}
+            if (len(paths) != len(observed) or observed.keys() != expected.keys()
+                    or not fs.isdir('/Application') or '/application/ucomh_new.exe' not in observed):
+                raise ValueError('Recovered DiskA does not expose the expected stock APP tree and loader')
+            for key, path in observed.items():
+                if fs.readbytes(path) != expected[key]:
+                    raise ValueError(f'Recovered APP file differs from stock: {path}')
+
+    first_fat = reserved * 512
+    fat_bytes = sectors_per_fat * 512
+    next_fat = first_fat + fat_bytes
+    mirror = volume[next_fat:next_fat + fat_bytes]
+    equal = volume[first_fat:next_fat] == mirror
+    check_files()
+    if not equal:
+        # Let PyFatFS use the second on-disk FAT as its primary on an in-memory copy.
+        volume[first_fat:next_fat] = mirror
+        check_files()
+    return {'partition_start': start, 'partition_sectors': count, 'bpb': 'TFAT16',
+            'cluster_sectors': cluster, 'fixed_root_lbas': [first_root, first_root + root_sectors - 1],
+            'fat_mirrors_equal': equal, 'fat_views_verified': 2, 'stock_members': len(expected),
+            'loader_reachable': True, 'install_marker_absent': True, 'journal_sectors': len(records) + 1}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('media', type=Path)
+    parser.add_argument('journal', type=Path)
+    parser.add_argument('report', type=Path, help='OEM bench JSON from the same recovery run')
+    parser.add_argument('--stock', type=Path, required=True, help='Official GD13MY APP directory')
+    args = parser.parse_args()
+    report = json.loads(args.report.read_bytes())
+    if not report.get('virtual_recovery_input') or not installer_stage_passed('applied', report):
+        raise ValueError('The OEM bench has not proved external recovery and successful installer completion')
+    for partition in report['internal_partitions']:
+        if partition['index'] != 0 and partition['overlay_sectors']:
+            raise ValueError('The recovery journal changed a non-APP partition')
+    result = audit(args.media, args.journal, args.stock)
+    if result['journal_sectors'] != 1 + next(item['overlay_sectors'] for item in report['internal_partitions']
+                                             if item['index'] == 0):
+        raise ValueError('Expected only the recorded original DiskA changes and the MBR record')
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == '__main__':
+    main()

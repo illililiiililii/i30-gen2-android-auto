@@ -304,18 +304,37 @@ def read_partition_journal(path, first, last):
     with path.open('rb') as source:
         for record in iter(lambda: source.read(516), b''):
             if len(record) != 516:
-                raise ValueError('Truncated settings journal sector')
+                raise ValueError('Truncated RAM journal sector')
             lba, = unpack_from('<I', record)
             if not previous < lba <= last:
-                raise ValueError('Settings journal sector is duplicated, unordered or outside DiskA3')
+                raise ValueError('RAM journal sector is duplicated, unordered or outside its allowed range')
             sectors[lba] = record[4:]
             previous = lba
     return sectors
 
 
+def read_recovery_journal(path, mbr, media_sectors):
+    """Read a recovery journal limited to the MBR entry and original DiskA."""
+    if len(mbr) != 512 or mbr[510:] != b'\x55\xaa':
+        raise ValueError('Invalid recovery source MBR')
+    start, count = unpack_from('<II', mbr, 454)
+    if not (0 < start <= start + count - 1 < media_sectors):
+        raise ValueError('The recovery source requires a valid DiskA partition')
+    seeds = read_partition_journal(path, DISK_START_LBA, DISK_START_LBA + start + count - 1)
+    recovered = seeds.get(DISK_START_LBA, b'')
+    if recovered[:446] != mbr[:446] or recovered[462:] != mbr[462:]:
+        raise ValueError('The recovery journal must preserve the rest of the MBR')
+    new_start, new_count = unpack_from('<II', recovered, 454)
+    if not (start <= new_start <= new_start + new_count - 1 < start + count):
+        raise ValueError('Recovered DiskA is outside the original partition')
+    if any(DISK_START_LBA < sector < DISK_START_LBA + start for sector in seeds):
+        raise ValueError('The recovery journal contains a write outside DiskA')
+    return seeds
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--disk', type=Path, help='Compact DiskA overlay; omit for a cold boot from one full image')
+    parser.add_argument('--disk', type=Path, help='Compact DiskA overlay; omit for a stock cold boot or external recovery from one full image')
     parser.add_argument('--media', required=True, type=Path, help='Full internal media source')
     media_arg = parser.add_mutually_exclusive_group(required=True)
     media_arg.add_argument('--usb-disk', type=Path, help='Read-only official update media image')
@@ -328,6 +347,8 @@ def main():
     parser.add_argument('--seconds', default=140, type=int, metavar='1..3600')
     parser.add_argument('--settings-journal', type=Path,
                         help='Seed DiskA3 sectors from a prior boot without copying the internal media')
+    parser.add_argument('--recovery-journal', type=Path,
+                        help='Replay the MBR and DiskA writes from recovery on the same full media for a USB-free boot')
     parser.add_argument('--ram-journal', type=Path,
                         help='Save final volatile sectors as little-endian LBA32 plus 512 bytes each')
     parser.add_argument('--virtual-recovery-input', action='store_true',
@@ -380,8 +401,11 @@ def main():
     if args.without_usb and (not (args.stock_launcher and args.calibrate and args.software_gl_app)
                              or args.ui_control or args.ui_replay or args.attach_marker or args.stop_after):
         parser.error('--without-usb requires a stock calibrated cold boot with the stock GLES model')
-    if args.disk is None and (not args.without_usb or args.trace_ucomh):
-        parser.error('--disk is required for USB and compact DiskA tracing')
+    if args.disk is None and (not (args.without_usb or args.virtual_recovery_input)
+                              or args.trace_ucomh or args.ui_control or args.ui_replay):
+        parser.error('--disk is required except for full-image stock cold boot or external recovery without compact DiskA tracing')
+    if args.recovery_journal and (not args.without_usb or args.disk or args.settings_journal):
+        parser.error('--recovery-journal requires a USB-free boot from the full recovery source image')
     ui_replay = ()
     if args.ui_replay:
         try:
@@ -440,6 +464,11 @@ def main():
                 if mbr[510:] != b'\x55\xaa' or settings is None or settings['lba'][1] >= end:
                     parser.error('The settings journal requires a valid DiskA3 partition')
                 card.initial_sectors = read_partition_journal(args.settings_journal, *settings['lba'])
+            elif args.recovery_journal:
+                try:
+                    card.initial_sectors = read_recovery_journal(args.recovery_journal, mbr, end - DISK_START_LBA)
+                except (OSError, ValueError) as error:
+                    parser.error(str(error))
             usb = ReadOnlyUsbStorage(removable) if removable is not None else None
             image = ROM_PATH.read_bytes()
             if args.calibrate:
@@ -514,15 +543,22 @@ def main():
                             raise ValueError('Invalid RAM sector length')
                         journal.write(pack('<I', lba) + sector)
             report.update(usb_storage=usb.report() if usb else None, write_scope='volatile' if writes else 'read-only',
-                          writable_lbas=writes, settings_seed_sectors=len(card.initial_sectors),
+                          writable_lbas=writes,
+                          settings_seed_sectors=0 if args.recovery_journal else len(card.initial_sectors),
+                          recovery_seed_sectors=len(card.initial_sectors) if args.recovery_journal else 0,
                           stock_launcher=args.stock_launcher, probe_with_stock_handler=args.probe_with_stock_handler,
                           overlay_lba_ranges=sector_ranges(card.overlay),
                           internal_partitions=partitions)
     if args.stop_after:
         report['requested_stage'] = args.stop_after
         report['requested_stage_passed'] = installer_stage_passed(args.stop_after, report)
+    if args.recovery_journal:
+        report['recovery_cold_boot_passed'] = bool(
+            report['stop'] == 'guest_stopped' and report['usb_storage'] is None
+            and 'menu_rendered' in report['stock_menu']
+            and b'Run \\DiskA\\Application\\UComH_New.EXE' in run.uart.output)
     print(json.dumps(report, indent=2))
-    return 0 if report.get('requested_stage_passed', True) else 1
+    return 0 if report.get('requested_stage_passed', True) and report.get('recovery_cold_boot_passed', True) else 1
 
 
 if __name__ == '__main__':

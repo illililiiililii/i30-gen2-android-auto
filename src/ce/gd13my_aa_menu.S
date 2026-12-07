@@ -30,6 +30,9 @@ auto_start:
     bl      stock_get_module
     cmp     r0, #0
     bne     resolve_auto
+    bl      auto_load_requested
+    cmp     r0, #0
+    beq     auto_done
     adrl    r0, native_path
     bl      stock_load_library
     cmp     r0, #0
@@ -194,7 +197,7 @@ settings_hit:
     bic     sp, sp, #7
 
     mov     r0, #0
-    adr     r1, dialog_title
+    adrl    r1, dialog_title
     bl      stock_find_window
     cmp     r0, #0
     beq     create_process
@@ -269,7 +272,7 @@ encode_owner:
     mov     r3, #0
 launch:
 #endif
-    adr     r0, app_path
+    adrl    r0, app_path
     bl      stock_create_process
     cmp     r0, #0
     beq     launch_done
@@ -291,6 +294,53 @@ consumed:
     b       stock_consumed
 resume:
     b       stock_resume
+#ifdef I30_NATIVE_PROJECTION
+/* Poll only while the optional DLL is unloaded. An ordinary map paint must
+ * not load Android Auto, and an enabled but broken DLL is retried at most once per second. */
+auto_load_requested:
+    push    {r4, r5, r6, lr}
+    adrl    ip, tick_delta
+    ldr     r1, [ip]
+    ldr     ip, [ip, r1]
+    mov     lr, pc
+    bx      ip
+    adrl    r4, auto_poll_delta
+    ldr     r1, [r4]
+    add     r4, r4, r1
+    ldr     r1, [r4]
+    sub     r1, r0, r1
+    cmp     r1, #1000
+    movlo   r0, #0
+    poplo   {r4, r5, r6, pc}
+    str     r0, [r4]
+    adrl    r0, safe_pref
+    bl      preference_exists
+    cmp     r0, #0
+    movne   r0, #0
+    popne   {r4, r5, r6, pc}
+    adrl    r0, boot_pref
+    bl      preference_exists
+    cmp     r0, #0
+    popne   {r4, r5, r6, pc}
+    adrl    r0, auto_pref
+    bl      preference_exists
+    pop     {r4, r5, r6, pc}
+
+preference_exists:
+    push    {r4, lr}
+    adrl    ip, attributes_delta
+    ldr     r1, [ip]
+    ldr     ip, [ip, r1]
+    mov     lr, pc
+    bx      ip
+    cmn     r0, #1                   @ INVALID_FILE_ATTRIBUTES
+    moveq   r0, #0
+    popeq   {r4, pc}
+    tst     r0, #0x10                @ FILE_ATTRIBUTE_DIRECTORY
+    moveq   r0, #1
+    movne   r0, #0
+    pop     {r4, pc}
+#endif
 dialog_title:
     .string16 "Android Auto"
 app_path:
@@ -308,6 +358,12 @@ native_touch_entry:
     .string16 "I30RouteProjectionTouch"
 projection_class:
     .string16 "I30.GD13MY.NavigationProjection.1"
+safe_pref:
+    .string16 I30_SAFE_MODE_PREF
+boot_pref:
+    .string16 I30_BOOT_AUTO_PREF
+auto_pref:
+    .string16 I30_USB_STARTUP_PREF
     .balign 4
 get_proc_delta:
     .word stock_get_proc_iat - get_proc_delta
@@ -315,6 +371,12 @@ dispatch_delta:
     .word stock_dispatch_iat - dispatch_delta
 press_state_delta:
     .word menu_press_state - press_state_delta
+tick_delta:
+    .word stock_tick_iat - tick_delta
+attributes_delta:
+    .word stock_attributes_iat - attributes_delta
+auto_poll_delta:
+    .word auto_poll_state - auto_poll_delta
 #else
     .balign 4
 manual_args:

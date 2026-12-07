@@ -1,6 +1,6 @@
 from importlib.util import find_spec
 from pathlib import Path
-from struct import pack
+from struct import pack, pack_into
 from tempfile import TemporaryDirectory
 import sys
 from threading import Event
@@ -8,10 +8,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from view_gd13my import NAVIGATION_MENU_ACK, WindowedRun
+from view_gd13my import DISK_START_LBA, NAVIGATION_MENU_ACK, WindowedRun
 
 if find_spec('pyfatfs') is not None:
-    from verify_gd13my_oem_media import OemMediaRun, installer_stage_passed, read_partition_journal
+    from verify_gd13my_oem_media import OemMediaRun, installer_stage_passed, read_partition_journal, read_recovery_journal
 else:
     OemMediaRun = None
 
@@ -67,6 +67,32 @@ class OemMediaRunTests(unittest.TestCase):
         run.idle_blocked = True
         run.service_panel()
         self.assertTrue(run.closing.is_set())
+
+    def test_recovery_journal_only_replays_disk_a_and_its_mbr_entry(self):
+        original = bytearray(512)
+        original[510:] = b'\x55\xaa'
+        pack_into('<II', original, 454, 8, 20)
+        pack_into('<II', original, 470, 28, 20)
+        recovered = bytearray(original)
+        pack_into('<II', recovered, 454, 8, 19)
+
+        def record(lba, data):
+            return pack('<I', DISK_START_LBA + lba) + data
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'recovery.bin'
+            path.write_bytes(record(0, recovered) + record(8, bytes(512)))
+            self.assertEqual(read_recovery_journal(path, original, 48)[DISK_START_LBA], recovered)
+            moved = bytearray(recovered)
+            pack_into('<II', moved, 454, 7, 20)
+            changed_table = bytearray(recovered)
+            pack_into('<I', changed_table, 470, 27)
+            for invalid in (record(8, bytes(512)), record(0, moved), record(0, changed_table),
+                            record(0, recovered) + record(7, bytes(512)),
+                            record(0, recovered) + record(28, bytes(512))):
+                path.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    read_recovery_journal(path, original, 48)
 
     def test_menu_event_without_menu_pixels_does_not_finish(self):
         run = OemMediaRun.__new__(OemMediaRun)

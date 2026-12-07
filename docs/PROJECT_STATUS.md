@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+이전 복구 실패 이미지에서 외부 USB와 순정 설치기로 TFAT16 복구, 공식 APP 119개 및 USB 없는 콜드 부팅 순정 메뉴를 확인했다. PC 시험은 WinCE의 실제 레지스트리 API로 `moviDisk\FATFS`의 FAT 형식을 설정했다. 동일 설정을 실기 비상 진입 전에 공급할 승인된 서비스 경로는 미확인이라 설치는 HOLD다. 새 PC 후보는 자동 시작 설정 없이 순정 메뉴를 사용할 때 Android Auto DLL을 로드하지 않는다. [최신 재현과 판정](testing/GD13MY_TFAT16_RECOVERY.md)
+
 현재 가속 후보의 최신 USB OEM 전체 설치와 콜드 부팅을 가상 WinCE에서 확인했다. 일반 순정 APP 복귀 뒤 OEM 삭제를 시험해 119개 공식 파일과 잔존 0개, USB 없는 순정 메뉴를 확인했다. 비상 FAT32 포맷은 16 KiB 조회값을 전달받고도 .061 고정 표에서 8 KiB를 골랐다. 독립 복구는 미입증이고 실기 설치는 HOLD다. [최신 설치·복구 검증](testing/GD13MY_OEM_RECOVERY_QUALIFICATION.md)
 
 별도 가속 후보의 OEM APP 125개 적용과 USB 없는 가상 콜드 부팅 순정 메뉴를 확인했다. 정상 볼륨에서 공식 APP 119개 복귀와 콜드 부팅도 통과했고 후보 전용 파일 6개가 남았다. DirectDraw는 점유 후 GDI와 재시도를 구분하며, 실험 VID1은 지원 범위 밖 H.264 헤더를 h264bsd로 넘긴다. TFAT 16 KiB 조건은 순정 ARM FAT 감지와 4113 충돌 회피 조건을 통과했다. 이를 적용하는 승인된 비상 경로와 독립 복구는 미확인이고 실기 설치는 HOLD다. [현재 후보와 검증 한계](testing/GD13MY_ACCEL_RECOVERY_FOCUS.md)

@@ -1,6 +1,8 @@
 # 다음 작업
 
-현재 가속 구현으로 PC 후보를 고정한다. 순정 비상 복구는 16 KiB DWORD를 포맷터에 넘겨도 .061 FAT32 고정 표가 8 KiB를 선택한다. 다음 근거는 해당 부품에 승인된 서비스 포맷·복원 진입과 그 도구가 실제 생성한 배치다. 확보되면 순정 보호가 작동하는 상태에서 `Application`, 공식 APP 119개와 USB 없는 콜드 부팅을 검증한다. 정상 볼륨의 OEM `[del]` 복귀는 별도 경로이며 실기 설치는 HOLD다. [최신 결과와 재개 조건](testing/GD13MY_OEM_RECOVERY_QUALIFICATION.md)
+PC에서는 `moviDisk\FATFS`에 `FormatFatVersion=16`을 공급하면 순정 USB 비상 복구와 콜드 부팅이 성립한다. 다음 실기 게이트는 순정 UI 없이 같은 저장소 프로필을 설정할 GD13MY용 승인된 서비스 진입점, 순정 매체 배치, 재부팅 후 로더·메뉴 확인이다. 이 작업에서는 실기 설치를 하지 않았다. [복구 재현과 실기 항목](testing/GD13MY_TFAT16_RECOVERY.md)
+
+일반 APP 복귀는 정상 볼륨에서 공식 파일 확인과 OEM `[del]` 삭제 결과 확인을 각각 수행한다. 가속의 남은 실기 증거는 VID1의 DMA·캐시·DPB 반환과 카메라 선점 계측이다. [일반 OEM 적용과 복귀 시험](testing/GD13MY_OEM_RECOVERY_QUALIFICATION.md)
 
 ## 이전 항목
 

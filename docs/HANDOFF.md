@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+`build/gd13my-final-recovery/`의 `fat16-stock-profile`과 `cold-stock-profile`에서 실제 WinCE 레지스트리 경로, 공식 119개 및 콜드 부팅을 재개할 수 있다. `app`은 직전 125개 후보에서 내비 EXE만 변경했다. 실제 설치는 HOLD다. [최신 증거](testing/GD13MY_TFAT16_RECOVERY.md)
+
 `build/gd13my-recovery-qualification/`에 최신 후보의 OEM 검사·인계·적용·콜드 부팅, 여섯 파일을 삭제한 순정 복귀, .061 FAT 프로필과 고정 클러스터 선택 증거가 있다. [순정 포맷과 설치·복귀 결과](testing/GD13MY_OEM_RECOVERY_QUALIFICATION.md)
 
 `build/gd13my-accel-recovery-focus/`에 최신 별도 APP, OEM USB 변경 블록, ARM 가속 시험, 64 MHz 가상 후방카메라 시험과 PC 설치·콜드 부팅 증거가 있다. `qualification-summary.json`에 일반 순정 APP 복귀와 잔존 파일 수를 포함했다. TFAT 조건은 `tfat-native-sweep.json`, FAT 판별 대조는 `tfat-detector-sweep.json`에서 재개한다. 실기 HOLD다. [검증 및 다음 조건](testing/GD13MY_ACCEL_RECOVERY_FOCUS.md)

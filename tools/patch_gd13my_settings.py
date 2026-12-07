@@ -196,16 +196,19 @@ def patch_navigation(stock, compiler, *, native_projection=False):
             raise ValueError('Unexpected GD13MY system library descriptor')
         exports = rom_exports()
         ordinal = 0x80000000 | exports['GetProcAddressW']
-        dispatch_slot, = (item.address for item in program.DIRECTORY_ENTRY_IMPORT[0].imports
-                           if item.ordinal == exports['DispatchMessageW'])
+        stock_iat = {item.ordinal: item.address for item in program.DIRECTORY_ENTRY_IMPORT[0].imports}
         imports += struct.pack('<5I', lookup_rva, 0, 0, library_rva, slot_rva) + bytes(20)
         directory_size = len(imports)
         imports += struct.pack('<4I', ordinal, 0, ordinal, 0)
         menu_press_state = base + import_rva + len(imports)
-        imports += bytes(4)
+        auto_poll_state = menu_press_state + 4
+        imports += bytes(8)
         thunks.update(stock_get_module=0x2d030c, stock_load_library=0x2cf114,
-                      stock_get_proc_iat=base + slot_rva, stock_dispatch_iat=dispatch_slot,
-                      menu_press_state=menu_press_state)
+                      stock_get_proc_iat=base + slot_rva,
+                      stock_dispatch_iat=stock_iat[exports['DispatchMessageW']],
+                      stock_tick_iat=stock_iat[exports['GetTickCount']],
+                      stock_attributes_iat=stock_iat[exports['GetFileAttributesW']],
+                      menu_press_state=menu_press_state, auto_poll_state=auto_poll_state)
     with TemporaryDirectory(prefix='gd13my-android-auto-') as directory:
         elf = Path(directory) / 'menu.elf'
         linker = [f'--defsym={symbol}={address:#x}' for symbol, address in thunks.items()]

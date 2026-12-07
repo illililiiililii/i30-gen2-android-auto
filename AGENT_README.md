@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-08 TFAT16 독립 복구와 메뉴 장애 격리
+
+이전 비상 복구가 만든 손상 DiskA 사본에서, 순정 WinCE 레지스트리 API로 `HKLM\System\StorageManager\Profiles\moviDisk\FATFS`의 `FormatFatVersion=16`을 공급했다. 원래 AVNRecovery와 설치기가 TFAT16을 생성하고 고정 루트를 LBA 289–320에 기록했다. 공식 APP 119개, 순정 로더, USB 없는 새 WinCE의 순정 메뉴를 확인했다. 실기에서 순정 UI 없이 같은 값을 설정할 승인된 서비스 진입점은 미확인이라 설치는 HOLD다. 새 PC 후보 `build/gd13my-final-recovery/app`은 자동 시작이 꺼진 순정 화면에서 `i30nav.dll`을 불러오지 않는다. OEM 적용 125개, USB 없는 콜드 부팅, 가상폰 수동 투사와 후방카메라 선점·복귀를 확인했다. [시험과 재현](docs/testing/GD13MY_TFAT16_RECOVERY.md)
+
 ## 2026-12-07 순정 포맷 프로필과 OEM 전체 설치
 
 `ed282ba` 후보의 USB CRC 검사, MICOM 인계, 순정 설치기 APP 125개 적용과 USB 없는 콜드 부팅 메뉴를 순서대로 확인했다. 일반 순정 복귀 사본에서 OEM `[del]`로 잔존 파일 여섯 개를 삭제했고 두 FAT에서 공식 APP 119개 및 USB 없는 순정 메뉴 부팅을 확인했다. PC 사본 전용 정리 도구도 추가했다.
