@@ -5,7 +5,9 @@ import json
 from pathlib import Path
 from struct import unpack_from
 
+from fs.errors import FSError
 from pyfatfs.PyFatFS import PyFatFS
+from pyfatfs._exceptions import PyFATException
 from build_gd13my_diska import app_files
 
 
@@ -65,6 +67,19 @@ def audit_tfat(image, baseline, journal):
                 writes=journal['media']['write_outcomes'])
 
 
+def root_loader_matches(fs, expected):
+    """Verify the stock loader through the original root, before any forensic traversal."""
+    directory = next((name for name in fs.listdir('/') if name.casefold() == 'application'), None)
+    if directory is None or not fs.isdir('/' + directory):
+        return False
+    parent = '/' + directory
+    name = next((name for name in fs.listdir(parent) if name.casefold() == 'ucomh_new.exe'), None)
+    if name is None or not fs.isfile(parent + '/' + name):
+        return False
+    data = fs.readbytes(parent + '/' + name)
+    return (len(data), sha256(data).digest()) == expected['/application/ucomh_new.exe']
+
+
 def audit(image, stock, application_cluster, shared_cluster, model_cluster):
     expected = {}
     for path, data in app_files((stock / 'APP.hdr').read_bytes(), (stock / 'APP.spd.000').read_bytes()):
@@ -85,6 +100,10 @@ def audit(image, stock, application_cluster, shared_cluster, model_cluster):
             raise ValueError('Model extends past the observed cluster')
         actual['/model.bin'] = (model_size, sha256(stream.read(model_size)).digest())
     with PyFatFS(str(image), offset=offset, read_only=True) as fs:
+        try:
+            loader_matches = root_loader_matches(fs, expected)
+        except (FSError, PyFATException):
+            loader_matches = None
         for name, cluster in (('application', application_cluster), ('shared', shared_cluster)):
             # Change only the reader's traversal start. Never rewrite a TFAT directory.
             fs.fs.bpb_header['BPB_RootClus'] = cluster
@@ -96,7 +115,8 @@ def audit(image, stock, application_cluster, shared_cluster, model_cluster):
                 matching=sum(actual.get(n) == digest for n, digest in expected.items()),
                 missing=sorted(expected.keys() - actual.keys()), extra=sorted(actual.keys() - expected.keys()),
                 mismatch=sorted(n for n in expected.keys() & actual.keys() if expected[n] != actual[n]),
-                scope='file content at observed clusters only; directory reachability requires a cold boot')
+                stock_loader_matches_from_root=loader_matches,
+                scope='host evidence; stock loader execution still requires a cold boot')
 
 
 if __name__ == '__main__':
@@ -107,6 +127,8 @@ if __name__ == '__main__':
         parser.add_argument(member, type=int)
     parser.add_argument('--baseline', type=Path, help='Full DiskA source image before recovery')
     parser.add_argument('--journal-report', type=Path, help='OEM bench RAM write report')
+    parser.add_argument('--require-loader', action='store_true',
+                        help='Also require the official loader bytes to be reachable from the original root')
     args = parser.parse_args()
     if bool(args.baseline) != bool(args.journal_report):
         parser.error('--baseline and --journal-report must be used together')
@@ -114,4 +136,5 @@ if __name__ == '__main__':
     if args.baseline:
         result['tfat'] = audit_tfat(args.image, args.baseline, json.loads(args.journal_report.read_bytes()))
     print(json.dumps(result, indent=2))
-    raise SystemExit(int(result['matching'] != result['expected'] or bool(result['extra'])))
+    raise SystemExit(int(result['matching'] != result['expected'] or bool(result['extra'])
+                         or (args.require_loader and not result['stock_loader_matches_from_root'])))

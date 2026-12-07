@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+비상 복구 이미지의 DiskA 등록은 성공했다. 루트에서 Application이 열리지 않아 순정 로더 조회가 실패한다. [ARM·WinCE 비교](testing/GD13MY_TFAT_LOADER_PATH.md)
+
 독립 검토 수정본의 USB 44개, 기존 인계 상태에서의 순정 APP 적용 125개 및 USB 없는 콜드 부팅 순정 메뉴를 확인했다. 새 USB 자체의 처음부터 끝까지 이어진 WinCE 준비·인계는 미완료다. [현재 OEM 후보와 검증](testing/GD13MY_INDEPENDENT_OEM_FOLLOWUP.md)
 
 기본 APP의 USB 처리와 별도 DSP의 할당 길이 검사를 수정하고 PC에서 검증했다. 공식 119개와 최신 125개의 차이 및 실기 HOLD 근거는 [독립 안전성 검토](testing/GD13MY_INDEPENDENT_SAFETY.md)에 있다.

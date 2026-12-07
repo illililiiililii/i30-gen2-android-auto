@@ -1,5 +1,7 @@
 # GD13MY OEM 설치와 순정 복구 판정
 
+후속 순정 WinCE 계측에서는 비상 복구 DiskA의 볼륨 등록이 성공하고 Application 아래의 순정 로더 조회가 실패했다. [마운트와 경로 탐색 판정](GD13MY_TFAT_LOADER_PATH.md)
+
 **실기 설치 HOLD.** 현재 확인한 외부 USB 복구 결과는 USB를 빼고 콜드 부팅하면 DiskA와 순정 로더를 열지 못한다. 이 문서의 실험은 PC의 읽기 전용 원본과 폐기 가능한 RAM 저널에 한정한다.
 
 ## 1. TFAT 쓰기 거부

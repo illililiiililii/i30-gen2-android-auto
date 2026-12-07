@@ -1,5 +1,7 @@
 # GD13MY 외부 복구 재검증
 
+후속 순정 WinCE 계측에서는 비상 복구 DiskA의 볼륨 등록이 성공하고 Application 아래의 순정 로더 조회가 실패했다. [마운트와 경로 탐색 판정](GD13MY_TFAT_LOADER_PATH.md)
+
 **실기 설치 HOLD.** 공식 APP 119개를 정상 파티션 레이아웃의 PC 사본에 넣으면 WinCE 부팅과 순정 UI가 돌아온다. 순정 외부 USB 설치기가 재생성한 DiskA에서는 USB 분리 후 기동이 실패한다. 독립 복구 패키지의 합격 조건은 순정 UI 없이 진입해 공식 파일을 복원하고, 같은 복원 결과로 재부팅해 DiskA와 순정 UI를 확인하는 것이다.
 
 상대 LBA 4113의 순정 ARM 거부를 재현하고, 같은 절대 섹터가 에뮬레이터 MMC에서 정상 기록되는 대조를 추가했다. `mspart.dll`의 `SkipSector1` 분기 실험과 사용자용 USB 절차는 최신 판정에 있다. [순정 TFAT 쓰기 검증](GD13MY_OEM_RELEASE_CHECK.md#1-tfat-쓰기-거부)

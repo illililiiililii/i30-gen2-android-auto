@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-07 비상 복구 DiskA 등록과 로더 조회
+
+정상과 비상 이미지 모두 순정 FAT 승인, DiskA 등록 및 초기화를 통과했다. 비상 사본은 상대 4113의 이전 FAT 데이터가 남은 루트에서 Application을 탐색할 수 없어 순정 로더를 열지 못했다. 순정 포맷터가 TFAT 비트를 설정하고 백업 위치 0과 FSInfo를 만드는 ARM 구간을 검증했다. 공식 파일 119개의 하위 클러스터 일치와 루트 경로를 별도로 판정한다. 실기 HOLD다. [새 검증](docs/testing/GD13MY_TFAT_LOADER_PATH.md)
+
 ## 2026-12-07 독립 검토 수정본 OEM 적용
 
 `build/independent-safety-oem/candidate.img`의 44개 파일을 대조했다. 새 매체의 준비 WinCE는 900초에 파일 CRC 검사 중 종료됐다. 기존 검증된 준비 저널을 재생한 뒤 새 매체를 순정 WinCE에 적용해 125개와 마커 삭제를 확인했다. USB 없는 콜드 부팅은 기존 MICOM 응답 및 RAM 쓰기 조건에서 순정 메뉴까지 확인했다. 독립 실기 복구는 HOLD다. [검증 범위·재생 방법·복구 대안](docs/testing/GD13MY_INDEPENDENT_OEM_FOLLOWUP.md)

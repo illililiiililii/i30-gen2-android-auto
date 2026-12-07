@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+비상 복구의 DiskA 등록 핸들과 순정 로더 조회 실패를 `build/gd13my-tfat-mount-triage/`에 저장했다. [재현과 판정](testing/GD13MY_TFAT_LOADER_PATH.md)
+
 `build/independent-safety-oem/qualification-summary.json`에 매체, 직접 준비의 한도, 적용·콜드 부팅, 자원 및 여유 공간을 저장했다. [설치 증거와 경계](testing/GD13MY_INDEPENDENT_OEM_FOLLOWUP.md)
 
 최신 기본 APP과 별도 DSP 빌드의 시험은 `build/independent-safety-review/`에 있다. 전체 설치 USB는 기존 검증본을 보존했다. [변경과 검증 범위](testing/GD13MY_INDEPENDENT_SAFETY.md)
