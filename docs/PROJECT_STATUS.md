@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+기본 GDI 후보의 영상 수신 예약과 ZLP 처리를 개선해 별도 APP을 만들었다. ARM 동일 첫 프레임에서 살아 있는 할당 요청 합계 최대치가 5,247,508 → 3,166,738바이트였다. [성능과 가상 WinCE 증거](testing/GD13MY_AUTONOMOUS_RECOVERY_RUNTIME.md)
+
 비상 복구 이미지의 DiskA 등록은 성공했다. 루트에서 Application이 열리지 않아 순정 로더 조회가 실패한다. [ARM·WinCE 비교](testing/GD13MY_TFAT_LOADER_PATH.md)
 
 독립 검토 수정본의 USB 44개, 기존 인계 상태에서의 순정 APP 적용 125개 및 USB 없는 콜드 부팅 순정 메뉴를 확인했다. 새 USB 자체의 처음부터 끝까지 이어진 WinCE 준비·인계는 미완료다. [현재 OEM 후보와 검증](testing/GD13MY_INDEPENDENT_OEM_FOLLOWUP.md)

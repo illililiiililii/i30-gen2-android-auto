@@ -314,7 +314,8 @@ class UsbClient(Machine):
 
     def GetFileAttributesW(self, path, *_):
         name = self.text(path)
-        if name == r'\DiskA3\i30-aa-diagnostics.opt':
+        if name in (r'\DiskA3\i30-aa-diagnostics.opt', r'\DiskA3\i30-aa-usb-audio.opt',
+                    r'\DiskA3\i30-aa-neon-bgra.opt', r'\DiskA\Application\NAVI\i30ddraw.dll'):
             return 0xffffffff
         assert name == r'\DiskA\Application\NAVI\i30-aare.opt'
         return 0x80 if 'i30-aare.opt' in getattr(self, 'files', {}) else 0xffffffff
@@ -453,6 +454,10 @@ class TlsUsbClient(UsbClient):
         self.audio_focus_denied = False
         self.allocations = {}
         self.next_heap = self.heap
+        self.handshake_zero_reads = 0
+        self.inject_handshake_zero = False
+        self.fail_media_allocation = False
+        self.local_buffer_requests = []
 
     def service_frame(self, message, channel=0, flags=0, *, fragment=None, between=None):
         if fragment is not None:
@@ -509,7 +514,7 @@ class TlsUsbClient(UsbClient):
             from i30_receiver import schema
             self.services = schema.parse(schema.CTL + 'ServiceDiscoveryResponse', message[2:])
             if self.video:
-                assert len(self.services.channels) == 1 and self.services.channels[0].id == 3
+                assert [item.id for item in self.services.channels] in ([3], [3, 2])
                 self.service_frame(b'\x00\x12\x08\x01')
         elif message == b'\x00\x13\x08\x03\x10\x00':
             assert self.video
@@ -610,6 +615,10 @@ class TlsUsbClient(UsbClient):
 
     def LocalAlloc(self, flags, size, *_):
         assert flags in (0, 0x40)
+        if not flags:
+            self.local_buffer_requests.append(size)
+            if self.fail_media_allocation:
+                return 0
         return self.allocate(size, wipe=flags == 0x40)
 
     def LocalFree(self, handle, *_):
@@ -725,6 +734,9 @@ class TlsUsbClient(UsbClient):
             return super().bulk(pipe, callback, context, flag, size, data, pa)
         if flag & 0x80:
             assert (pipe, size, flag) == (0x81, 512, 0x380)
+            if self.pending and self.inject_handshake_zero and not self.handshake_zero_reads:
+                self.handshake_zero_reads += 1
+                return self.issue(0)
             if not self.pending:
                 if self.silent:
                     self.stalled_transfer = self.issue(0)
@@ -857,6 +869,12 @@ class NativeUsbStress(TlsUsbClient):
         assert dc == 11
         return 2
 
+    def SendMessageW(self, window, code, wparam, lparam, *_):
+        assert (window, code, wparam) == (0x9000, 0x4a, 0)
+        tag, size, pixels = struct.unpack('<III', self.cpu.mem_read(lparam, 12))
+        assert tag == 0x49335531 and size > 24 and pixels
+        return -1  # The default candidate has no active DirectDraw provider.
+
     def SendMessageTimeout(self, window, code, request, detail, flags, timeout, result, *_):
         assert (window, code, detail, flags, timeout) == (0x9000, 0x8002, 0, 0, 100)
         sample = 1
@@ -910,7 +928,7 @@ class NativeUsbStress(TlsUsbClient):
                     self.end_video()
         elif message.startswith(b'\x00\x06'):
             self.services = schema.parse(schema.CTL + 'ServiceDiscoveryResponse', message[2:])
-            assert [item.id for item in self.services.channels] == [3, 1]
+            assert [item.id for item in self.services.channels] in ([3, 1], [3, 1, 2])
             touch = self.services.channels[1].input_source_service
             assert [(entry.width, entry.height) for entry in touch.touchscreen] == [(800, 480)]
             assert not touch.keycodes_supported
@@ -968,7 +986,7 @@ class NativeUsbStress(TlsUsbClient):
 
     def send_video(self, index):
         data = self.frames[index]
-        if self.motion:
+        if self.motion or len(data) > 0x3f00:
             from i30_receiver.wire import ENCRYPTED, Message, encode
 
             def encrypt(plaintext):
@@ -1203,7 +1221,7 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
         quiet = AareTlsUsbClient(path, files, context, silent=True)
         result = quiet.attach()
         assert result['debug'][-1] == 'i30 CE TLS USB read interrupted while waiting for the phone.', result
-        assert 'i30 CE USB transfer timed out.' in result['debug'], result
+        assert 'i30 CE USB read deadline reached.' in result['debug'], result
         assert 'i30 CE Android Auto AUTH_COMPLETE sent.' not in result['debug'], result
         report['silent_phone'] = result['debug'][-1]
         incompatible = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -1294,6 +1312,23 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
                         report['ui_config'] = {'requests': len(projected.ui_config_requests),
                                                'replies': len(projected.ui_config_replies)}
                 report[mode] = result['debug'][2:]
+            report['projection_video_buffer_requests'] = projected.local_buffer_requests
+            assert projected.local_buffer_requests == [16384], projected.local_buffer_requests
+
+            exhausted = AareTlsUsbClient(path, files, context, video=sample)
+            exhausted.fail_media_allocation = True
+            exhausted_result = exhausted.attach()
+            assert exhausted.authenticated and not exhausted.projected and not exhausted.allocations
+            assert exhausted_result['opened'] == [0x81, 0x01] and not exhausted.pipes
+            assert 'i30 CE video message allocation failed.' in exhausted_result['debug']
+            report['video_allocation_failure'] = 'Failed reservation closes the projection and releases the session'
+
+            empty = AareTlsUsbClient(path, files, context, video=sample)
+            empty.inject_handshake_zero = True
+            empty.attach()
+            assert empty.authenticated and empty.handshake_zero_reads == empty.projected == 1
+            assert not empty.allocations and not empty.transfers and not empty.pipes
+            report['zero_length_bulk_before_tls_response'] = 'Connected and presented after one empty transfer'
             if reject_rgb565:
                 assert artifact_video_format(path) == 'rgb565', 'fallback fixture requires an RGB565 build'
                 fallback = AareTlsUsbClient(path, files, context, video=sample)
@@ -2000,6 +2035,14 @@ def test_stress(path, openssl, rounds):
             idle_input[mode] = {'touch_reports': len(guest.touch_reports), 'usb_reads': guest.empty_reads,
                                 'transient_ui_timeout': guest.tested_ipc_timeout}
 
+        filler = b'\x00\x00\x01\x0c' + b'\xff' * 70000 + b'\x80'
+        growing = NativeUsbStress(path, files, peer, [one_frame[0], one_frame[0] + filler])
+        result = growing.attach()
+        assert growing.closed_gracefully and growing.projected == growing.video_acks == 2, result
+        assert not growing.allocations and not growing.transfers and not growing.pipes, result
+        requests = [size for size in growing.local_buffer_requests if size in (16384, 131072, 2097162)]
+        assert requests == [16384, 131072], growing.local_buffer_requests
+
         peak = set()
         milestones = []
         guest = NativeUsbStress(path, files, peer, one_frame)
@@ -2018,7 +2061,7 @@ def test_stress(path, openssl, rounds):
                 'resident_pongs': keepalive.pongs, 'resident_painted_frames': keepalive.projected,
                 'abrupt_cleanup': abrupt, 'video_oversize_rejected': True, 'video_restart_painted_frames': 2,
                 'input_while_phone_idle': idle_input, 'separate_codec_config': separate_config,
-                'rejected_video': rejected_video,
+                'rejected_video': rejected_video, 'growing_video_buffer_requests': requests,
                 'completed_session_checkpoints': milestones,
                 'peak_requested_bytes_across_attaches': sorted(peak), 'live_allocations_after_each_attach': 0}
 

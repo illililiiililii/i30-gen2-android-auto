@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-07 복구 가설·런타임 성능 검증
+
+최신 별도 PC APP은 `build/gd13my-autonomous-recovery-and-runtime/app`이다. 기존 125개 중 USB DLL 하나가 다르다. TLS 전 ZLP 처리, 필요한 크기로 영상 수신 버퍼 예약, 기본 GDI의 불필요한 DirectDraw 스테이징 생략을 검증했다. 별도 DSP 빌드에서는 폴백 이력을 64 KiB부터 증가시킨다. 64 MHz 가상 USB에서 영상 ACK 20개·후진 선점·순정 메뉴 복귀를 확인했다. 복구 저널 세 개는 4113의 이전 FAT 데이터를 남겼다. 실기 HOLD다. [가설과 결과](docs/testing/GD13MY_AUTONOMOUS_RECOVERY_RUNTIME.md)
+
 ## 2026-12-07 비상 복구 DiskA 등록과 로더 조회
 
 정상과 비상 이미지 모두 순정 FAT 승인, DiskA 등록 및 초기화를 통과했다. 비상 사본은 상대 4113의 이전 FAT 데이터가 남은 루트에서 Application을 탐색할 수 없어 순정 로더를 열지 못했다. 순정 포맷터가 TFAT 비트를 설정하고 백업 위치 0과 FSInfo를 만드는 ARM 구간을 검증했다. 공식 파일 119개의 하위 클러스터 일치와 루트 경로를 별도로 판정한다. 실기 HOLD다. [새 검증](docs/testing/GD13MY_TFAT_LOADER_PATH.md)

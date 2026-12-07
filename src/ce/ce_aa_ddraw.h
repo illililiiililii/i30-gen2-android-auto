@@ -4,6 +4,8 @@
 #include "ce_aa_video_frame.h"
 #include <stddef.h>
 
+#define I30_DDRAW_PROVIDER_PATH L"\\DiskA\\Application\\NAVI\\i30ddraw.dll"
+
 /* WM_COPYDATA marshals the bounded, pointer-free payload between CE processes. */
 enum {
     I30_DDRAW_COPY_MESSAGE = 0x004a, I30_DDRAW_YIELD_MESSAGE = 0x8004,

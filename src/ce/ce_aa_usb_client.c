@@ -414,7 +414,7 @@ static int read_link(void *opaque, uint8_t *data, unsigned capacity)
                                                           link->staged, 0), link->read_size, 1,
                             USB_TRANSFER_BULK_IN);
 #ifdef I30_NATIVE_TLS
-            if (length == 0 && link->resident) {
+            if (length == 0 && link->stage != USB_STAGE_VERSION) {
                 if ((link->poll && !link->poll(link->poll_context)) || !transfer_allowed(link))
                     break;
                 Sleep(1); /* A successful zero-length USB packet carries no stream data. */

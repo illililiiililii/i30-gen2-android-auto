@@ -39,6 +39,7 @@ class Vid1(Machine):
         self.software_frames = self.hardware_frames = 0
         self.heap_next = 0x21000000
         self.allocations = {}
+        self.history_requests = []
         self.cpu.mem_map(self.heap_next, 32 * 1024 * 1024)
         self.cpu.mem_map(INPUT, 3 * 1024 * 1024)
         self.target = RAM + 0x500
@@ -55,6 +56,10 @@ class Vid1(Machine):
 
     def HeapAlloc(self, heap, flags, size, *_):
         assert heap == HEAP and not flags and size <= 4 * 1024 * 1024
+        if size in (65536, 131072, 262144, 2097152):
+            self.history_requests.append(size)
+            if self.mode == 'history-grow-fails' and size == 131072:
+                return 0
         addr = self.heap_next
         self.heap_next += (size + 15) & ~15
         self.allocations[addr] = size
@@ -216,6 +221,10 @@ def verify(build, mode, width, height):
             packets = [packets[0], packets[1], packets[0][offset:], packets[1]]
     else:
         packets = packets[:3]
+    if mode in ('large-history', 'history-grow-fails'):
+        filler = b'\x00\x00\x01\x0c' + b'\xff' * 70000 + b'\x80'
+        packets = [packet + filler if mode == 'large-history' or i == 1 else packet
+                   for i, packet in enumerate(packets)]
     for packet in packets:
         assert test.send(decoder, packet) == 1
     test.call('i30_video_close', decoder)
@@ -226,6 +235,13 @@ def verify(build, mode, width, height):
     if mode in ('normal', 'split-headers', 'gdi-output'):
         assert commands == normal
         assert (test.hardware_frames, test.software_frames) == (3, 0)
+    elif mode == 'large-history':
+        assert commands == normal and (test.hardware_frames, test.software_frames) == (3, 0)
+        assert test.history_requests == [131072, 262144]
+    elif mode == 'history-grow-fails':
+        assert commands == normal[:4] + normal[-4:]
+        assert (test.hardware_frames, test.software_frames) == (1, 2)
+        assert test.history_requests[:2] == [65536, 131072]
     elif mode == 'no-device':
         assert not commands and (test.hardware_frames, test.software_frames) == (0, 3)
     elif mode == 'second-alloc-fails':
@@ -262,5 +278,5 @@ if __name__ == '__main__':
     for dims in ((320, 240), (480, 272), (640, 352), (800, 480)):
         verify(args.build, 'normal', *dims)
     for case in ('split-headers', 'gdi-output', 'no-device', 'second-alloc-fails', 'short-input', 'short-output', 'bad-slot',
-                 'second-decode-fails', 'second-status-fails', 'restart-idr-then-fail', 'cleanup-fails'):
+                 'second-decode-fails', 'second-status-fails', 'restart-idr-then-fail', 'cleanup-fails', 'large-history', 'history-grow-fails'):
         verify(args.build, case, 320, 240)

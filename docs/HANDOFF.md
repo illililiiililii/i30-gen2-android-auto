@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+`build/gd13my-autonomous-recovery-and-runtime/`에 새 APP, 선택형 DSP, 메모리 대조 및 64 MHz 헤드리스 결과가 있다. 전체 설치 USB는 이전 검증본을 보존한다. [이번 수정과 검증](testing/GD13MY_AUTONOMOUS_RECOVERY_RUNTIME.md)
+
 비상 복구의 DiskA 등록 핸들과 순정 로더 조회 실패를 `build/gd13my-tfat-mount-triage/`에 저장했다. [재현과 판정](testing/GD13MY_TFAT_LOADER_PATH.md)
 
 `build/independent-safety-oem/qualification-summary.json`에 매체, 직접 준비의 한도, 적용·콜드 부팅, 자원 및 여유 공간을 저장했다. [설치 증거와 경계](testing/GD13MY_INDEPENDENT_OEM_FOLLOWUP.md)

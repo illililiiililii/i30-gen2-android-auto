@@ -244,7 +244,7 @@ int ddraw_frame(CE_HANDLE window, Projection *state, const I30DdrawCopy *copy)
         return 0;
     }
     if (!state->ddraw_module) {
-        state->ddraw_module = LoadLibraryW(L"\\DiskA\\Application\\NAVI\\i30ddraw.dll");
+        state->ddraw_module = LoadLibraryW(I30_DDRAW_PROVIDER_PATH);
         if (state->ddraw_module) {
             state->ddraw_present = reinterpret_cast<decltype(state->ddraw_present)>(
                 GetProcAddressW(state->ddraw_module, L"I30DdrawPresent"));

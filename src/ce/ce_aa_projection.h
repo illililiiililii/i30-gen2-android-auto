@@ -15,9 +15,9 @@
 typedef struct I30SecureChannel {
     void *context;
     int (*send)(void *context, unsigned channel, unsigned flags, const uint8_t *data, unsigned size);
-    /* Complete control messages use receiver-owned storage so partial video stays in video_buffer. */
-    int (*receive)(void *context, unsigned *channel, unsigned *flags, uint8_t *video_buffer,
-                   unsigned capacity, uint8_t **message, I30ReadPoll poll, void *poll_context);
+    /* The receiver owns the returned message until the next receive. */
+    int (*receive)(void *context, unsigned *channel, unsigned *flags, uint8_t **message,
+                   I30ReadPoll poll, void *poll_context);
     void (*presented)(void *context);
 } I30SecureChannel;
 struct I30FieldDiag;

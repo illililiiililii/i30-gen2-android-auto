@@ -26,6 +26,7 @@ CE_HANDLE GetDCEx(CE_HANDLE, CE_HANDLE, uint32_t);
 int GetClipBox(CE_HANDLE, CeRect *);
 int ReleaseDC(CE_HANDLE, CE_HANDLE);
 void *LocalAlloc(uint32_t, uint32_t);
+uint32_t GetFileAttributesW(const CE_WCHAR *);
 void *LocalFree(void *);
 int32_t SendMessageTimeout(CE_HANDLE, unsigned, uint32_t, int32_t, unsigned, unsigned, uint32_t *);
 
@@ -367,6 +368,15 @@ static int present_ddraw(void *context, const I30VideoGeometry *geometry, const 
         i30_projection_surface() != window) {
         yield_ddraw(video);
         return 0;
+    }
+    if (!video->ddraw_frame) {
+        /* The GDI candidate ships the provider disabled. Avoid first-frame staging
+         * when there is no DLL for the projection window to load. */
+        uint32_t attributes = GetFileAttributesW(I30_DDRAW_PROVIDER_PATH);
+        if (attributes == UINT32_MAX || (attributes & 0x10U)) {
+            video->ddraw_disabled = 1;
+            return 0;
+        }
     }
     if (!IsWindowVisible(window)) {
         uint32_t visible = 0;
@@ -1071,8 +1081,6 @@ static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
 int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int input,
                          int playback, int microphone, int stock_focus, struct I30FieldDiag *diag)
 {
-    const unsigned capacity = I30_VIDEO_INPUT_LIMIT + 10U;
-    uint8_t *video_buffer = LocalAlloc(0, capacity);
     Projection video = { .wire = wire, .window = window, .state = ADVERTISED, .granted_focus = NATIVE,
                          .stock_focus_pending = stock_focus, .input = input, .last_tick = GetTickCount() };
     int graceful = 0;
@@ -1087,8 +1095,6 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
 #else
     (void)microphone;
 #endif
-    if (!video_buffer)
-        return 0;
 #ifdef I30_FIELD_DIAGNOSTICS
     video.diag = diag;
     i30_field_begin_samples(diag);
@@ -1123,7 +1129,7 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
         if (video.mic_active)
             poll = poll_projection;
 #endif
-        int size = wire->receive(wire->context, &channel, &flags, video_buffer, capacity, &message, poll, &video);
+        int size = wire->receive(wire->context, &channel, &flags, &message, poll, &video);
         if (size < 2) {
             OutputDebugStringW(L"i30 CE projection could not receive a protected AAP message.\r\n");
             exit_reason = 1U;
@@ -1234,7 +1240,6 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
 #ifdef I30_CE_WAVE_CAPTURE
     stop_microphone(&video);
 #endif
-    LocalFree(video_buffer);
 #ifdef I30_FIELD_DIAGNOSTICS
     i30_field_sample(video.diag, video.diag_presented, 1);
     FIELD_EVENT(&video, "projection_cleanup", video.diag_presented, video.granted_focus);

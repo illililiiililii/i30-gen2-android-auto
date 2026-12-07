@@ -8,6 +8,7 @@
 static uint8_t buffers[2][64] = {{0}};
 static unsigned allocated = 0, freed = 0, yielded = 0, submitted = 0;
 static int allocation_fails = 0, reply = 1;
+static uint32_t provider_attributes = UINT32_MAX;
 static unsigned expected_size = 0;
 static unsigned expected_tag = I30_DDRAW_FRAME_TAG;
 static unsigned focus_messages = 0;
@@ -25,6 +26,13 @@ CE_HANDLE FindWindowW(const CE_WCHAR *class_name, const CE_WCHAR *title)
 int IsWindowVisible(CE_HANDLE window)
 {
     return window == (CE_HANDLE)1;
+}
+
+uint32_t GetFileAttributesW(const CE_WCHAR *path)
+{
+    if (__builtin_memcmp(path, I30_DDRAW_PROVIDER_PATH, sizeof(I30_DDRAW_PROVIDER_PATH)))
+        ExitThread(14);
+    return provider_attributes;
 }
 
 void *LocalAlloc(uint32_t flags, uint32_t bytes)
@@ -85,6 +93,10 @@ void i30_ce_entry(void)
 {
     Projection video = {.window = (CE_HANDLE)1};
     expected_size = sizeof(small) + 12;
+    if (present_i420(&video, &small, frame) || !video.ddraw_disabled || allocated || submitted)
+        ExitThread(15);
+    video.ddraw_disabled = 0;
+    provider_attributes = 0x80;
     if (!present_i420(&video, &small, frame) || !present_i420(&video, &small, frame) ||
         allocated != 1 || freed || submitted != 2)
         ExitThread(5);

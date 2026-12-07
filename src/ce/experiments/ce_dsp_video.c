@@ -17,6 +17,7 @@ enum {
     VID_ALLOC = 0x220800, VID_FREE = 0x220804, VID_INIT = 0x220808,
     VID_DECODE = 0x22080c, VID_CLEANUP = 0x220810, VID_DEINIT = 0x22081c,
     INPUT_CAPACITY = 300 * 1024, HISTORY_CAPACITY = 2 * 1024 * 1024,
+    INITIAL_HISTORY_CAPACITY = 64 * 1024,
     CODEC_H264 = 6, ALREADY_EXISTS = 183,
     SPS = 7, PPS = 8, IDR = 5, PARAMETER_CAPACITY = 1024
 };
@@ -44,7 +45,7 @@ struct I30DspVideo {
     VidMemory input, output;
     VidRequest request;
     uint8_t *history;
-    unsigned history_size, pending_offset;
+    unsigned history_size, history_capacity, pending_offset;
     I30VideoGeometry geometry;
     uint8_t sps[PARAMETER_CAPACITY], pps[PARAMETER_CAPACITY];
     unsigned sps_size, pps_size;
@@ -234,6 +235,24 @@ static int inspect_packet(I30DspVideo *video, const uint8_t *data, unsigned size
     return (*kinds & ((1U << 1) | (1U << IDR))) ? first_slices == 1U : 1;
 }
 
+static int reserve_history(I30DspVideo *video, unsigned required)
+{
+    if (required <= video->history_capacity)
+        return 1;
+    unsigned capacity = video->history_capacity ? video->history_capacity : INITIAL_HISTORY_CAPACITY;
+    while (capacity < required)
+        capacity *= 2U;
+    uint8_t *history = malloc(capacity);
+    if (!history)
+        return 0;
+    if (video->history_size)
+        memcpy(history, video->history, video->history_size);
+    free(video->history);
+    video->history = history;
+    video->history_capacity = capacity;
+    return 1;
+}
+
 static int fallback(I30DspVideo *video, void *context, I30DspSoftwareDecode software,
                     uint8_t *bytes, unsigned size, enum I30DspFallback reason)
 {
@@ -251,7 +270,7 @@ static int fallback(I30DspVideo *video, void *context, I30DspSoftwareDecode soft
         software(context, video->history, video->history_size, 0) : 0;
     free(video->history);
     video->history = 0;
-    video->history_size = 0;
+    video->history_size = video->history_capacity = 0;
     return replay < 0 ? replay : software(context, bytes, size, 1);
 }
 
@@ -301,9 +320,7 @@ int i30_dsp_video_push(I30DspVideo *video, uint8_t *bytes, unsigned size, void *
     const int can_restart = keyframe && video->sps_size && video->pps_size;
     const unsigned restart_size = (kinds & headers) == headers ? 0 : video->sps_size + video->pps_size;
     const unsigned history_needed = can_restart ? restart_size : video->history_size;
-    if (!video->history)
-        video->history = malloc(HISTORY_CAPACITY);
-    if (!video->history || size > HISTORY_CAPACITY - history_needed)
+    if (size > HISTORY_CAPACITY - history_needed || !reserve_history(video, history_needed + size))
         return fallback(video, context, software, bytes, size, I30_DSP_HISTORY_LIMIT);
     if (!picture) {
         memcpy(video->history + video->history_size, bytes, size);

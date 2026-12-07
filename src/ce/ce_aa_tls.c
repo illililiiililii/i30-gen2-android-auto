@@ -7,6 +7,7 @@
 #endif
 #ifdef I30_NATIVE_VIDEO
 #include "ce_aa_projection.h"
+#include "ce_aa_video.h"
 #include "ce_startup_pref.h"
 #endif
 #ifdef I30_CE_WAVE_NATIVE
@@ -174,7 +175,12 @@ typedef struct Session {
     uint8_t io[BR_SSL_BUFSIZE_BIDI];
     uint8_t wire[TLS_FRAME_MAX + 6U];
     uint8_t control[0x4000];
-    ProtectedMessage control_rx, video_rx, input_rx;
+    ProtectedMessage control_rx, input_rx;
+#ifdef I30_NATIVE_VIDEO
+    ProtectedMessage video_rx;
+    uint8_t *video_buffer;
+    unsigned video_capacity;
+#endif
     uint8_t input[128];
 #ifdef I30_PROJECTION_NIGHT_SENSOR
     ProtectedMessage sensor_rx;
@@ -1477,13 +1483,32 @@ static int secure_read_fragment(Session *s, const I30Link *link, unsigned *chann
     return (int)decoded;
 }
 
+#ifdef I30_NATIVE_VIDEO
+enum { VIDEO_MESSAGE_LIMIT = I30_VIDEO_INPUT_LIMIT + 10U };
+
+static int reserve_video_message(Session *s, unsigned size)
+{
+    if (size <= s->video_capacity)
+        return 1;
+    unsigned capacity = s->video_capacity ? s->video_capacity : 16384U;
+    while (capacity < size)
+        capacity *= 2U;
+    if (capacity > VIDEO_MESSAGE_LIMIT)
+        capacity = VIDEO_MESSAGE_LIMIT;
+    /* Only grow before the first fragment. The previous message was consumed. */
+    if (s->video_buffer)
+        LocalFree(s->video_buffer);
+    s->video_buffer = LocalAlloc(0, capacity);
+    s->video_capacity = s->video_buffer ? capacity : 0;
+    return s->video_buffer != 0;
+}
+#endif
+
 static int secure_read(Session *s, const I30Link *link, unsigned *channel, unsigned *flags,
-                       uint8_t *video_buffer, unsigned video_capacity, uint8_t **message,
-                       I30ReadPoll poll, void *poll_context)
+                       int allow_media, uint8_t **message, I30ReadPoll poll, void *poll_context)
 {
 #ifndef I30_NATIVE_VIDEO
-    (void)video_buffer;
-    (void)video_capacity;
+    (void)allow_media;
 #endif
     for (;;) {
         unsigned raw, total;
@@ -1495,12 +1520,12 @@ static int secure_read(Session *s, const I30Link *link, unsigned *channel, unsig
         unsigned limit = sizeof(s->control);
         if (*channel != 0) {
 #ifdef I30_NATIVE_VIDEO
-            if (!video_buffer)
+            if (!allow_media)
                 return -1;
             if (*channel == I30_PROJECTION_VIDEO_CHANNEL) {
                 pending = &s->video_rx;
-                output = video_buffer;
-                limit = video_capacity;
+                output = s->video_buffer;
+                limit = VIDEO_MESSAGE_LIMIT;
             } else if (*channel == I30_PROJECTION_INPUT_CHANNEL) {
                 pending = &s->input_rx;
                 output = s->input;
@@ -1541,6 +1566,15 @@ static int secure_read(Session *s, const I30Link *link, unsigned *channel, unsig
         if (pending->total < 2U || pending->total > limit ||
             pending->flags != message_flags || (unsigned)size > pending->total - pending->used)
             return -1;
+#ifdef I30_NATIVE_VIDEO
+        if (pending == &s->video_rx && first) {
+            if (!reserve_video_message(s, pending->total)) {
+                OutputDebugStringW(L"i30 CE video message allocation failed.\r\n");
+                return -1;
+            }
+            output = s->video_buffer;
+        }
+#endif
         memcpy(output + pending->used, s->wire, (unsigned)size);
         pending->used += (unsigned)size;
         if (last != (pending->used == pending->total))
@@ -1571,11 +1605,11 @@ static int send_media(void *context, unsigned channel, unsigned flags, const uin
     return secure_write(media->session, media->link, channel, flags, message, length);
 }
 
-static int receive_media(void *context, unsigned *channel, unsigned *flags, uint8_t *video_buffer,
-                         unsigned capacity, uint8_t **message, I30ReadPoll poll, void *poll_context)
+static int receive_media(void *context, unsigned *channel, unsigned *flags, uint8_t **message,
+                         I30ReadPoll poll, void *poll_context)
 {
     MediaLink *media = context;
-    return secure_read(media->session, media->link, channel, flags, video_buffer, capacity, message, poll, poll_context);
+    return secure_read(media->session, media->link, channel, flags, 1, message, poll, poll_context);
 }
 
 static void present_media(void *context)
@@ -1635,7 +1669,7 @@ static int discover(Session *s, const I30Link *link, void (*start_video)(void *)
     OutputDebugStringW(L"I30_AA_DIAG event=auth_complete_tx\r\n");
     debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
 #endif
-    if (secure_read(s, link, &channel, &flags, 0, 0, &message, 0, 0) < 2 ||
+    if (secure_read(s, link, &channel, &flags, 0, &message, 0, 0) < 2 ||
         channel || flags || message[0] || message[1] != DISCOVERY_REQUEST)
         return 0;
     OutputDebugStringW(L"i30 CE Android Auto encrypted service discovery request received.\r\n");
@@ -1744,7 +1778,7 @@ static int discover(Session *s, const I30Link *link, void (*start_video)(void *)
         return 0;
     OutputDebugStringW(L"i30 CE authenticated service discovery completed.\r\n");
     if (secure_write(s, link, 0, 0, disconnect, sizeof(disconnect)))
-        secure_read(s, link, &channel, &flags, 0, 0, &message, 0, 0);
+        secure_read(s, link, &channel, &flags, 0, &message, 0, 0);
     return 1;
 }
 
@@ -1905,6 +1939,10 @@ enum I30AuthResult i30_ce_authenticate(const I30Link *link, void (*start_video)(
 #if I30_DIAG_CERTS
     I30_TLS_DIAG(status ? L"I30_TLS_DIAG authentication=NOT_TRUSTED\r\n" :
                           L"I30_TLS_DIAG authentication=ACCEPTED_UNVERIFIED\r\n");
+#endif
+#ifdef I30_NATIVE_VIDEO
+    if (session->video_buffer)
+        LocalFree(session->video_buffer);
 #endif
     for (unsigned i = 0; i < sizeof(*session); ++i)
         ((volatile uint8_t *)session)[i] = 0;
