@@ -18,6 +18,7 @@ WINDOW = 11
 DRAW, PRIMARY, OVERLAY = (RAM + offset for offset in (0x100, 0x200, 0x300))
 GEOMETRY, I420, SURFACE = (RAM + offset for offset in (0x1000, 0x1100, 0x1200))
 SURFACE_LOST = 0x887601C2
+STILL_DRAWING = 0x8876021C
 FAILED = 0x80004005
 
 
@@ -36,6 +37,7 @@ class DirectDraw(Machine):
         self.safe_to_present = True
         self.lose_surface = self.bad_pitch = self.bad_unlock = self.reject_show = self.preempt = False
         self.short_surface = self.reject_overlay = False
+        self.busy = False
         self.objects = set()
         self.lifecycle = []
         self.width, self.height, self.pitch = 4, 2, 12
@@ -53,6 +55,9 @@ class DirectDraw(Machine):
 
     def present(self):
         return self.run(self.exports['I30DdrawPresent'], (WINDOW, GEOMETRY, I420, self.safety, 0))
+
+    def present_status(self):
+        return self.run(self.exports['I30DdrawPresentStatus'], (WINDOW, GEOMETRY, I420, self.safety, 0, 0))
 
     def yield_output(self):
         self.run(self.exports['I30DdrawYield'], (WINDOW,))
@@ -100,6 +105,8 @@ class DirectDraw(Machine):
 
     def lock(self, instance, rect, desc, flags, event, *_):
         assert instance == OVERLAY and not (rect or event) and flags == 2
+        if self.busy:
+            return STILL_DRAWING
         if self.lose_surface:
             self.lose_surface = False
             return SURFACE_LOST
@@ -175,6 +182,21 @@ def verify(path):
     denied = DirectDraw(path)
     denied.safe_to_present = False
     assert denied.present() == 0 and not denied.calls['create_draw']
+    if 'I30DdrawPresentStatus' in normal.exports:
+        busy = DirectDraw(path)
+        assert busy.present_status() == 1
+        busy.busy = True
+        assert busy.present_status() == 0 and busy.lifecycle == ['hide', OVERLAY, PRIMARY, DRAW]
+        assert not busy.objects
+        busy.busy = False
+        assert busy.present_status() == 1
+        busy.yield_output()
+        permanent = DirectDraw(path)
+        permanent.bad_pitch = True
+        assert permanent.present_status() == 0xffffffff and not permanent.objects
+        preempted = DirectDraw(path)
+        preempted.preempt = True
+        assert preempted.present_status() == 0 and not preempted.calls['update'] and not preempted.objects
 
 
 def verify_neon(path, build):
@@ -228,6 +250,8 @@ if __name__ == '__main__':
     args = parser.parse_args()
     verify(args.provider)
     print('CE ARM provider: 9 DirectDraw lifecycle scenarios passed')
+    if 'I30DdrawPresentStatus' in DirectDraw(args.provider).exports:
+        print('CE ARM provider status: busy/reopen, permanent rejection and mid-frame preemption passed')
     if args.neon_build:
         verify_neon(args.provider, args.neon_build)
         print('CE ARM/NEON provider callback: cropped, scalar-tail and WVGA output passed')

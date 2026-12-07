@@ -148,12 +148,17 @@ struct Projection {
 #ifdef I30_CE_DDRAW_OUTPUT
     CE_HANDLE ddraw_module;
     int (*ddraw_present)(CE_HANDLE, const I30VideoGeometry *, const uint8_t *, int (*)(void *), void *);
+    int (*ddraw_status)(CE_HANDLE, const I30VideoGeometry *, const uint8_t *, int (*)(void *), void *, I30DdrawPack);
 #if defined(I30_CE_DSP_VIDEO) || defined(I30_CE_NEON_UYVY)
     int (*ddraw_present_with_packer)(CE_HANDLE, const I30VideoGeometry *, const uint8_t *, int (*)(void *), void *,
                                      I30DdrawPack);
 #endif
+#ifdef I30_CE_NEON_UYVY
+    bool ddraw_neon;
+#endif
     void (*ddraw_yield)(CE_HANDLE);
-    bool ddraw_active, ddraw_rejected;
+    uint32_t ddraw_retry;
+    bool ddraw_active, ddraw_rejected, ddraw_waiting;
 #endif
 };
 
@@ -231,6 +236,9 @@ int ddraw_frame(CE_HANDLE window, Projection *state, const I30DdrawCopy *copy)
         return 0;
     if (state->ddraw_rejected)
         return -1;
+    if (state->ddraw_waiting && static_cast<int32_t>(GetTickCount() - state->ddraw_retry) < 0)
+        return 0;
+    state->ddraw_waiting = false;
     OverlayOwner owner{window, state};
     if (!copy->data || copy->size < sizeof(I30VideoGeometry) || !ddraw_display_safe(&owner)) {
         yield_ddraw(window, state);
@@ -250,9 +258,14 @@ int ddraw_frame(CE_HANDLE window, Projection *state, const I30DdrawCopy *copy)
                 GetProcAddressW(state->ddraw_module, L"I30DdrawPresent"));
             state->ddraw_yield = reinterpret_cast<decltype(state->ddraw_yield)>(
                 GetProcAddressW(state->ddraw_module, L"I30DdrawYield"));
+            state->ddraw_status = reinterpret_cast<decltype(state->ddraw_status)>(
+                GetProcAddressW(state->ddraw_module, L"I30DdrawPresentStatus"));
 #if defined(I30_CE_DSP_VIDEO) || defined(I30_CE_NEON_UYVY)
             state->ddraw_present_with_packer = reinterpret_cast<decltype(state->ddraw_present_with_packer)>(
                 GetProcAddressW(state->ddraw_module, L"I30DdrawPresentWithPacker"));
+#endif
+#ifdef I30_CE_NEON_UYVY
+            state->ddraw_neon = IsProcessorFeaturePresent(I30_PF_ARM_NEON) != 0;
 #endif
         }
         if (!state->ddraw_present || !state->ddraw_yield) {
@@ -263,28 +276,40 @@ int ddraw_frame(CE_HANDLE window, Projection *state, const I30DdrawCopy *copy)
     }
     const bool was_active = state->ddraw_active;
     const auto *pixels = static_cast<const uint8_t *>(copy->data) + sizeof(geometry);
-#if defined(I30_CE_DSP_VIDEO) || defined(I30_CE_NEON_UYVY)
     I30DdrawPack pack = nullptr;
 #ifdef I30_CE_NEON_UYVY
-    if (IsProcessorFeaturePresent(I30_PF_ARM_NEON))
+    if (state->ddraw_neon)
         pack = i30_neon_pack_uyvy;
 #endif
 #ifdef I30_CE_DSP_VIDEO
     if (copy->tag == I30_DDRAW_UYVY_TAG) {
-        if (!state->ddraw_present_with_packer)
+        if (!state->ddraw_status && !state->ddraw_present_with_packer)
             return 0;
         pack = copy_packed_uyvy;
     }
 #endif
-    if (state->ddraw_present_with_packer && pack)
-        state->ddraw_active = state->ddraw_present_with_packer(window, &geometry, pixels, ddraw_display_safe,
-                                                              &owner, pack) == 1;
-    else
+    int result;
+    if (state->ddraw_status) {
+        result = state->ddraw_status(window, &geometry, pixels, ddraw_display_safe, &owner, pack);
+    }
+#if defined(I30_CE_DSP_VIDEO) || defined(I30_CE_NEON_UYVY)
+    else if (state->ddraw_present_with_packer && pack) {
+        result = state->ddraw_present_with_packer(window, &geometry, pixels, ddraw_display_safe, &owner, pack)
+                 == I30_DDRAW_PRESENTED ? I30_DDRAW_PRESENTED : I30_DDRAW_REJECTED;
+    }
 #endif
-        state->ddraw_active = state->ddraw_present(window, &geometry, pixels, ddraw_display_safe, &owner) == 1;
+    else
+        result = state->ddraw_present(window, &geometry, pixels, ddraw_display_safe, &owner)
+                 == I30_DDRAW_PRESENTED ? I30_DDRAW_PRESENTED : I30_DDRAW_REJECTED;
+    state->ddraw_active = result == I30_DDRAW_PRESENTED;
     if (!state->ddraw_active) {
-        /* A driver or format rejection is persistent for this projection window. */
-        state->ddraw_rejected = ddraw_display_safe(&owner);
+        if (ddraw_display_safe(&owner)) {
+            state->ddraw_rejected = result != I30_DDRAW_DEFERRED;
+            if (!state->ddraw_rejected) {
+                state->ddraw_retry = GetTickCount() + 60U;
+                state->ddraw_waiting = true;
+            }
+        }
     } else if (!was_active) {
         OutputDebugStringW(L"i30 CE DirectDraw UYVY output presented.\r\n");
     }

@@ -4,6 +4,7 @@
 #include "h264bsd_byte_stream.h"
 #include "h264bsd_nal_unit.h"
 #include "h264bsd_seq_param_set.h"
+#include "h264bsd_vlc.h"
 
 #include <stddef.h>
 #include <stdlib.h>
@@ -49,6 +50,7 @@ struct I30DspVideo {
     I30VideoGeometry geometry;
     uint8_t sps[PARAMETER_CAPACITY], pps[PARAMETER_CAPACITY];
     unsigned sps_size, pps_size;
+    unsigned sps_id, pps_id, pps_sps_id, frame_num_bits;
     int active, software_only, quarantined;
 #ifdef I30_FIELD_DIAGNOSTICS
     I30FieldDiag *diag;
@@ -153,17 +155,20 @@ static int start(I30DspVideo *video)
     return 1;
 }
 
-static int sps_geometry(const uint8_t *bytes, unsigned size, I30VideoGeometry *geometry)
+static int nal_stream(uint8_t *bytes, unsigned size, strmData_t *data, unsigned kind)
 {
-    uint8_t copy[PARAMETER_CAPACITY];
-    if (size > sizeof(copy))
-        return 0;
-    memcpy(copy, bytes, size);
-    strmData_t data;
     nalUnit_t nal;
     u32 used;
-    if (h264bsdExtractNalUnit(copy, size, &data, &used) ||
-        h264bsdDecodeNalUnit(&data, &nal) || nal.nalUnitType != NAL_SEQ_PARAM_SET)
+    return !h264bsdExtractNalUnit(bytes, size, data, &used) &&
+           !h264bsdDecodeNalUnit(data, &nal) && (unsigned)nal.nalUnitType == kind;
+}
+
+static int read_sps(I30DspVideo *video)
+{
+    uint8_t copy[PARAMETER_CAPACITY];
+    memcpy(copy, video->sps, video->sps_size);
+    strmData_t data;
+    if (!nal_stream(copy, video->sps_size, &data, SPS))
         return 0;
     seqParamSet_t seq = {0};
     const int result = h264bsdDecodeSeqParamSet(&data, &seq);
@@ -174,8 +179,54 @@ static int sps_geometry(const uint8_t *bytes, unsigned size, I30VideoGeometry *g
         !seq.picHeightInMbs || seq.picHeightInMbs > I30_VIDEO_HEIGHT / 16U)
         return 0;
     const unsigned w = seq.picWidthInMbs * 16U, h = seq.picHeightInMbs * 16U;
-    *geometry = (I30VideoGeometry){w, h, 0, 0, w, h};
+    video->geometry = (I30VideoGeometry){w, h, 0, 0, w, h};
+    video->sps_id = seq.seqParameterSetId;
+    for (unsigned n = seq.maxFrameNum; n > 1U; n >>= 1U)
+        ++video->frame_num_bits;
     return 1;
+}
+
+static int read_pps(I30DspVideo *video)
+{
+    uint8_t copy[PARAMETER_CAPACITY];
+    memcpy(copy, video->pps, video->pps_size);
+    strmData_t data;
+    u32 groups;
+    return nal_stream(copy, video->pps_size, &data, PPS) &&
+           !h264bsdDecodeExpGolombUnsigned(&data, &video->pps_id) && video->pps_id < 256U &&
+           !h264bsdDecodeExpGolombUnsigned(&data, &video->pps_sps_id) && video->pps_sps_id < 32U &&
+           h264bsdGetBits(&data, 2U) <= 1U && /* CAVLC, optional bottom-field POC flag. */
+           !h264bsdDecodeExpGolombUnsigned(&data, &groups) && !groups;
+}
+
+typedef struct SliceIdentity {
+    u32 first_mb, frame, idr;
+    unsigned nal_type;
+} SliceIdentity;
+
+static int read_slice(const I30DspVideo *video, const uint8_t *bytes, unsigned size,
+                      unsigned kind, SliceIdentity *slice)
+{
+    if (!video->sps_size || !video->pps_size || video->pps_sps_id != video->sps_id)
+        return 0;
+    uint8_t prefix[32]; /* Start code, NAL header and leading address fields. */
+    if (size > sizeof(prefix))
+        size = sizeof(prefix);
+    memcpy(prefix, bytes, size);
+    strmData_t data;
+    u32 mode, pps;
+    const unsigned mbs = video->geometry.coded_w / 16U * (video->geometry.coded_h / 16U);
+    if (!nal_stream(prefix, size, &data, kind) ||
+        h264bsdDecodeExpGolombUnsigned(&data, &slice->first_mb) || slice->first_mb >= mbs ||
+        h264bsdDecodeExpGolombUnsigned(&data, &mode) || mode > 9U ||
+        (mode % 5U != 2U && (kind == IDR || mode % 5U)) ||
+        h264bsdDecodeExpGolombUnsigned(&data, &pps) || pps != video->pps_id)
+        return 0;
+    slice->nal_type = kind;
+    slice->frame = h264bsdGetBits(&data, video->frame_num_bits);
+    slice->idr = 0;
+    return slice->frame != UINT32_MAX &&
+           (kind != IDR || (!h264bsdDecodeExpGolombUnsigned(&data, &slice->idr) && slice->idr <= 65535U));
 }
 
 static unsigned find_start(const uint8_t *data, unsigned size, unsigned start)
@@ -205,7 +256,7 @@ static int inspect_packet(I30DspVideo *video, const uint8_t *data, unsigned size
     unsigned offset = find_start(data, size, 0);
     if (offset > 1U || size - offset < 4U || (offset && data[0]))
         return 0;
-    unsigned first_slices = 0;
+    SliceIdentity previous = {0};
     for (; offset < size;) {
         if (size - offset < 4U || (data[offset + 3U] & 0x80U))
             return 0;
@@ -213,26 +264,30 @@ static int inspect_packet(I30DspVideo *video, const uint8_t *data, unsigned size
         const unsigned next = find_start(data, size, offset + 3U);
         *kinds |= 1U << type;
         if (type == SPS) {
-            I30VideoGeometry geometry;
+            const int cached = video->sps_size != 0;
             if (!record_parameter(video->sps, &video->sps_size, data + offset, next - offset) ||
-                !sps_geometry(video->sps, video->sps_size, &geometry))
+                (!cached && !read_sps(video)))
                 return 0;
-            video->geometry = geometry;
         } else if (type == PPS) {
-            if (!record_parameter(video->pps, &video->pps_size, data + offset, next - offset))
+            const int cached = video->pps_size != 0;
+            if (!record_parameter(video->pps, &video->pps_size, data + offset, next - offset) ||
+                (!cached && !read_pps(video)))
                 return 0;
         } else if (type == 1U || type == IDR) {
-            if (next - offset < 5U)
+            SliceIdentity current;
+            if (!read_slice(video, data + offset, next - offset, type, &current))
                 return 0;
-            /* ue(v) == 0 is encoded as one bit. The first payload bit is
-             * first_mb_in_slice, before any possible emulation prevention. */
-            first_slices += (data[offset + 4U] & 0x80U) != 0;
-        } else if ((type >= 2U && type <= 4U) || type >= 13U) {
+            if (previous.nal_type ? (current.nal_type != previous.nal_type || current.frame != previous.frame ||
+                                     current.idr != previous.idr || current.first_mb <= previous.first_mb) :
+                                    current.first_mb != 0)
+                return 0;
+            previous = current;
+        } else if (!type || (type >= 2U && type <= 4U) || type >= 13U) {
             return 0;
         }
         offset = next;
     }
-    return (*kinds & ((1U << 1) | (1U << IDR))) ? first_slices == 1U : 1;
+    return 1;
 }
 
 static int reserve_history(I30DspVideo *video, unsigned required)

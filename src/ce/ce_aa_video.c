@@ -296,6 +296,10 @@ static int paint_i420(I30Video *video, const I30VideoTarget *target,
         return 1;
 #endif
 #ifdef I30_VIDEO_RGB565
+#ifdef I30_RUNTIME_ACCELERATION
+    if (video->neon_bgra == NEON_BGRA_ENABLED)
+        return paint_from_yuv_bgra(video, target, geometry, data);
+#endif
     if (!video->rgb565_rejected) {
         int painted = paint_from_yuv565(video, target, geometry, data);
         if (painted >= 0)

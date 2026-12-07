@@ -1,5 +1,9 @@
 # 다음 작업
 
+가속의 남은 실기 항목은 순정 VID1의 DMA·캐시·DPB 반환, NEON 지원과 처리 시간, 후진 신호부터 카메라 표시 및 표시 자원 회수까지의 계측이다. 승인된 독립 복구를 확보하기 전에는 실기 설치를 HOLD한다. 복구 조사에서는 해당 모델의 16 KiB 클러스터를 생성할 수 있는 공식 서비스 경로 또는 순정 UI 없이 쓸 수 있는 서비스 복원 권한부터 확인한다. 확인되면 Application 생성, 공식 APP 119개, USB 제거 후 콜드 부팅을 이어서 검증한다. 새 편의 기능, UI, 호스트 오디오 및 에뮬레이터 기능 확장은 보류한다. [검증 근거와 경계](testing/GD13MY_ACCEL_RECOVERY_FOCUS.md)
+
+## 이전 항목
+
 순정 BT에 연결된 실폰에서 음악의 A2DP 출력, HFP 통화, AA 음성 안내와 음성인식 라우팅을 각각 확인한다. 실차 가속 시험은 기존 설치 HOLD가 해결된 뒤 진행한다. [실폰 및 가속 확인 조건](testing/GD13MY_BT_COMPAT_RUNTIME_ACCEL.md)
 
 Windows 뷰어에서 실폰 음악과 TMAP 안내 및 순정 안내를 각각 재생하고 DMA 완료·PCM 블록·Windows 출력 레벨을 비교한다. [오디오 재개 조건](testing/GD13MY_GUEST_AUDIO.md)

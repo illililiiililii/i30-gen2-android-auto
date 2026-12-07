@@ -20,6 +20,8 @@ typedef struct I30DdrawCopy {
 typedef int (*I30DdrawPack)(const I30VideoGeometry *, const unsigned char *,
                            unsigned char *, size_t, size_t);
 
+enum I30DdrawResult { I30_DDRAW_REJECTED = -1, I30_DDRAW_DEFERRED = 0, I30_DDRAW_PRESENTED = 1 };
+
 static inline unsigned i30_ddraw_payload_size(const I30VideoGeometry *frame)
 {
     if (!frame->coded_w || !frame->coded_h || !frame->width || !frame->height ||

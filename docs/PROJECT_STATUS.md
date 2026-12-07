@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+별도 가속 후보의 OEM APP 125개 적용과 USB 없는 가상 콜드 부팅 순정 메뉴를 확인했다. 정상 볼륨에서 공식 APP 119개 복귀와 콜드 부팅도 통과했고 후보 전용 파일 6개가 남았다. DirectDraw는 점유 후 GDI와 재시도를 구분하며, 실험 VID1은 지원 범위 밖 H.264 헤더를 h264bsd로 넘긴다. TFAT 16 KiB 조건은 순정 ARM FAT 감지와 4113 충돌 회피 조건을 통과했다. 이를 적용하는 승인된 비상 경로와 독립 복구는 미확인이고 실기 설치는 HOLD다. [현재 후보와 검증 한계](testing/GD13MY_ACCEL_RECOVERY_FOCUS.md)
+
 순정 BT 우선으로 USB 채널 4·5와 영상을 함께 협상하는 경로를 가상 WinCE에서 통과했다. 소프트웨어 기본 가속 선택을 순정 AA 설정에 추가했고 실기 설치 HOLD를 유지한다. [시험 범위](testing/GD13MY_BT_COMPAT_RUNTIME_ACCEL.md)
 
 Windows 뷰어는 순정 .061 드라이버가 승인한 WaveOut PCM을 기본 재생 장치에 출력하며 PC 음량·음소거를 제공한다. [지원 형식과 시험 범위](testing/GD13MY_GUEST_AUDIO.md)

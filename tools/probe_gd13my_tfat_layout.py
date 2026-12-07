@@ -13,7 +13,7 @@ from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_A
 from emulate_gd13my import ROM_PATH
 from inspect_ce import inspect_rom, module_headers
 from inspect_firmware import pe
-from probe_gd13my_tfat_guard import rom_file
+from probe_gd13my_tfat_guard import rom_file, run_guard
 from view_gd13my import DISK_START_LBA
 
 
@@ -180,9 +180,32 @@ def journal_geometry(path):
     raise ValueError('The emergency journal does not contain its BPB')
 
 
+def sweep_root_clusters(address, code, driver, geometry):
+    """Check whether the protected span would be inside the formatter's root marker cluster."""
+    directory = b'APPLICAT   ' + bytes(501)
+    marker = b'TFAT  ' + bytes(506)
+    protected = set(range(4098, 4114))
+    for lba in protected:
+        if run_guard(driver, lba, directory) == 'continued' or run_guard(driver, lba, marker) != 'continued':
+            raise ValueError('The native TFAT guard differs from the known GD13MY protected span')
+    rows = []
+    for cluster in (8, 16, 32, 64):
+        geometry_at_cluster = run_formatter(address, code, geometry['length'], geometry['bytes'],
+                                            cluster, geometry['reserved'], geometry['fats'])
+        first = geometry['start'] + geometry_at_cluster['metadata_sectors'] + (geometry['root_cluster'] - 2) * cluster
+        normal = first + cluster
+        rows.append({'cluster_sectors': cluster, 'cluster_bytes': cluster * geometry['bytes'],
+                     'metadata_sectors': geometry_at_cluster['metadata_sectors'],
+                     'marker_cluster': [first, normal - 1], 'first_normal_root_sector': normal,
+                     'marker_covers_protected_span': protected.issubset(range(first, normal)),
+                     'native_normal_write_guard': run_guard(driver, normal, directory)})
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('journal', type=Path)
+    parser.add_argument('--cluster-sweep', action='store_true', help='Compare stock FAT sizing and the stock write guard without disk I/O')
     args = parser.parse_args()
     geometry = journal_geometry(args.journal)
     index, read = inspect_rom(ROM_PATH.read_bytes(), include_reader=True)
@@ -207,13 +230,16 @@ def main():
     reserved_prefixes = [size - driver_exposed_capacity(driver, size) for size in capacities]
     if reserved_prefixes != [DISK_START_LBA] * 2:
         raise ValueError(f'Unexpected high-capacity device prefix: {reserved_prefixes}')
-    print(json.dumps({'formatter_text_sha256': sha256(code).hexdigest(), 'mbr_bpb': geometry,
+    report = {'formatter_text_sha256': sha256(code).hexdigest(), 'mbr_bpb': geometry,
                       'default_mbr_types_by_sector_count': {size: hex(value) for size, value in selected_types.items()},
                       'native_formatter': observed, 'native_driver_dispatch': control,
                       'capacity_inputs': capacities, 'driver_reserved_prefixes': reserved_prefixes,
                       'recorded_root_first_sector': root,
                       'next_cluster_first_sector': root + geometry['cluster_sectors'],
-                      'root_at_partition_start_2_with_same_metadata': 2 + root_offset}, indent=2))
+                      'root_at_partition_start_2_with_same_metadata': 2 + root_offset}
+    if args.cluster_sweep:
+        report['cluster_sweep'] = sweep_root_clusters(address, code, driver, geometry)
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == '__main__':

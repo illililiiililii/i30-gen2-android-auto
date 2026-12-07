@@ -284,6 +284,37 @@ def verify(build, mode, width, height):
     print(f'{width}x{height} {mode}: {len(commands)} VID1 calls, frame and ownership checks passed')
 
 
+def verify_admission(build):
+    fixture = video_sample(320, 240, 1, motion=True)
+    units = re.split(rb'\x00\x00\x00?\x01', fixture)
+    sps = next(unit for unit in units if unit and unit[0] & 31 == 7)
+    pps = next(unit for unit in units if unit and unit[0] & 31 == 8)
+    idr = next(unit for unit in units if unit and unit[0] & 31 == 5)
+
+    def slice_nal(kind, first_mb, mode, pps_id, frame=0):
+        def ue(value):
+            binary = f'{value + 1:b}'
+            return '0' * (len(binary) - 1) + binary
+
+        bits = ue(first_mb) + ue(mode) + ue(pps_id) + f'{frame:04b}' + '1'  # RBSP trailing bit
+        bits += '0' * (-len(bits) % 8)
+        return bytes((0x60 | kind,)) + int(bits, 2).to_bytes(len(bits) // 8, 'big')
+
+    for label, entries in (
+            ('foreign SPS', (sps, b'\x68\xa2', idr)),
+            ('foreign PPS', (sps, pps, slice_nal(1, 0, 0, 1))),
+            ('B slice', (sps, pps, slice_nal(1, 0, 1, 0))),
+            ('mixed pictures', (sps, pps, idr, slice_nal(1, 1, 0, 0, 1)))):
+        test = Vid1(build, 'normal', 320, 240)
+        decoder = test.open_decoder()
+        assert decoder
+        test.send(decoder, b''.join(b'\x00\x00\x01' + entry for entry in entries))
+        test.call('i30_video_close', decoder)
+        assert not test.claim_open and not test.device_open and not test.decodes and not test.allocations, label
+        assert any('switching to h264bsd' in line for line in test.events if isinstance(line, str)), label
+    print('4 unsupported H.264 header/access-unit cases reached software without opening VID1')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('build', type=Path)
@@ -297,3 +328,4 @@ if __name__ == '__main__':
     if 'i30_video_open_selected' in runtime:
         for case in ('software-selected', 'neon-unavailable'):
             verify(args.build, case, 320, 240)
+        verify_admission(args.build)

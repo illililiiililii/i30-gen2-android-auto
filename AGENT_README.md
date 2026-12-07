@@ -1,5 +1,11 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-07 가속 마무리와 OEM 설치·복구
+
+실험 VID1에 SPS·PPS와 슬라이스 검증을 추가했다. 지원 밖 입력은 h264bsd로 전환하며 DMA 완료가 불명확하면 기존 버퍼 격리 정책을 유지한다. DirectDraw의 일시 점유에는 GDI로 출력한 뒤 다시 가속을 시도한다. 64 MHz 가상 WinCE에서 후방카메라 선점과 투사 복귀를 확인했다. DSP는 기본 비활성화다.
+
+별도 125개 APP과 OEM 매체 검증은 `build/gd13my-accel-recovery-focus/`에 있다. 이전 OEM 준비 인계를 재사용해 순정 설치기의 APP 적용과 USB 없는 콜드 부팅 순정 메뉴를 확인했다. 정상 DiskA에서 공식 119개로 복귀한 뒤에도 메뉴가 부팅됐고 후보 전용 파일 6개가 잔존했다. 순정 ARM 포맷 산술에서 16 KiB 클러스터는 첫 일반 루트 쓰기를 보호 범위 밖인 4129로 옮겼다. 확인한 순정 moviDisk 비상 분기는 클러스터 크기를 지정하는 포맷 호출을 건너뛰며, 독립 복구는 아직 입증되지 않았다. 실기 설치는 HOLD다. [시험 및 재개 조건](docs/testing/GD13MY_ACCEL_RECOVERY_FOCUS.md)
+
 ## 2026-12-07 순정 BT 호환 및 런타임 가속
 
 순정 BT 우선에서 USB 오디오·마이크 채널을 협상하고 WaveOut은 획득하지 않는다. 가상 WinCE에서 115바이트 응답, 영상 ACK 14개 및 순정 화면 복귀를 확인했다. Windows 뷰어는 AAP 버전 무응답 시 동일 액세서리의 파이프에 한해 최대 두 번 복구한다. 순정 AA 설정에서 소프트웨어, NEON, DirectDraw, 실험 DSP를 선택할 수 있으며 다음 AA 세션에 적용한다. DSP 기본 비활성화와 실기 설치 HOLD를 유지한다. [검증과 설정](docs/testing/GD13MY_BT_COMPAT_RUNTIME_ACCEL.md)

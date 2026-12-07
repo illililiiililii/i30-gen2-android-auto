@@ -123,13 +123,19 @@ extern "C" BOOL WINAPI DllMain(HANDLE, DWORD, LPVOID)
     return TRUE;
 }
 
-extern "C" __declspec(dllexport) int I30DdrawPresentWithPacker(HWND window, const I30VideoGeometry *geometry,
+extern "C" __declspec(dllexport) int I30DdrawPresentStatus(HWND window, const I30VideoGeometry *geometry,
     const unsigned char *pixels, DisplaySafe safe, void *context, I30DdrawPack pack)
 {
-    if (!geometry || !pixels || !safe || !pack || !i30_ddraw_payload_size(geometry) || !safe(context)) {
+    if (!geometry || !pixels || !safe || !i30_ddraw_payload_size(geometry)) {
         release();
-        return 0;
+        return I30_DDRAW_REJECTED;
     }
+    if (!safe(context)) {
+        release();
+        return I30_DDRAW_DEFERRED;
+    }
+    if (!pack)
+        pack = i30_pack_uyvy;
     HRESULT hr = DD_OK;
     if (owner != window || width != geometry->width || height != geometry->height) {
         release();
@@ -144,13 +150,26 @@ extern "C" __declspec(dllexport) int I30DdrawPresentWithPacker(HWND window, cons
                 hr = paint(window, *geometry, pixels, safe, context, pack);
         }
     }
-    if (SUCCEEDED(hr) && safe(context))
-        return 1;
+    const bool eligible = safe(context) != 0;
+    if (SUCCEEDED(hr) && eligible)
+        return I30_DDRAW_PRESENTED;
     release();
+    if (!eligible || hr == DDERR_WASSTILLDRAWING || hr == DDERR_SURFACEBUSY || hr == DDERR_SURFACELOST)
+        return I30_DDRAW_DEFERRED;
     wchar_t message[80];
     wsprintfW(message, L"i30 CE DirectDraw output yielded, HRESULT=0x%08lX.\r\n", (unsigned long)hr);
     OutputDebugStringW(message);
-    return 0;
+    return I30_DDRAW_REJECTED;
+}
+
+extern "C" __declspec(dllexport) int I30DdrawPresentWithPacker(HWND window, const I30VideoGeometry *geometry,
+    const unsigned char *pixels, DisplaySafe safe, void *context, I30DdrawPack pack)
+{
+    if (!pack) {
+        release();
+        return 0;
+    }
+    return I30DdrawPresentStatus(window, geometry, pixels, safe, context, pack) == I30_DDRAW_PRESENTED;
 }
 
 extern "C" __declspec(dllexport) int I30DdrawPresent(HWND window, const I30VideoGeometry *geometry,

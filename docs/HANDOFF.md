@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+`build/gd13my-accel-recovery-focus/`에 최신 별도 APP, OEM USB 변경 블록, ARM 가속 시험, 64 MHz 가상 후방카메라 시험과 PC 설치·콜드 부팅 증거가 있다. `qualification-summary.json`에 일반 순정 APP 복귀와 잔존 파일 수를 포함했다. TFAT 조건은 `tfat-native-sweep.json`, FAT 판별 대조는 `tfat-detector-sweep.json`에서 재개한다. 실기 HOLD다. [검증 및 다음 조건](testing/GD13MY_ACCEL_RECOVERY_FOCUS.md)
+
 순정 BT 호환과 런타임 가속은 `build/gd13my-bt-runtime/`에 있다. 이전 후보와 동일한 WinCE에서 선택별 검증을 재개할 수 있다. [설정 및 시험](testing/GD13MY_BT_COMPAT_RUNTIME_ACCEL.md)
 
 가상 WinCE 오디오의 DMA 추적, 실폰 UART 및 Windows 출력 집계는 `build/gd13my-guest-audio/`에 있다. [오디오 경로와 시험](testing/GD13MY_GUEST_AUDIO.md)
