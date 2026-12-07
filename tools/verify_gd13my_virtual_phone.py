@@ -359,6 +359,8 @@ class StreamingPhone(VirtualPhone):
         self.in_flight = None
         self.on_touch = None
         self.video_paused = False
+        self.quiescing = False
+        self.pings_sent = 0
 
     def touch_report(self, event):
         if self.on_touch is not None:
@@ -387,7 +389,7 @@ class StreamingPhone(VirtualPhone):
         self.acks += 1
 
     def poll(self):
-        if not self.tls.ready or not self.discovery:
+        if self.quiescing or not self.tls.ready or not self.discovery:
             return False
         ticks = self.clock()
         if (self.encoder is not None and not self.video_paused and self.focus == 1 and self.in_flight is None and
@@ -417,6 +419,7 @@ class StreamingPhone(VirtualPhone):
             return True
         if ticks >= self.ping_tick:
             self.ping_tick = ticks + GUEST_TICKS_PER_SECOND // 2
+            self.pings_sent += 1
             self.send(11, b'\x08\x01')
             return True
         return False
@@ -865,7 +868,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
 
     startup_error = None
 
-    def __init__(self, *args, cycles, camera, restore_map, reopen=False, soak_seconds=0, **kwargs):
+    def __init__(self, *args, cycles, camera, restore_map, reopen=False, soak_seconds=0, min_free_bytes=0, **kwargs):
         super().__init__(*args, **kwargs)
         self.cycles = cycles
         self.camera = camera
@@ -878,6 +881,9 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         self.completed = []
         self.soak_seconds = soak_seconds
         self.soak_started = None
+        self.min_free_bytes = min_free_bytes
+        self.next_disk_check = 0.0
+        self.disk_reserve_reached = False
         self.next_resources = 0
         self.host_process = None
         if soak_seconds:
@@ -893,6 +899,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         self.stage = 'frame'
         self.stream_start = None
         self.detached_at = None
+        self.detach_deadline = None
         self.restore_at = None
         self.camera_sent_tick = None
         self.camera_clear_tick = None
@@ -908,6 +915,15 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         self.phone_port.on_touch = self.log_touch
 
     def service_usb_test(self):
+        now = monotonic()
+        if self.min_free_bytes and now >= self.next_disk_check:
+            self.next_disk_check = now + 5
+            free = shutil.disk_usage(self.output.parent).free
+            if free < self.min_free_bytes:
+                self.disk_reserve_reached = True
+                self.log_milestone('disk-reserve-reached', free_bytes=free)
+                self.closing.set()
+                return
         super().service_usb_test()
         if ((self.stage == 'detached' or self.stage.startswith('map-')) and
                 not self.closing.is_set() and monotonic() >= self.next_frame_time):
@@ -1075,8 +1091,9 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             self.log_milestone('soak-sample', **resource)
         if self.stage == 'map-button' and monotonic() >= self.restore_at:
             self.map_offset = len(uart)
-            if b'i30 automatic guest projection started;' in uart:
-                # The automatic projection popup already hid on USB detach.
+            if (b'i30 automatic guest projection started;' in uart or
+                    b'event=projection_usb_out_stall_window_hidden' in uart[self.detached_at:]):
+                # An automatic popup or the OUT watchdog already returned the display.
                 self.micom.reply(NAVIGATION_MENU_PACKET)
                 self.stage = 'map-menu'
             else:
@@ -1094,7 +1111,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             self.log_milestone('stock-menu-after-close')
             self.sample_map_activity('stock-menu-after-close')
             self.capture_evidence('restored-stock')
-            if self.reopen and self.manual_closed:
+            if self.reopen:
                 self.stage = 'map-reopen-menu'
                 self.restore_at = monotonic() + 2
             else:
@@ -1114,6 +1131,14 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 phone.controller.set_cable(False)
                 self.closing.set()
         if self.stage.startswith('map-'):
+            return
+        if self.stage == 'quiesce':
+            if (phone.pongs < phone.pings_sent or phone.outgoing) and now < self.detach_deadline:
+                return
+            self.log_milestone('usb-detach', pings=phone.pings_sent, pongs=phone.pongs)
+            self.detached_at = len(uart)
+            phone.controller.set_cable(False)
+            self.stage = 'detached'
             return
         if self.stage == 'detached':
             if not self.detach_finished():
@@ -1239,9 +1264,9 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             # Keep the first peer's TLS and timing evidence, but release x264's
             # host threads as soon as its last submitted frame is acknowledged.
             phone.encoder = None
-            self.detached_at = len(uart)
-            phone.controller.set_cable(False)
-            self.stage = 'detached'
+            phone.quiescing = True
+            self.detach_deadline = now + 3
+            self.stage = 'quiesce'
 
 
 def gearhead_av_passed(phone):
@@ -1462,7 +1487,8 @@ def verify(args):
                          output, phone_port=phone, auto_calibrate=args.calibrate or native_navigation is not None,
                          usb_clock_units=round(args.usb_clock_mhz * 1_000_000),
                          **({'cycles': args.cycles, 'camera': args.camera, 'restore_map': args.restore_map,
-                             'reopen': args.reopen, 'soak_seconds': args.soak_seconds}
+                             'reopen': args.reopen, 'soak_seconds': args.soak_seconds,
+                             'min_free_bytes': args.min_free_gib * 2**30}
                             if args.stream_frames else {}),
                          **({'display_mode': 2, 'assist_navi_start': True, 'assist_touch_calibration': True}
                             if native_navigation else {}))
@@ -1569,6 +1595,7 @@ def verify(args):
                               camera_touch_suppressed=run.camera_touch_suppressed, camera_error=run.camera_error,
                               stock_ui_restored=run.map_returned,
                               manual_closed=run.manual_closed, manual_reopened=run.manual_reopened,
+                              disk_reserve_reached=run.disk_reserve_reached,
                               guest_instructions=report.get('instructions'))
             if args.gearhead_startup:
                 status['gearhead'] = dict(startup=args.gearhead_startup, av=args.gearhead_av,
@@ -1583,7 +1610,7 @@ def verify(args):
                 status['soak_elapsed_seconds'] = (round(monotonic() - run.soak_started, 3)
                                                   if run.soak_started is not None else 0)
                 status['serial_truncated_bytes'] = run.uart.truncated_bytes
-            if args.field_log:
+            if args.field_log and not run.disk_reserve_reached:
                 field_log = read_field_log(disk, card, staging)
                 (args.output / 'field-diagnostics.log').write_bytes(field_log)
                 status['field_log_bytes'] = len(field_log)
@@ -1602,7 +1629,7 @@ def verify(args):
                 status['projection_startup_error'] = run.startup_error
     (args.output / 'virtual-phone.json').write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(status, indent=2))
-    if status.get('projection_startup_error'):
+    if status.get('projection_startup_error') or status.get('disk_reserve_reached'):
         return False
     if args.client_identity and not args.startup_fault and not status['selected_client_verified']:
         return False
@@ -1739,6 +1766,8 @@ def main():
     parser.add_argument('--cycles', type=int, default=1, help='Repeat native USB attach, input and display release')
     parser.add_argument('--soak-seconds', type=int, default=0,
                         help='Schedule streaming and reconnects in one WinCE boot for this much host time')
+    parser.add_argument('--min-free-gib', type=int, default=0,
+                        help='Stop native streaming cleanly if the output drive drops below this reserve')
     parser.add_argument('--field-log', action='store_true',
                         help='Enable and extract the native diagnostics from a disposable DiskA3')
     parser.add_argument('--neon-bgra', action='store_true',
@@ -1783,6 +1812,8 @@ def main():
     if args.soak_seconds and (not args.gearhead_startup or args.reopen or
                               args.soak_seconds < 1 or args.seconds < args.soak_seconds + 120):
         parser.error('--soak-seconds requires Gearhead streaming, no manual reopen and 120 seconds of boot margin')
+    if args.min_free_gib < 0 or (args.min_free_gib and not args.stream_frames):
+        parser.error('--min-free-gib requires a positive reserve and the native streaming test')
     if args.field_log and (not args.ce_build or not args.stream_frames):
         parser.error('--field-log requires an audited CE build and the native streaming test')
     if args.neon_bgra and not args.field_log:

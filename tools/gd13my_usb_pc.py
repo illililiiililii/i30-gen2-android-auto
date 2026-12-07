@@ -23,6 +23,7 @@ VERSION_REQUEST = bytes.fromhex('00030006000100010006')
 VERSION_PREFIX = b'\x00\x03\x00\x08\x00\x02'
 VERSION_REPLY_SECONDS = 4
 VERSION_RECOVERY_LIMIT = 2
+AOA_REENUMERATE_SECONDS = 8
 USB_DIAGNOSTICS = os.environ.get('I30_USB_DIAGNOSTICS') == '1'
 STARTUP_BULK_OUT_TRACE_LIMIT = 24
 
@@ -53,6 +54,8 @@ class PhonePort:
     def __init__(self, port, library, status, trace=None, *, wait_for_test=False):
         self.requested_port = port
         self.switch_requested = None
+        self.switch_retry = None
+        self.switch_deadline = None
         self.port = port
         try:
             self.backend = PyUsb(library or libusb_path())
@@ -98,6 +101,8 @@ class PhonePort:
         trace(f'USB_DIAG t={monotonic():.6f} {event}{suffix}')
 
     def record_bulk(self, direction, endpoint, requested, actual=None, error=None):
+        if not USB_DIAGNOSTICS:
+            return
         if not hasattr(self, 'bulk_metrics'):
             self.bulk_metrics = {}
             self.bulk_diag_deadline = monotonic() + 1.0
@@ -192,6 +197,8 @@ class PhonePort:
         self.close_device()
         self.port = self.requested_port
         self.switch_requested = None
+        self.switch_retry = None
+        self.switch_deadline = None
         self.next_poll = monotonic() + 0.75
         self.diag('reconnect_requested', port=self.port)
         self.notify(f'물리 USB {self.port} · 가상 포트 다시 연결 중')
@@ -256,11 +263,18 @@ class PhonePort:
                 return True
             if candidate is None:
                 self.switch_requested = None
+                self.switch_retry = None
+                self.switch_deadline = None
                 self.version_retries = 0
                 self.recovery_candidate = None
                 self.notify(f'물리 USB {self.port} 연결 대기')
                 return False
-            if candidate == self.device or candidate == getattr(self, "switch_requested", None):
+            if candidate == self.device:
+                return False
+            if candidate == getattr(self, 'switch_requested', None):
+                if self.switch_deadline is not None and now >= self.switch_deadline:
+                    self.switch_deadline = None
+                    self.notify(f'물리 USB {self.port} · AOA 재열거 시간 초과 · USB 다시 연결을 눌러 재시도')
                 return False
             if candidate.mass_storage:
                 self.notify(f'USB {self.port} · 지원 대상 외 기기')
@@ -293,8 +307,18 @@ class PhonePort:
                 # Samsung ID. Switch an explicitly selected new phone here.
                 stage = f'{label} 호스트 AOA 전환'
                 self.switch_requested = candidate
-                protocol = request_aoa(self.backend, candidate, GD13MY_ACCESSORY_IDENTITY)
-                self.next_poll = now + 0.75
+                self.switch_deadline = None
+                try:
+                    protocol = request_aoa(self.backend, candidate, GD13MY_ACCESSORY_IDENTITY)
+                except TransportError:
+                    if self.switch_retry != candidate:
+                        self.switch_retry = candidate
+                        self.switch_requested = None
+                        self.next_poll = monotonic() + 0.75
+                    raise
+                switched_at = monotonic()
+                self.next_poll = switched_at + 0.75
+                self.switch_deadline = switched_at + AOA_REENUMERATE_SECONDS
                 self.diag('host_aoa_switch', port=candidate.port, protocol=protocol)
                 self.notify(f'물리 USB {self.port} · AOA {protocol} USB 재열거 대기')
                 return False
@@ -323,6 +347,7 @@ class PhonePort:
             else:
                 link = None
             self.device, self.raw, self.link = candidate, raw, link
+            self.switch_requested = self.switch_retry = self.switch_deadline = None
             self.port = candidate.port
             self.active_config = config.bConfigurationValue
             self.control_packet_size = packet_size

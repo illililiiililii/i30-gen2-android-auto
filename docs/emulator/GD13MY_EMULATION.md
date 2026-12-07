@@ -23,6 +23,8 @@ F2 상태 줄에 요청 접수, 가상 MICOM 전송, 순정 내비 처리 여부
 
 최신 게스트 화면 PNG와 UART 로그는 `build/gd13my-boot/gd13my-window-*`에 저장된다. 창을 닫으면 실행이 종료된다. 게스트의 쓰기는 세션 메모리 오버레이에 기록되므로 재실행하면 터치 보정 등이 다시 필요할 수 있다. [이전 순정 홈 캡처](../build/gd13my-boot/gd13my-stock-navigation-home.png) · [Android Auto 메뉴 캡처](../build/gd13my-aa-lab/gd13my-native-android-auto-menu.png)
 
+`--save-state <sqlite 파일>`을 주면 정상 종료 시 DiskA와 DiskA3의 변경을 보관하고 같은 이미지의 다음 시동에 복원한다. `후진 신호 (가상)`는 순정 MICOM 후진 상태와 호스트 투사 선점을 조작한다. `모의 투사`는 PC의 합성 영상 대역을 시작한다.
+
 최신 USB 이미지 콜드 부팅에서는 순정 지도가 별도 창에 렌더링되고 F2가 순정 내비 메뉴에 전달됐다. 이 실행의 메인 LCD 창에는 동의 화면이 남았다. [지도 캡처](../build/gd13my-aa-lab/gd13my-usb-v3-stock-map.png) · [게스트 UART 로그](../build/gd13my-boot/gd13my-window-20261122-114202-827299.serial.log)
 
 ### 시작 설정이 포함된 v6 시험판

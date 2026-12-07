@@ -209,14 +209,90 @@ class UsbPcDiagnosticsTests(unittest.TestCase):
 
 
 class Gd13myProjectionTests(unittest.TestCase):
+    def test_host_aoa_retries_once_then_bounds_reenumeration_wait(self):
+        target = Device('1-2', 0x1234, 0x5678, 8)
+        raw = Mock(bDeviceClass=0, speed=3, bMaxPacketSize0=64)
+        backend = Mock()
+        backend.devices.return_value = [target]
+        backend.get_device.return_value = raw
+        backend.active_configuration.return_value = []
+        status = Mock()
+        with (patch('gd13my_usb_pc.PyUsb', return_value=backend),
+              patch('gd13my_usb_pc.monotonic', return_value=10) as clock,
+              patch('gd13my_usb_pc.request_aoa', side_effect=[Timeout('late'), 2]) as switch):
+            port = PhonePort('1-2', 'unused', status)
+            self.assertFalse(port.poll())
+            clock.return_value = 11
+            self.assertFalse(port.poll())
+            self.assertEqual(switch.call_count, 2)
+            self.assertIn('USB 재열거 대기', status.call_args.args[0])
+            clock.return_value = 20
+            self.assertFalse(port.poll())
+            self.assertIn('USB 다시 연결', status.call_args.args[0])
+            clock.return_value = 30
+            self.assertFalse(port.poll())
+            self.assertEqual(switch.call_count, 2)
+            self.assertFalse(port.controller.connected)
+
+    def test_reverse_priority_discards_queued_gesture_even_if_it_clears_before_poll(self):
+        projection = Projection(None, SimpleQueue(), Path('bench'))
+        projection.worker = Mock()
+        projection.ready.set()
+        projection.latest = b'old'
+        projection.queue('pointer', 'ACTION_DOWN', 20, 10)
+        projection.queue('key', 'HOME', True)
+        projection.set_priority('rear', True)
+        self.assertIsNone(projection.frame())
+        projection.queue('pointer', 'ACTION_MOVED', 22, 12)
+        projection.set_priority('rear', False)
+        self.assertIsNone(projection.frame())
+        host = Mock(blockers=set())
+        projection.poll_input(host)
+        host.session.release_input.assert_called_once_with()
+        host.session.pointer.assert_not_called()
+        host.button.assert_not_called()
+
+    def test_closing_projection_rejects_late_usb_handoff(self):
+        projection = Projection(None, SimpleQueue(), Path('bench'))
+        projection.close()
+        link = Mock()
+        with patch('gd13my_projection.Thread') as thread:
+            projection.start((link, b'version'))
+            thread.assert_not_called()
+        link.close.assert_called_once_with()
+
+    @unittest.skipIf(av is None, 'PyAV unavailable')
+    def test_virtual_unplug_waits_for_pending_pong_with_a_deadline(self):
+        from verify_gd13my_virtual_phone import NativeIntegrationRun
+
+        run = NativeIntegrationRun.__new__(NativeIntegrationRun)
+        run.stage, run.detach_deadline = 'quiesce', 3
+        run.uart = Mock(output=b'trace')
+        run.clock_ticks, run.queue_contact, run.log_milestone = Mock(), Mock(), Mock()
+        run.soak_started = None
+        run.phone_port = phone = Mock(pings_sent=1, pongs=0, outgoing=b'')
+        with patch('verify_gd13my_virtual_phone.monotonic', return_value=1) as clock:
+            run.inspect_projection()
+            phone.controller.set_cable.assert_not_called()
+            phone.pongs = 1
+            run.inspect_projection()
+            self.assertEqual(run.stage, 'detached')
+            self.assertEqual(run.detached_at, len(run.uart.output))
+            run.stage, phone.pongs = 'quiesce', 0
+            clock.return_value = 4
+            run.inspect_projection()
+            self.assertEqual(run.stage, 'detached')
+            self.assertEqual(phone.controller.set_cable.call_count, 2)
+
     def test_bulk_transfer_diagnostics_record_actual_lengths_and_aggregate(self):
         port = PhonePort.__new__(PhonePort)
         port.diag = Mock()
         port.bulk_metrics = {}
         port.bulk_diag_deadline = float('inf')
 
-        port.record_bulk('out', 0x01, 10, 10)
-        port.record_bulk('in', 0x81, 512, 0)
+        with patch('gd13my_usb_pc.USB_DIAGNOSTICS', True):
+            port.record_bulk('out', 0x01, 10, 10)
+            port.record_bulk('in', 0x81, 512, 0)
         port.flush_bulk_diagnostics(now=1.0)
 
         events = [call.args[0] for call in port.diag.call_args_list]

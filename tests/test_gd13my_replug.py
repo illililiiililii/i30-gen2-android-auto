@@ -33,6 +33,8 @@ class ReplugTests(unittest.TestCase):
         self.run.soak_seconds = 0
         self.run.soak_started = None
         self.run.pending_contact = None
+        self.run.camera = False
+        self.run.min_free_bytes = 0
 
     def test_accepts_only_matching_candidate_hashes_and_rom_imports(self):
         names = ('i30aa.exe', 'i30nav.dll', 'i30usb.dll')
@@ -183,6 +185,19 @@ class ReplugTests(unittest.TestCase):
         with patch.object(NativeMenuVideoRun, 'service_usb_test'):
             run.service_usb_test()
         run.inspect_projection.assert_called_once_with()
+
+    def test_disk_reserve_stops_guest_before_more_serial_work(self):
+        run = self.run
+        run.min_free_bytes, run.next_disk_check = 8 * 2**30, 0
+        run.output = Path('bench/virtual-phone')
+        run.closing, run.log_milestone = Event(), Mock()
+        with (patch('verify_gd13my_virtual_phone.shutil.disk_usage',
+                    return_value=SimpleNamespace(free=run.min_free_bytes - 1)),
+              patch.object(NativeMenuVideoRun, 'service_usb_test') as service):
+            run.service_usb_test()
+        service.assert_not_called()
+        self.assertTrue(run.disk_reserve_reached and run.closing.is_set())
+        run.log_milestone.assert_called_once_with('disk-reserve-reached', free_bytes=run.min_free_bytes - 1)
 
     def test_unavailable_guest_time_finishes_normal_streaming_trial_early(self):
         self.run.stage = 'frame'

@@ -1,5 +1,5 @@
 from pathlib import Path
-from queue import SimpleQueue
+from queue import Empty, SimpleQueue
 import struct
 import sys
 from tempfile import TemporaryDirectory
@@ -15,16 +15,30 @@ from gd13my_guest_clock import UTC_PLACEHOLDER
 from gd13my_mmio import DebugUart, MicomCdp, OmapUart, ReadOnlyHsMmc
 from view_gd13my import (
     AppPartitionOverlay, NAVIGATION_MENU_ACK, PROJECTION_RELEASED, USB_RECOVERY_LIMIT,
-    USB_SESSION_READY, USB_TEST_FAILURE, USB_TEST_READY, USB_TEST_SUCCESS, WindowedRun,
+    USB_SESSION_READY, USB_TEST_FAILURE, USB_TEST_READY, USB_TEST_SUCCESS, ViewerMessages, WindowedRun,
     append_rotating_log,
 )
 
 
 class Gd13myWindowInputTests(unittest.TestCase):
+    def test_lcd_and_map_backlogs_collapse_without_dropping_control_messages(self):
+        messages = ViewerMessages()
+        for index in range(200):
+            messages.put(('frame', index))
+            messages.put(('map', index))
+        messages.put(('stopped', 'guest_stopped'))
+        self.assertEqual(messages.get_nowait(), ('frame', 199))
+        self.assertEqual(messages.get_nowait(), ('map', 199))
+        self.assertEqual(messages.get_nowait(), ('stopped', 'guest_stopped'))
+        with self.assertRaises(Empty):
+            messages.get_nowait()
+
     def test_navigation_assist_accepts_saved_calibration_after_av_registration(self):
         av = b'Complete register process -- PATH_Av'
         saved = b'Calib Sysinit FileSize = 82\r\nCalib Sysinit BuffLen = 78\r\n'
+        wizard_saved = b'Calib Sysinit FileSize = 84\r\nCalib Sysinit BuffLen = 80\r\n'
         for log, expected in ((saved + av, True), (b'Calib file write BuffLen' + av, True),
+                              (wizard_saved + av, True), (wizard_saved.replace(b'80', b'78') + av, False),
                               (saved, False), (saved + av + b'Run Touch_Calib.EXE', False),
                               (b'Calib Sysinit FileSize = 82' + av, False)):
             with self.subTest(log=log):
@@ -311,3 +325,40 @@ class Gd13myDiskStateTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'different image'):
                     with persistent_diska(state, ReadOnlyHsMmc(backing, first_lba=100)):
                         self.fail('Applied saved sectors to a different base')
+
+    def test_disk_state_migrates_and_restores_diska3_without_map_sectors(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            image, state = root / 'bench.img', root / 'bench.sqlite3'
+            media = bytearray(8 * 512)
+            media[450] = 0x0c
+            struct.pack_into('<II', media, 454, 1, 2)
+            media[510:512] = b'\x55\xaa'
+            image.write_bytes(media)
+            with image.open('rb') as backing:
+                card = ReadOnlyHsMmc(backing, first_lba=100)
+                with persistent_diska(state, card):
+                    card.overlay[101] = b'a' * 512
+
+            media[466] = media[482] = 0x0c
+            struct.pack_into('<II', media, 470, 3, 2)
+            struct.pack_into('<II', media, 486, 5, 2)
+            image.write_bytes(media)
+            with image.open('rb') as backing:
+                card = ReadOnlyHsMmc(backing, first_lba=100)
+                with persistent_diska(state, card) as restored:
+                    self.assertEqual(restored, 1)
+                    card.overlay.update({103: b'm' * 512, 105: b's' * 512})
+                restarted = ReadOnlyHsMmc(backing, first_lba=100)
+                with persistent_diska(state, restarted) as restored:
+                    self.assertEqual(restored, 2)
+                    self.assertEqual(restarted.overlay, {101: b'a' * 512, 105: b's' * 512})
+
+            self.assertEqual(image.read_bytes(), media)
+            media[5 * 512] = 1
+            image.write_bytes(media)
+            with image.open('rb') as backing:
+                card = ReadOnlyHsMmc(backing, first_lba=100)
+                with self.assertRaisesRegex(ValueError, 'different image'):
+                    with persistent_diska(state, card):
+                        self.fail('Applied saved settings to a different base')

@@ -686,9 +686,8 @@ static void receive_ui_config_reply(Projection *video, const uint8_t *message, u
 #endif
 
 #ifdef I30_CE_WAVE_NATIVE
-static void release_audio(Projection *video)
+static int release_audio_output(Projection *video)
 {
-    video->audio_focused = 0;
     video->audio_used = 0;
     if (video->audio_block) {
         LocalFree(video->audio_block);
@@ -700,7 +699,15 @@ static void release_audio(Projection *video)
             OutputDebugStringW(L"i30 CE playback close pending; retaining wave buffers.\r\n");
         FIELD_EVENT(video, "waveout_close", result, 0);
         video->audio_output = 0;
+        return result == MMSYSERR_NOERROR;
     }
+    return 1;
+}
+
+static void release_audio(Projection *video)
+{
+    video->audio_focused = 0;
+    release_audio_output(video);
 }
 
 static int lose_audio_focus(Projection *video)
@@ -764,6 +771,14 @@ static int audio_message(Projection *video, unsigned flags, unsigned code,
                 return 0;
             if (!video->audio_focused)
                 break;
+            if (!video->audio_output) {
+                video->audio_output = i30_playback_acquire();
+                if (!video->audio_output) {
+                    if (!lose_audio_focus(video))
+                        return 0;
+                    break;
+                }
+            }
             unsigned count = length - offset;
             if (count > I30_PLAYBACK_BYTES - video->audio_used)
                 count = I30_PLAYBACK_BYTES - video->audio_used;
@@ -820,12 +835,11 @@ static int audio_message(Projection *video, unsigned flags, unsigned code,
         return 1;
     }
     if (code == STOP) {
-        video->audio_used = 0;
-        /* Android Auto restarts media on the existing configured channel.
-         * Channel close, rather than stream stop, discards that setup. */
-        if (video->audio_state == STREAMING)
-            video->audio_state = CONFIGURED;
-        return 1;
+        if (video->audio_state != STREAMING)
+            return 1;
+        /* Retain the configured channel while returning the device and its queued PCM. */
+        video->audio_state = CONFIGURED;
+        return release_audio_output(video) || lose_audio_focus(video);
     }
     return 0;
 }

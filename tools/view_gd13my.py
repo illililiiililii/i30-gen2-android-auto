@@ -11,7 +11,7 @@ from os import fstat
 import re
 import struct
 import sys
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from time import monotonic
 import tkinter as tk
 from unicorn import UC_HOOK_CODE
@@ -113,6 +113,32 @@ NAVIGATION_KEYS = {
 }
 VOLUME_STEPS = {'volume_down': -1, 'volume_up': 1}
 STOCK_SOURCE_LABELS = {'phone': '폰', 'media': '미디어 (iPod)', 'dmb': 'DMB', 'radio': '라디오'}
+
+
+class ViewerMessages:
+    """Keep only the newest pending LCD and map frames for the Tk thread."""
+
+    def __init__(self):
+        self.queue = SimpleQueue()
+        self.frames = {}
+        self.lock = Lock()
+
+    def put(self, message):
+        kind, payload = message
+        if kind not in ('frame', 'map'):
+            self.queue.put(message)
+            return
+        with self.lock:
+            if kind not in self.frames:
+                self.queue.put((kind, None))
+            self.frames[kind] = payload
+
+    def get_nowait(self):
+        kind, payload = self.queue.get_nowait()
+        if kind in ('frame', 'map'):
+            with self.lock:
+                payload = self.frames.pop(kind)
+        return kind, payload
 
 
 class AppPartitionOverlay:
@@ -266,7 +292,11 @@ class WindowedRun(KernelRun):
             return False
         if isinstance(button, tuple):
             name, pressed = button
-            if self.micom.panel_source(name, pressed):
+            if name == 'reverse':
+                self.micom.report_rear_view(pressed)
+                mode = '후진 활성' if pressed else '후진 해제'
+                self.messages.put(('menu', f'{mode} · MICOM 후방 신호 전송'))
+            elif self.micom.panel_source(name, pressed):
                 self.messages.put(('menu', f'{STOCK_SOURCE_LABELS[name]} · MICOM 모드 전송'))
         elif button == 'usb' and self.phone_port is not None:
             if self.projection is None or not self.projection.running:
@@ -343,8 +373,11 @@ class WindowedRun(KernelRun):
             return
         # A prepared DiskA3 reuses the saved .061 calibration without running the wizard.
         log = self.uart.output
-        saved_calibration = (b'Calib Sysinit FileSize = 82' in log and
-                             b'Calib Sysinit BuffLen = 78' in log and b'Run Touch_Calib.EXE' not in log)
+        # Prepared settings and the stock wizard save different record lengths.
+        saved_calibration = (b'Run Touch_Calib.EXE' not in log and
+                             any(file_size in log and points_size in log for file_size, points_size in (
+                                 (b'Calib Sysinit FileSize = 82', b'Calib Sysinit BuffLen = 78'),
+                                 (b'Calib Sysinit FileSize = 84', b'Calib Sysinit BuffLen = 80'))))
         if (b'Complete register process -- PATH_Av' not in log or
                 (b'Calib file write BuffLen' not in log and not saved_calibration)):
             return
@@ -716,7 +749,7 @@ def main():
     parser.add_argument('--boot-trace', action='store_true', help='Record detailed WinCE API calls for boot diagnosis')
     parser.add_argument('--app-volume', type=Path, help='Use DiskA from a compact image while retaining the original map volumes')
     parser.add_argument('--host-utc-offset', type=int, help='Supply current UTC to the reserved DiskA mailbox')
-    parser.add_argument('--save-state', type=Path, help='Keep guest DiskA writes in a separate state database')
+    parser.add_argument('--save-state', type=Path, help='Keep guest DiskA and DiskA3 writes in a separate state database')
     parser.add_argument('--live-png', action='store_true', help='Write each changed LCD frame as a diagnostic PNG')
     parser.add_argument('--usb-port', metavar='BUS-PORT|auto',
                         help='Forward a physical port, or select a single eligible phone after the guest requests it')
@@ -782,7 +815,7 @@ def main():
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     output = args.output_dir / datetime.now().strftime('gd13my-window-%Y%m%d-%H%M%S-%f')
-    messages = SimpleQueue()
+    messages = ViewerMessages()
     projection = None
     if args.projection_ca or args.projection_mock:
         try:
@@ -828,8 +861,8 @@ def main():
     projection_status = tk.StringVar(value='모의 투사 대기' if args.projection_mock else 'CE USB 연결 시험 대기')
     if projection is not None:
         tk.Label(root, textvariable=projection_status, anchor='w', padx=8, pady=4, wraplength=775).pack(fill='x')
-    picture = None
-    projected_picture = projected_frame = None
+    displayed_frame = picture = stock_frame = projected_frame = None
+    reverse = tk.BooleanVar(value=False)
 
     pointer = SimpleQueue()
     panel = SimpleQueue()
@@ -856,7 +889,7 @@ def main():
 
     def power_on():
         nonlocal worker, closing, pointer, panel, menu_button, boot_output
-        nonlocal picture, projected_picture, projected_frame, guest_visible, navigation_ready, pressed
+        nonlocal displayed_frame, picture, stock_frame, projected_frame, guest_visible, navigation_ready, pressed
         nonlocal idle, last_heartbeat, guest_seconds, touches, map_view, map_picture, power_error
         if window_closing or power_stopping or (worker is not None and worker.is_alive()):
             return
@@ -868,7 +901,9 @@ def main():
                 break
         closing, menu_button = Event(), Event()
         pointer, panel = SimpleQueue(), SimpleQueue()
-        picture = projected_picture = projected_frame = pressed = None
+        displayed_frame = picture = stock_frame = projected_frame = pressed = None
+        reverse.set(False)
+        rear_control.configure(state='disabled')
         guest_visible = navigation_ready = idle = False
         power_error = None
         last_heartbeat = None
@@ -886,6 +921,8 @@ def main():
         presentation.clear()
         if projection is not None:
             projection.ready.clear()
+            projection.set_priority('rear', False)
+            projection.allow_start()
             projection.log_path = boot_output.with_suffix('.projection.jsonl')
             projection_status.set('모의 투사 대기' if args.projection_mock else 'CE USB 연결 시험 대기')
         worker = Thread(
@@ -912,13 +949,14 @@ def main():
         status.set('시동 끄는 중 · 게스트 저장 대기')
         ignition_off.configure(state='disabled')
         menu_control.configure(state='disabled')
+        rear_control.configure(state='disabled')
         if projection is not None:
             projection.stop.set()
         closing.set()
 
     def refresh():
         nonlocal picture, guest_visible, navigation_ready, idle, last_heartbeat, guest_seconds, touches
-        nonlocal projected_picture, projected_frame
+        nonlocal displayed_frame, stock_frame, projected_frame
         nonlocal map_view, map_picture
         nonlocal power_stopping, power_error
         if window_closing:
@@ -953,6 +991,7 @@ def main():
                 last_heartbeat = monotonic()
             elif kind == 'navigation_ready':
                 navigation_ready = True
+                rear_control.configure(state='normal')
                 if not menu_button.is_set():
                     input_status.set('내비 로딩 완료 · F2로 메뉴 열기')
             elif kind == 'menu':
@@ -976,23 +1015,13 @@ def main():
                 input_status.set('이 창에 마지막 게스트 화면이 남아 있습니다.')
                 menu_control.configure(state='disabled')
         if latest_frame is not None:
-            started = monotonic()
-            picture = tk.PhotoImage(data=latest_frame, format='PPM')
-            if projected_frame is None:
-                canvas.itemconfigure(viewport, image=picture)
-                phase = 'ready' if navigation_ready else 'boot'
-                stats = presentation.setdefault(phase, {'frames': 0, 'tk_seconds': 0.0,
-                                                         'first_submit': started, 'last_submit': started})
-                stats['frames'] += 1
-                stats['tk_seconds'] += monotonic() - started
-                stats['last_submit'] = started
+            stock_frame = latest_frame
             if not guest_visible:
                 guest_visible = True
                 root.title('GD13MY 순정 펌웨어 — 게스트 화면')
         if power_stopping and not worker.is_alive():
             power_stopping = False
-            picture = projected_picture = projected_frame = None
-            canvas.itemconfigure(viewport, image='')
+            stock_frame = None
             if map_view is not None:
                 map_view.withdraw()
             status.set(f'시동 꺼짐 · 게스트 오류: {power_error}' if power_error else '시동 꺼짐')
@@ -1001,13 +1030,23 @@ def main():
         elif not worker.is_alive():
             ignition_on.configure(state='normal')
             ignition_off.configure(state='disabled')
+            rear_control.configure(state='disabled')
         if not worker.is_alive():
             save_presentation()
-        frame = projection.frame() if projection is not None else None
-        if frame is not projected_frame:
-            projected_frame = frame
-            projected_picture = tk.PhotoImage(data=frame, format='PPM') if frame is not None else None
-            canvas.itemconfigure(viewport, image=projected_picture or picture or '')
+        projected_frame = projection.frame() if projection is not None else None
+        frame = projected_frame if projected_frame is not None else stock_frame
+        if frame is not displayed_frame:
+            started = monotonic()
+            picture = tk.PhotoImage(data=frame, format='PPM') if frame is not None else None
+            canvas.itemconfigure(viewport, image=picture or '')
+            displayed_frame = frame
+            if frame is not None and projected_frame is None:
+                phase = 'ready' if navigation_ready else 'boot'
+                stats = presentation.setdefault(phase, {'frames': 0, 'tk_seconds': 0.0,
+                                                         'first_submit': started, 'last_submit': started})
+                stats['frames'] += 1
+                stats['tk_seconds'] += monotonic() - started
+                stats['last_submit'] = started
         if worker.is_alive() and not power_stopping:
             if idle:
                 activity = '게스트 대기 중'
@@ -1078,10 +1117,7 @@ def main():
         priority = tk.BooleanVar(value=False)
 
         def set_priority():
-            if priority.get():
-                projection.stock_priority.set()
-            else:
-                projection.stock_priority.clear()
+            projection.set_priority('stock', priority.get())
 
         tk.Checkbutton(bezel, text='순정 화면 우선', variable=priority, command=set_priority).pack(side='right')
         root.bind('<Escape>', lambda _event: projection.stop.set())
@@ -1104,6 +1140,16 @@ def main():
                                ('<KeyPress-space>', True), ('<KeyRelease-space>', False)):
             control.bind(event, lambda _event, name=name, pressed=pressed: queue_panel((name, pressed)))
         control.pack(side='left', padx=3)
+
+    def set_reverse():
+        active = reverse.get()
+        if projection is not None:
+            projection.set_priority('rear', active)
+        queue_panel(('reverse', active))
+
+    rear_control = tk.Checkbutton(sources, text='후진 신호 (가상)', variable=reverse, command=set_reverse,
+                                  state='disabled')
+    rear_control.pack(side='left', padx=6)
 
     menu_control = tk.Button(controls, text='내비 메뉴 (F2)', command=open_navigation_menu)
     menu_control.pack(side='right', padx=8)

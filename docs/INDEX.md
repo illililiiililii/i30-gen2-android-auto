@@ -6,6 +6,8 @@
 
 ## 먼저 읽을 문서
 
+- [AA 종료·복귀 안정성과 3시간 시험 준비](testing/GD13MY_FINAL_STABILITY.md)
+
 - [순정 후방 표시·DMB 디코더·MICOM 입력 계측](testing/GD13MY_NATIVE_VIDEO_INPUT_OBSERVATION.md)
 
 - [WinCE 셸의 TFAT16 비상 복구와 정상 업데이트](testing/GD13MY_TFAT16_SERVICE_FOLLOWUP.md)

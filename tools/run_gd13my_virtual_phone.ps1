@@ -3,6 +3,8 @@ param(
     [string]$OutputDirectory,
     [switch]$LcdBench,
     [switch]$OwnedWindow,
+    [switch]$Stress,
+    [switch]$PlanOnly,
     [ValidateRange(1, 1800)][int]$Seconds = 230
 )
 
@@ -22,6 +24,12 @@ if ($OwnedWindow) {
     $image = 'gd13my-aa-owned-window.img'
     $manifest = 'image.json'
 }
+if ($Stress) {
+    if ($LcdBench -or $OwnedWindow) { throw 'Select one virtual-phone test mode.' }
+    $build = Join-Path $root 'build\gd13my-final-recovery'
+    $image = 'apply-menu-isolation-disk\app.img'
+    $manifest = 'publisher-manifest.json'
+}
 $python = Join-Path $env:LOCALAPPDATA 'i30-phase2-venv\Scripts\python.exe'
 $compiler = Join-Path $env:LOCALAPPDATA 'i30-phase5-tools\arm-gnu-14.2\bin\arm-none-eabi-gcc.exe'
 $disk = Join-Path $env:LOCALAPPDATA 'i30-gd13my\gd13my-media-v2.img'
@@ -30,16 +38,49 @@ $openssl = Join-Path $env:ProgramFiles 'Git\usr\bin\openssl.exe'
 if (-not $OutputDirectory) {
     $OutputDirectory = Join-Path $root ('build\gd13my-virtual-phone\' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 }
+$runSeconds = $Seconds
+if ($Stress) {
+    $disk = Join-Path $root 'build\recovery\media\gd13my-media-v2.img'
+    $runSeconds = 11400
+}
 
 $verifyArgs = @(
     (Join-Path $PSScriptRoot 'verify_gd13my_virtual_phone.py'),
     '--image', (Join-Path $build $image),
     '--manifest', (Join-Path $build $manifest),
     '--disk', $disk, '--compiler', $compiler, '--openssl', $openssl,
-    '--output', $OutputDirectory, '--seconds', $Seconds
+    '--output', $OutputDirectory, '--seconds', $runSeconds
 )
 if ($LcdBench) { $verifyArgs += '--lcd-bench' }
 if ($OwnedWindow) { $verifyArgs += '--owned-window' }
+if ($Stress) {
+    $ceBuild = Join-Path $root 'build\gd13my-final-polish\ce-soak'
+    $stockNavi = Join-Path $build 'stock-GDdNavi.exe'
+    foreach ($path in @($python, $compiler, $openssl, $disk, $stockNavi, (Join-Path $build $image),
+                        (Join-Path $build $manifest), (Join-Path $ceBuild 'abi.json'),
+                        (Join-Path $ceBuild 'i30usb.dll'), (Join-Path $ceBuild 'i30nav.dll'),
+                        (Join-Path $ceBuild 'i30aa.exe'))) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing stress input $path" }
+    }
+    if (Test-Path -LiteralPath $OutputDirectory) { throw "Use a new stress output directory $OutputDirectory" }
+    $volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($OutputDirectory)))
+    $required = 8GB + (Get-Item -LiteralPath (Join-Path $build $image)).Length + 192MB
+    if ($volume.AvailableFreeSpace -lt $required) { throw "Insufficient space for the stress run on $($volume.Name)" }
+    $verifyArgs += @('--ce-build', $ceBuild, '--native-menu', $stockNavi, '--calibrate', '--stock-ui',
+                     '--auto-preferences', 'off', '--gearhead-startup', 'request', '--gearhead-av', 'both',
+                     '--audio-route', 'aa-usb', '--stream-frames', '12', '--cycles', '6', '--soak-seconds', '10800',
+                     '--camera', '--restore-map', '--field-log', '--host-filetime', '--min-free-gib', '8')
+}
+if ($PlanOnly) {
+    [pscustomobject]@{ Python = $python; Arguments = $verifyArgs; OutputDirectory = $OutputDirectory } |
+        ConvertTo-Json -Depth 3
+    return
+}
+if ($Stress) {
+    $active = Get-CimInstance Win32_Process -Filter "Name = 'python.exe' OR Name = 'pythonw.exe'" |
+        Where-Object { $_.CommandLine -match '(view_gd13my|emulate_gd13my|verify_gd13my_(virtual_phone|oem_media))\.py' }
+    if ($active) { throw 'Close the active GD13MY WinCE guest before starting the stress run.' }
+}
 $priorPythonPath = $env:PYTHONPATH
 try {
     $env:PYTHONPATH = if ($priorPythonPath) { "$diskPackages;$priorPythonPath" } else { $diskPackages }

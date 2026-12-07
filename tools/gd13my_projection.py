@@ -63,12 +63,14 @@ class ProjectionSurface(DiagnosticSink):
         if kind != 'video' or self.decoder is None:
             return
         try:
+            latest = None
             for frame in self.decoder.push(data):
                 self.frame_count += 1
-                if self.host.available:
-                    self.pending = frame_ppm(frame, *TOUCH_SIZE)
-            if self.host.visible and self.pending is not None:
-                self.publish(self.pending)
+                latest = frame
+            if latest is not None and self.host.available:
+                self.pending = frame_ppm(latest, *TOUCH_SIZE)
+                if self.host.visible:
+                    self.publish(self.pending)
         except (ValueError, self.av.FFmpegError) as exc:
             raise ProtocolError(f'GD13MY projection decode failed: {exc}') from exc
 
@@ -83,8 +85,10 @@ class Projection:
         self.audio_out, self.mic_in = audio_out, mic_in
         self.ready = Event()
         self.stock_priority = Event()
+        self.rear_priority = Event()
         self.stop = Event()
         self.worker = None
+        self.accepting = True
         self.latest = None
         self.events = deque()
         self.lock = Lock()
@@ -94,16 +98,32 @@ class Projection:
         return self.worker is not None and self.worker.is_alive()
 
     def publish(self, frame):
-        self.latest = frame
+        with self.lock:
+            if frame is None or not self.blocked():
+                self.latest = frame
 
     def frame(self):
-        if not self.ready.is_set() or self.stock_priority.is_set() or self.stop.is_set():
-            return None
-        return self.latest
+        with self.lock:
+            return None if self.blocked() else self.latest
+
+    def blocked(self):
+        return (not self.ready.is_set() or self.stock_priority.is_set() or
+                self.rear_priority.is_set() or self.stop.is_set())
+
+    def set_priority(self, source, active):
+        priority = self.rear_priority if source == 'rear' else self.stock_priority
+        with self.lock:
+            if active:
+                priority.set()
+                self.latest = None
+                self.events.clear()
+                self.events.append(('reset', ()))
+            else:
+                priority.clear()
 
     def queue(self, event, *args):
-        if self.running:
-            with self.lock:
+        with self.lock:
+            if self.running and (event == 'reset' or not self.blocked()):
                 if len(self.events) >= 128:
                     self.events.clear()
                     self.events.append(('reset', ()))
@@ -115,46 +135,52 @@ class Projection:
                 self.events.append((event, args))
 
     def poll_input(self, host):
-        blocked = not self.ready.is_set() or self.stock_priority.is_set() or self.stop.is_set()
-        if blocked != ('stock' in host.blockers):
-            host.preempt('stock', blocked)
         with self.lock:
+            blocked = self.blocked()
             events = tuple(self.events)
             self.events.clear()
+        if blocked != ('stock' in host.blockers):
+            host.preempt('stock', blocked)
         session = host.session
         if session is None:
             return
         for event, args in events:
             if event == 'reset':
                 session.release_input()
-            elif not blocked and event == 'pointer':
-                session.pointer(*args)
-            elif not blocked and event == 'key':
-                host.button(*args)
+            elif not blocked and not self.blocked():
+                if event == 'pointer':
+                    session.pointer(*args)
+                elif event == 'key':
+                    host.button(*args)
+
+    def allow_start(self):
+        with self.lock:
+            self.accepting = True
 
     def start(self, claimed=None):
-        if self.running:
-            if claimed:
-                claimed[0].close()
-            return
-        if claimed is None and not self.mock:
-            return
-        self.stop.clear()
-        self.publish(None)
-        with self.lock:
-            self.events.clear()
-        self.worker = Thread(target=self.receive, args=(claimed,), name='GD13MY projection')
         try:
-            self.worker.start()
+            with self.lock:
+                if self.accepting and not self.running and (claimed is not None or self.mock):
+                    self.stop.clear()
+                    self.latest = None
+                    self.events.clear()
+                    self.worker = Thread(target=self.receive, args=(claimed,), name='GD13MY projection')
+                    self.worker.start()
+                    return
         except RuntimeError:
             if claimed:
                 claimed[0].close()
             raise
+        if claimed:
+            claimed[0].close()
 
     def close(self):
-        self.stop.set()
-        if self.running:
-            self.worker.join()
+        with self.lock:
+            self.accepting = False
+            self.stop.set()
+            worker = self.worker if self.running else None
+        if worker is not None:
+            worker.join()
 
     def receive(self, claimed):
         from i30_receiver.cli import openssl_path

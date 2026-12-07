@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-08 종료·복귀 안정성 및 3시간 시험 준비
+
+AA PCM STOP에서 WaveOut을 반환하고 다음 PCM에 다시 연다. 가상 Windows 뷰어는 LCD·지도 프레임 대기를 제한하고, 후진 중 기존 투사 입력을 지우며, DiskA3 설정을 SQLite에 보관한다. 일시적 AOA 실패는 한 번 재시도하며 재열거 기한을 표시한다. 새 PC용 OEM 후보 APP 125개 중 이전 대비 `i30usb.dll`만 바뀌었고 순정 복원 119개를 원본과 대조했다. 3시간 시험은 `tools/run_gd13my_virtual_phone.ps1 -Stress -PlanOnly`에서 시작 조건을 확인한다. 실기 설치는 HOLD다. [결함 재현과 검증](docs/testing/GD13MY_FINAL_STABILITY.md)
+
 ## 2026-12-08 순정 영상과 MICOM 입력 계측
 
 30초 번호 영상의 H.264 참조물과 RGB565 표시 기준 신호를 추가했다. ARM h264bsd와 PC LCD 모델은 각각 300/300프레임을 확인했다. 가상 후진의 AA 포커스 선점 61 ms, 해제 후 포커스 복귀 254 ms, 투사 픽셀 재확인 1665 ms를 기록했다. 순정 DMB의 튜너 검출, VID1, 화면 갱신은 별도 경계로 기록한다. 폰·iPod 미디어·DMB·라디오에 대한 MICOM 소스/표시 전환과 순정 메뉴 복귀를 PC에서 재생할 수 있다. 실기 설치는 HOLD다. [계측 도구, 근거 수준과 재현](docs/testing/GD13MY_NATIVE_VIDEO_INPUT_OBSERVATION.md)

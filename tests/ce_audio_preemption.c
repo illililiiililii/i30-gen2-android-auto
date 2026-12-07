@@ -113,5 +113,22 @@ int exercise(void)
         !audio_message(&session, 0, DATA, full, sizeof(full)) || writes != 2 ||
         last_pcm != session.audio_block || pcm_head != 0 || pcm_tail != 71 || session.audio_used != 4)
         return 12;
+    const uint8_t stop[] = {0x80, STOP & 255U};
+    const uint8_t start[] = {0x80, START & 255U, 8, 11, 16, 0};
+    if (!audio_message(&session, 0, STOP, stop, sizeof(stop)) ||
+        session.audio_state != CONFIGURED || !session.audio_focused || session.audio_output ||
+        session.audio_block || session.audio_used || releases != 2 || losses != 1)
+        return 14;
+    if (!audio_message(&session, 0, START, start, sizeof(start)) || acquires != 2 ||
+        !audio_message(&session, 0, DATA, full, sizeof(full)) ||
+        acquires != 3 || writes != 3 || pcm_head != 99 || !session.audio_focused)
+        return 15;
+    if (!audio_message(&session, 0, STOP, stop, sizeof(stop)) || releases != 3)
+        return 16;
+    session.window = (CE_HANDLE)2;
+    if (!audio_message(&session, 0, START, start, sizeof(start)) ||
+        !audio_message(&session, 0, DATA, full, sizeof(full)) ||
+        acquires != 3 || releases != 3 || losses != 2 || session.audio_focused)
+        return 17;
     return 0;
 }
