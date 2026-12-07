@@ -738,7 +738,10 @@ if args.candidate:
     report['payload_native_compare_using_stock_reference'] = payload_branches = {
         name: file_crc_compare(checksums['stock'], checksum) for name, checksum in checksums.items()
     }
-    assert list(payload_branches.values()) == ['0x1e5e8', '0x1e64c', '0x1e64c']
+    assert payload_branches == {
+        name: '0x1e5e8' if checksum == checksums['stock'] else '0x1e64c'
+        for name, checksum in checksums.items()
+    }
     actual = app_header_gate(candidate_header)
     assert actual == '0x17c10'
     report['app_header_md5_branches']['candidate'] = actual
@@ -749,9 +752,12 @@ if args.candidate:
         parent = manifest_crc(data, parent=True)
         assert parent['reached'] == '0x1f694'
         rows = {row[0]: row[1:] for row in (line.split() for line in data.decode('ascii').splitlines()[1:])}
+        ini_path = args.candidate_manifest.with_name('install.ini')
+        ini = ini_path.read_bytes()
         branches = {}
         for name, blob, observed in [('APP.hdr', candidate_header, stock_crc32(candidate_header)),
-                                     ('APP.spd.000', candidate_payload, checksums['candidate'])]:
+                                     ('APP.spd.000', candidate_payload, checksums['candidate']),
+                                     ('install.ini', ini, stock_crc32(ini))]:
             size, expected = rows[name]
             assert int(size) == len(blob)
             branches[name] = file_crc_compare(expected, observed)
@@ -759,7 +765,6 @@ if args.candidate:
         damaged = file_crc_compare(rows['APP.spd.000'][1], checksums['damaged_candidate'])
         assert damaged == '0x1e64c'
         report['candidate_manifest_arm_checks'] = dict(parent=parent, files=branches, damaged=damaged)
-        ini_path = args.candidate_manifest.with_name('install.ini')
         reads, flags = ini_component_flags(ini_path)
         applied = selected_components(flags)
         assert applied == ['APP']
