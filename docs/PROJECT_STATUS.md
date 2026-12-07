@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+독립 검토 수정본의 USB 44개, 기존 인계 상태에서의 순정 APP 적용 125개 및 USB 없는 콜드 부팅 순정 메뉴를 확인했다. 새 USB 자체의 처음부터 끝까지 이어진 WinCE 준비·인계는 미완료다. [현재 OEM 후보와 검증](testing/GD13MY_INDEPENDENT_OEM_FOLLOWUP.md)
+
 기본 APP의 USB 처리와 별도 DSP의 할당 길이 검사를 수정하고 PC에서 검증했다. 공식 119개와 최신 125개의 차이 및 실기 HOLD 근거는 [독립 안전성 검토](testing/GD13MY_INDEPENDENT_SAFETY.md)에 있다.
 
 최신 PC 후보 `build/gd13my-native-press-final/`의 APP 125개 및 OEM USB 44개를 검증했다. 순정 WinCE에서 Android Auto의 누름 강조와 취소·실행을 확인했다. 현재 폰의 승인된 신뢰 CA와 핀은 미확보다. 순정 포맷터의 고정 정렬과 기존 MBR 배치가 상대 LBA 4113을 만드는 과정은 확인했고, 독립 복구의 콜드 부팅은 미해결이라 실기 HOLD다. [최신 검증](testing/GD13MY_NATIVE_MENU_TLS_TFAT.md)

@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-07 독립 검토 수정본 OEM 적용
+
+`build/independent-safety-oem/candidate.img`의 44개 파일을 대조했다. 새 매체의 준비 WinCE는 900초에 파일 CRC 검사 중 종료됐다. 기존 검증된 준비 저널을 재생한 뒤 새 매체를 순정 WinCE에 적용해 125개와 마커 삭제를 확인했다. USB 없는 콜드 부팅은 기존 MICOM 응답 및 RAM 쓰기 조건에서 순정 메뉴까지 확인했다. 독립 실기 복구는 HOLD다. [검증 범위·재생 방법·복구 대안](docs/testing/GD13MY_INDEPENDENT_OEM_FOLLOWUP.md)
+
 ## 2026-12-07 독립 안전성 검토
 
 최신 기본 APP은 `build/independent-safety-review/app`이다. 순정 119개에서 4개 교체·6개 추가, 직전 후보에서는 USB DLL 하나가 바뀌었다. USB 주소와 기한 만료 진단, 별도 DSP 빌드의 짧은 할당 처리를 수정했다. ARM USB 사례 26개, VID1 사례 15개와 OEM APP 검증을 통과했다. 전체 회귀 195건 중 192건 통과, 3건 생략이다. 독립 복구는 실기 미입증이며 HOLD를 유지한다. [설치 위험 비교·TFAT 교차 대조·판정 기준](docs/testing/GD13MY_INDEPENDENT_SAFETY.md)

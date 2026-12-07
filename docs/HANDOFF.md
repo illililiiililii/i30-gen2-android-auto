@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+`build/independent-safety-oem/qualification-summary.json`에 매체, 직접 준비의 한도, 적용·콜드 부팅, 자원 및 여유 공간을 저장했다. [설치 증거와 경계](testing/GD13MY_INDEPENDENT_OEM_FOLLOWUP.md)
+
 최신 기본 APP과 별도 DSP 빌드의 시험은 `build/independent-safety-review/`에 있다. 전체 설치 USB는 기존 검증본을 보존했다. [변경과 검증 범위](testing/GD13MY_INDEPENDENT_SAFETY.md)
 
 최신 PC 후보 `build/gd13my-native-press-final/`에 순정 누름 화면과 입력 검증, APP 아카이브, OEM USB 이미지와 재고를 보관한다. 승인된 휴대폰 신뢰와 독립 순정 복구의 재개 지점은 [최신 시험 결과](testing/GD13MY_NATIVE_MENU_TLS_TFAT.md)에 있다.

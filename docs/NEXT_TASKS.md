@@ -1,5 +1,7 @@
 # 다음 작업
 
+새 USB 자체의 완전한 준비·인계 시험에는 기준 실행의 벽시계 소요를 반영한다. 실기 설치 재판정에는 순정 UI 없이 가능한 동일 부품 복원 또는 서비스 근거가 필요하다. [재검토 결과](testing/GD13MY_INDEPENDENT_OEM_FOLLOWUP.md)
+
 복구의 다음 증거는 동일 부품의 실제 비상 배치와 UI 독립 복원·콜드 부팅 또는 모델별 서비스 복원 근거다. [재판정 범위](testing/GD13MY_INDEPENDENT_SAFETY.md)
 
 실폰 시험은 해당 폰의 승인된 CA와 리프 핀이 등록된 뒤 TLS부터 이어간다. 복구는 해당 모델의 순정 비상 MBR 생성 경로를 확보한 뒤 파티션 시작·유형과 첫 마운트를 검증한다. 새 메뉴와 USB 무결성 증거는 최종 PC 후보에 있다. [재개 조건](testing/GD13MY_NATIVE_MENU_TLS_TFAT.md)
