@@ -112,6 +112,24 @@ class Gd13myWindowInputTests(unittest.TestCase):
         self.assertTrue(self.run.micom.uart.input)
         self.assertEqual(self.run.touch.pending, 1)
 
+    def test_stock_source_panel_sends_one_micom_selection_per_press(self):
+        frames = {'phone': '16 00 e0 02 1b 04 fd',
+                  'media': '16 00 e0 02 14 a5 53 16 01 e0 02 1b 03 fb',
+                  'dmb': '16 00 e0 02 14 b8 4e 16 01 e0 02 1b 03 fb',
+                  'radio': '16 00 e0 02 14 71 87 16 01 e0 02 1b 03 fb'}
+        for name, expected in frames.items():
+            with self.subTest(name=name):
+                self.run.controls = SimpleQueue()
+                self.run.micom = MicomCdp(OmapUart())
+                self.run.projection = Mock()
+                for pressed in (False, True, True, False, False):
+                    self.run.controls.put((name, pressed))
+                    self.assertTrue(self.run.service_panel())
+                    if pressed:
+                        self.assertFalse(self.run.micom.uart.input)
+                self.assertEqual(bytes(self.run.micom.uart.input), bytes.fromhex(expected))
+                self.run.projection.queue.assert_not_called()
+
     def test_usb_driver_registration_reenumerates_once_even_across_serial_chunks(self):
         self.run.phone_port = Mock()
         self.run.usb_test_offset = 0

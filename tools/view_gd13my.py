@@ -112,6 +112,7 @@ NAVIGATION_KEYS = {
     'destination': (b'\x60\x02\x38\x01', '목적지'),
 }
 VOLUME_STEPS = {'volume_down': -1, 'volume_up': 1}
+STOCK_SOURCE_LABELS = {'phone': '폰', 'media': '미디어 (iPod)', 'dmb': 'DMB', 'radio': '라디오'}
 
 
 class AppPartitionOverlay:
@@ -263,7 +264,11 @@ class WindowedRun(KernelRun):
             button = self.controls.get_nowait()
         except Empty:
             return False
-        if button == 'usb' and self.phone_port is not None:
+        if isinstance(button, tuple):
+            name, pressed = button
+            if self.micom.panel_source(name, pressed):
+                self.messages.put(('menu', f'{STOCK_SOURCE_LABELS[name]} · MICOM 모드 전송'))
+        elif button == 'usb' and self.phone_port is not None:
             if self.projection is None or not self.projection.running:
                 self.phone_port.reconnect()
         elif button in VOLUME_STEPS:
@@ -1090,6 +1095,15 @@ def main():
         for key, button in (('F1', 'HOME'), ('F5', 'VOICE'), ('F6', 'SEEK_NEXT')):
             root.bind(f'<KeyPress-{key}>', lambda _event, button=button: projection_key(button, True))
             root.bind(f'<KeyRelease-{key}>', lambda _event, button=button: projection_key(button, False))
+
+    sources = tk.Frame(root)
+    sources.pack(fill='x', padx=8)
+    for name, label in STOCK_SOURCE_LABELS.items():
+        control = tk.Button(sources, text=label)
+        for event, pressed in (('<ButtonPress-1>', True), ('<ButtonRelease-1>', False),
+                               ('<KeyPress-space>', True), ('<KeyRelease-space>', False)):
+            control.bind(event, lambda _event, name=name, pressed=pressed: queue_panel((name, pressed)))
+        control.pack(side='left', padx=3)
 
     menu_control = tk.Button(controls, text='내비 메뉴 (F2)', command=open_navigation_menu)
     menu_control.pack(side='right', padx=8)

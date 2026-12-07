@@ -119,8 +119,19 @@ class OemMediaRun(WindowedRun):
         return True
 
     def send_panel_command(self, command):
+        record = {'command': command, 'ticks': self.clock_ticks()}
+        if command and command[0] in ('source', 'display', 'menu', 'stop'):
+            record['uart_offset'] = len(self.uart.output)
+            record['lcd_sha256'] = sha256(self.last_frame).hexdigest() if self.last_frame else None
         if command == ['menu']:
             self.menu_button.set()
+        elif command == ['stop']:
+            self.closing.set()
+        elif len(command) == 2 and command[0] == 'display' and command[1] in self.micom.DISPLAY_REQUESTS:
+            self.micom.request_display(command[1])
+        elif len(command) == 3 and command[0] == 'source' and command[2] in ('down', 'up'):
+            sent = self.micom.panel_source(command[1], command[2] == 'down')
+            record['micom_payloads'] = [payload.hex(' ') for payload in sent]
         elif len(command) == 3 and command[0] in ('tap', 'hold'):
             x, y = map(int, command[1:])
             if not (0 <= x < 800 and 0 <= y < 480):
@@ -129,8 +140,8 @@ class OemMediaRun(WindowedRun):
                 self.pointer.put((x, y, True))
             self.pointer.put((x, y, False))
         else:
-            raise ValueError('Expected menu, tap X Y or hold X Y in the UI control file')
-        self.ui_commands.append({'command': command, 'ticks': self.clock_ticks()})
+            raise ValueError('Expected menu, stop, display MODE, source NAME down|up, tap X Y or hold X Y')
+        self.ui_commands.append(record)
 
     def poll_devices(self, cpu):
         super().poll_devices(cpu)
@@ -384,7 +395,8 @@ def main():
     parser.add_argument('--trace-ucomh', action='store_true', help='Observe stock system manager update and registration')
     parser.add_argument('--calibrate', action='store_true', help='Replay stock touchscreen calibration through virtual input')
     panel_arg = parser.add_mutually_exclusive_group()
-    panel_arg.add_argument('--ui-control', type=Path, help='Read append-only menu, tap X Y or hold X Y commands and save live LCD frames')
+    panel_arg.add_argument('--ui-control', type=Path,
+                           help='Replay menu, display MODE, source NAME down|up, tap X Y or hold X Y with live LCD captures')
     panel_arg.add_argument('--ui-replay', type=Path, help='Replay panel commands at guest ticks from a previous OEM report')
     parser.add_argument('--stop-after', choices=('prepared', 'app-started', 'applied'),
                         help='Save the RAM journal after the selected native installer checkpoint')
@@ -424,12 +436,14 @@ def main():
     if args.stop_after and not (args.calibrate and args.trace_installer):
         parser.error('--stop-after requires --calibrate and --trace-installer')
     if args.without_usb and (not (args.stock_launcher and args.calibrate and args.software_gl_app)
-                             or args.ui_control or args.ui_replay or args.attach_marker or args.stop_after):
+                             or args.attach_marker or args.stop_after):
         parser.error('--without-usb requires a stock calibrated cold boot with the stock GLES model')
     if args.disk is None and (not args.stock_launcher or args.trace_ucomh):
         parser.error('--disk is required without a full-media stock boot or with compact DiskA tracing')
     if args.recovery_journal and (not (args.stock_launcher and args.calibrate) or args.disk or args.settings_journal):
         parser.error('--recovery-journal requires a calibrated stock boot from the full recovery source image')
+    if args.recovery_journal and args.without_usb and (args.ui_control or args.ui_replay):
+        parser.error('The recovery cold boot automatically verifies the stock menu')
     if args.update_journal and (not args.recovery_journal or args.virtual_recovery_input):
         parser.error('--update-journal requires a recovered full-media boot outside emergency mode')
     if args.shell_profile_probe and (not (args.usb_disk and args.stock_launcher and args.calibrate and args.compiler)
@@ -515,7 +529,7 @@ def main():
                                   attach_marker=args.attach_marker.encode() if args.attach_marker else None,
                                   ui_control=args.ui_control, assist_navigation=args.assist_navigation,
                                   micom_version=micom_version, virtual_recovery_input=args.virtual_recovery_input)
-                if args.without_usb:
+                if args.without_usb and not (args.ui_control or ui_replay):
                     run.stock_menu = {}
             else:
                 run = KernelRun(image, 'gd13my', 'boot', card=card, guest_exceptions=True,

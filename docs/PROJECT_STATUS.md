@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+순정 영상·입력 계측 도구를 추가했다. 후방 경로는 PC 원시 표시와 WinCE 포커스 전환을, DMB 경로는 H.264 참조 프레임과 순정 앱의 튜너 검출 및 표면 인계 경계를 관측했다. 실제 장치의 영상 성능과 설치 판정은 기존 검증 조건을 따른다. [계측 결과](testing/GD13MY_NATIVE_VIDEO_INPUT_OBSERVATION.md)
+
 손상된 사본에서 ROM의 WinCE 셸로 진입해 외부 USB의 별도 도구로 `FormatFatVersion=16`을 설정하고, 순정 `AVNRecovery.exe`로 복구했다. 공식 119개와 USB 없는 순정 부팅을 확인했다. 일반 APP 적용은 TFAT16을 유지했다. 실기 서비스 경로의 승인 및 동작은 추가 증거가 필요해 HOLD다. [후속 검증](testing/GD13MY_TFAT16_SERVICE_FOLLOWUP.md)
 
 이전 복구 실패 이미지에서 외부 USB와 순정 설치기로 TFAT16 복구, 공식 APP 119개 및 USB 없는 콜드 부팅 순정 메뉴를 확인했다. PC 시험은 WinCE의 실제 레지스트리 API로 `moviDisk\FATFS`의 FAT 형식을 설정했다. 동일 설정을 실기 비상 진입 전에 공급할 승인된 서비스 경로는 미확인이라 설치는 HOLD다. 새 PC 후보는 자동 시작 설정 없이 순정 메뉴를 사용할 때 Android Auto DLL을 로드하지 않는다. [최신 재현과 판정](testing/GD13MY_TFAT16_RECOVERY.md)

@@ -151,6 +151,11 @@ class OmapUart(DebugUart):
 class MicomCdp:
     """Virtual bench MICOM for the GD13MY CDP start-up exchange."""
 
+    # uComH_New .061 HandleChangeDisplayFromMicom (0x1ee4c).
+    DISPLAY_REQUESTS = {'navigation': 2, 'av': 3, 'phone': 4}
+    # .061 LibSystem 0x10323c -> 0x103188 selects Radio, iPod, and TDMB.
+    AV_SOURCES = {'radio': 0x71, 'media': 0xa5, 'dmb': 0xb8}
+
     def __init__(self, uart, *, display_mode=3, version=None):
         if version is not None and len(version) != 32:
             raise ValueError('CDP MICOM version field must contain 32 bytes')
@@ -162,6 +167,7 @@ class MicomCdp:
         self.last_request = None
         self.exchanges = deque(maxlen=32)
         self.navigation_volume = 8
+        self.held_sources = set()
 
     def reply(self, payload):
         body = bytes((self.sequence,)) + payload
@@ -171,6 +177,29 @@ class MicomCdp:
     def report_rear_view(self, reverse_gear=False):
         # LibSystem .061 decodes bit 2 of SYS 0x95 before its rear-view branch.
         self.reply(bytes((0xe0, 3, 0x95, 4 if reverse_gear else 0, 0)))
+
+    def request_display(self, mode):
+        """Report a MICOM display change after source selection."""
+        self.reply(bytes((0xe0, 2, 0x1b, self.DISPLAY_REQUESTS[mode])))
+
+    def panel_source(self, name, pressed):
+        """Turn a complete host press into the observed source/display messages."""
+        if name != 'phone' and name not in self.AV_SOURCES:
+            raise ValueError(f'Unsupported stock source {name!r}')
+        if pressed:
+            self.held_sources.add(name)
+            return ()
+        if name not in self.held_sources:
+            return ()
+        self.held_sources.remove(name)
+        if name == 'phone':
+            payloads = (bytes((0xe0, 2, 0x1b, self.DISPLAY_REQUESTS[name])),)
+        else:
+            payloads = (bytes((0xe0, 2, 0x14, self.AV_SOURCES[name])),
+                        bytes((0xe0, 2, 0x1b, self.DISPLAY_REQUESTS['av'])))
+        for payload in payloads:
+            self.reply(payload)
+        return payloads
 
     def set_navigation_volume(self, level):
         # GDdNavi .061 accepts navigation volume levels 0 through 18 in its D1/D2 handlers.

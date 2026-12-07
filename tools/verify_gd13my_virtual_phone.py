@@ -59,6 +59,12 @@ UPDATE_UI_CONFIG_REPLY = 0x800A
 SHARED = 'aap_protobuf.service.media.shared.message.'
 
 
+def guest_elapsed_ms(start, end):
+    if start is None or end is None:
+        return None
+    return round((end - start) * 1000 / GUEST_TICKS_PER_SECOND, 3)
+
+
 def parse_ui_update(data):
     """Read the single UiConfig field shared by 0x8009 and 0x800A bodies."""
     if not data or data[0] != 0x0a:
@@ -889,8 +895,11 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         self.detached_at = None
         self.restore_at = None
         self.camera_sent_tick = None
+        self.camera_clear_tick = None
         self.camera_focus_tick = None
         self.camera_resumed_tick = None
+        self.camera_projection_tick = None
+        self.camera_return_acks = None
         self.camera_touch_count = None
         self.camera_touch_suppressed = None
         self.camera_error = None
@@ -1128,6 +1137,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             self.stage = 'frame'
             return
         pixels = self.projection_pixels()
+        camera_cycle = self.camera and (self.soak_seconds or not self.completed)
         if self.stage == 'frame' and phone.acks and pixels and all(r > 210 and g < 35 and b < 35 for r, g, b in pixels):
             self.red = pixels
             self.stream_start = process_time(), self.clock_ticks(), monotonic()
@@ -1156,9 +1166,10 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             waiting_frames = trying_hold and phone.acks < phone.frames
             if not cases_valid and (waiting_frames or ticks - self.gesture_start < 30 * GUEST_TICKS_PER_SECOND):
                 return
-            if self.camera and (self.soak_seconds or not self.completed) and self.green:
+            if camera_cycle and self.green:
                 self.camera_touch_suppressed = False
                 self.camera_resumed_tick = None
+                self.camera_projection_tick = None
                 self.camera_sent_tick = ticks
                 self.micom.report_rear_view(True)
                 self.stage = 'camera'
@@ -1178,6 +1189,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
               ticks - self.camera_focus_tick >= GUEST_TICKS_PER_SECOND // 2):
             self.camera_touch_suppressed = self.camera_touch_count == len(phone.touches)
             phone.frames = max(phone.frames, phone.sent + 2)
+            self.camera_clear_tick = ticks
+            self.camera_return_acks = phone.acks
             self.micom.report_rear_view(False)
             self.stage = 'camera-return'
         elif self.stage == 'camera-hold' and ticks - self.camera_focus_tick >= 10 * GUEST_TICKS_PER_SECOND:
@@ -1190,6 +1203,12 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         elif self.stage == 'camera-return' and ticks - self.camera_focus_tick >= 12 * GUEST_TICKS_PER_SECOND:
             self.camera_error = 'Projection did not regain focus after virtual reverse gear ended'
             self.closing.set()
+        if (camera_cycle and self.stage == 'drain' and self.camera_resumed_tick is not None and
+                self.camera_projection_tick is None and phone.acks > self.camera_return_acks and
+                pixels and (all(r < 35 and g > 210 and b < 35 for r, g, b in pixels) or
+                            all(r > 210 and g < 35 and b < 35 for r, g, b in pixels))):
+            self.camera_projection_tick = ticks
+            self.log_milestone('camera-projection-visible', acks=phone.acks)
         if self.soak_seconds and self.stage == 'drain':
             deadline = self.soak_started + self.soak_seconds * (len(self.completed) + 1) / self.cycles
             if monotonic() < deadline:
@@ -1204,6 +1223,11 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 'touches': phone.touches, 'frame_timing': phone.timing, 'focus': phone.focus_history,
                 'touch_cases_passed': self.touches_valid(phone.touches, not self.completed),
                 'camera_resumed': self.camera_resumed_tick is not None and self.camera_touch_suppressed,
+                **({
+                    'camera_preempt_ms': guest_elapsed_ms(self.camera_sent_tick, self.camera_focus_tick),
+                    'camera_return_focus_ms': guest_elapsed_ms(self.camera_clear_tick, self.camera_resumed_tick),
+                    'camera_return_projection_ms': guest_elapsed_ms(self.camera_clear_tick, self.camera_projection_tick),
+                } if camera_cycle else {}),
                 'gearhead_av_passed': gearhead_av_passed(phone),
                 'stream_guest_seconds': (self.clock_ticks() - started_guest) / GUEST_TICKS_PER_SECOND,
                 'stream_wall_seconds': round(monotonic() - started_wall, 3),
@@ -1541,6 +1565,7 @@ def verify(args):
                               last_touches=run.phone_port.touches, last_focus=run.phone_port.focus_history,
                               nominal_fps=args.fps, camera_sent_tick=run.camera_sent_tick,
                               camera_focus_tick=run.camera_focus_tick, camera_resumed_tick=run.camera_resumed_tick,
+                              camera_clear_tick=run.camera_clear_tick, camera_projection_tick=run.camera_projection_tick,
                               camera_touch_suppressed=run.camera_touch_suppressed, camera_error=run.camera_error,
                               stock_ui_restored=run.map_returned,
                               manual_closed=run.manual_closed, manual_reopened=run.manual_reopened,

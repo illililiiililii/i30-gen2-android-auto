@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-08 순정 영상과 MICOM 입력 계측
+
+30초 번호 영상의 H.264 참조물과 RGB565 표시 기준 신호를 추가했다. ARM h264bsd와 PC LCD 모델은 각각 300/300프레임을 확인했다. 가상 후진의 AA 포커스 선점 61 ms, 해제 후 포커스 복귀 254 ms, 투사 픽셀 재확인 1665 ms를 기록했다. 순정 DMB의 튜너 검출, VID1, 화면 갱신은 별도 경계로 기록한다. 폰·iPod 미디어·DMB·라디오에 대한 MICOM 소스/표시 전환과 순정 메뉴 복귀를 PC에서 재생할 수 있다. 실기 설치는 HOLD다. [계측 도구, 근거 수준과 재현](docs/testing/GD13MY_NATIVE_VIDEO_INPUT_OBSERVATION.md)
+
 ## 2026-12-08 WinCE 셸 TFAT16 복구와 정상 업데이트
 
 손상 DiskA에서 순정 `UComH_New.EXE` 실행이 실패하자 ROM의 WinCE 셸이 열렸다. Explorer에서 USB의 별도 PC 시험 도구 `TFAT16.EXE`를 실행해 `FormatFatVersion=16`을 읽어 확인한 뒤, 같은 세션에서 원래 `AVNRecovery.exe`를 열었다. 공식 119개와 USB 없는 순정 콜드 부팅을 확인했다. TFAT16에 비상 복구를 한 번 더 시작하면 524,286 → 524,285섹터가 됐고, 정상 OEM APP 적용은 524,286섹터를 유지했다. 서비스용 실행 파일의 실제 장치 승인과 실기 부팅은 미확인이라 HOLD다. 새 내비 훅은 투사 창이 없을 때 순정 터치를 Android Auto로 전달하지 않는다. [실행 절차와 증거](docs/testing/GD13MY_TFAT16_SERVICE_FOLLOWUP.md)

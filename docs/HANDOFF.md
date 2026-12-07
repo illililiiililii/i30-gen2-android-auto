@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+`build/gd13my-native-observation/`에 30초 영상 검사, 가상 후진 타이밍, 순정 MICOM 입력 재생과 백엔드 ARM 시험을 보관했다. [계측 및 재현](testing/GD13MY_NATIVE_VIDEO_INPUT_OBSERVATION.md)
+
 `build/gd13my-tfat16-followup/`에 WinCE 셸 경유 복구, 반복 복구의 길이 감소, 일반 APP 재적용, 메뉴 장애 격리 검증을 보관했다. 기존 `build/gd13my-final-recovery` 성공 저널을 유지한다. [후속 증거와 실행 절차](testing/GD13MY_TFAT16_SERVICE_FOLLOWUP.md)
 
 `build/gd13my-final-recovery/`의 `fat16-stock-profile`과 `cold-stock-profile`에서 실제 WinCE 레지스트리 경로, 공식 119개 및 콜드 부팅을 재개할 수 있다. `app`은 직전 125개 후보에서 내비 EXE만 변경했다. 실제 설치는 HOLD다. [최신 증거](testing/GD13MY_TFAT16_RECOVERY.md)
