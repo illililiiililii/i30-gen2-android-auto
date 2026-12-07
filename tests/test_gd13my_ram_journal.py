@@ -16,10 +16,10 @@ class JournalReplayTests(unittest.TestCase):
         header[450] = 0x0c
         header[510:] = b'\x55\xaa'
         struct.pack_into('<II', header, 454, 1, 2)
-        struct.pack_into('<II', header, 470, 3, 1)
+        struct.pack_into('<II', header, 486, 3, 1)
         report = {'media': {'disk_start_lba': base}, 'internal_partitions': [
             {'index': 0, 'lba': [base + 1, base + 2], 'overlay_sectors': 1},
-            {'index': 1, 'lba': [base + 3, base + 3], 'overlay_sectors': 1}],
+            {'index': 2, 'lba': [base + 3, base + 3], 'overlay_sectors': 1}],
             'overlay_lba_ranges': [[base + 2, base + 3]]}
         with TemporaryDirectory() as folder, patch.object(journal, 'validate_output_scope', side_effect=Path):
             root = Path(folder)
@@ -44,6 +44,13 @@ class JournalReplayTests(unittest.TestCase):
             journal.replay(disk, media, compact, compact_report, root / 'compact', app_only=True)
             self.assertEqual((root / 'compact/app.img').read_bytes(), header + b'A' * 512 + b'X' * 512)
             self.assertFalse((root / 'compact/internal.img').exists())
+            journal.replay(disk, media, records, report, root / 'settings', settings_overlay=True)
+            self.assertEqual((root / 'settings/app.img').read_bytes(), header + b'A' * 512 + b'X' * 512)
+            self.assertEqual((root / 'settings/settings.bin').read_bytes(), records.read_bytes()[516:])
+            self.assertFalse((root / 'settings/internal.img').exists())
+            out_of_order = dict(report, overlay_lba_ranges=[[base + 3, base + 3], [base + 2, base + 2]])
+            with self.assertRaisesRegex(ValueError, 'ordered'):
+                journal.replay(disk, media, records, out_of_order, root / 'bad-order', settings_overlay=True)
             records.write_bytes(records.read_bytes()[:-1])
             with self.assertRaisesRegex(ValueError, 'Incomplete journal'):
                 journal.replay(disk, media, records, report, root / 'partial')

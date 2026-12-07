@@ -12,7 +12,9 @@ from build_gd13my_app_archive import validate_output_scope
 from view_gd13my import AppPartitionOverlay, DISK_START_LBA
 
 
-def replay(disk, media, journal, report, output, *, app_only=False):
+def replay(disk, media, journal, report, output, *, app_only=False, settings_overlay=False):
+    if app_only and settings_overlay:
+        raise ValueError('Choose either APP-only or APP and settings-journal replay')
     output = validate_output_scope(output)
     partitions = report['internal_partitions']
     expected = {p['index']: p['overlay_sectors'] for p in partitions}
@@ -32,6 +34,9 @@ def replay(disk, media, journal, report, output, *, app_only=False):
     if layout != {p['index']: p['lba'] for p in partitions}:
         raise ValueError('Journal partition layout differs from source images')
     ranges = report['overlay_lba_ranges']
+    if (any(low > high for low, high in ranges)
+            or any(end >= start for (_, end), (start, _) in zip(ranges, ranges[1:]))):
+        raise ValueError('Journal ranges must be ordered and nonoverlapping')
     if journal.stat().st_size != 516 * sum(b - a + 1 for a, b in ranges):
         raise ValueError('Incomplete journal or sector count mismatch')
     if app_only:
@@ -39,15 +44,26 @@ def replay(disk, media, journal, report, output, *, app_only=False):
         end = DISK_START_LBA + overlay.end // 512
         if any(not first <= low <= high < end for low, high in ranges):
             raise ValueError('APP-only replay requires every journal sector to lie inside DiskA')
+    if settings_overlay:
+        if 2 not in layout:
+            raise ValueError('Settings replay requires an existing DiskA3 partition')
+        allowed = (layout[0], layout[2])
+        for low, high in ranges:
+            covered = sum(max(0, min(high, last) - max(low, first) + 1) for first, last in allowed)
+            if covered != high - low + 1:
+                raise ValueError('Settings replay requires every sector to lie inside DiskA or DiskA3')
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temporary:
         staging = Path(temporary) / 'images'
         staging.mkdir()
         shutil.copyfile(disk, staging / 'app.img')
-        if not app_only:
+        if not (app_only or settings_overlay):
             shutil.copyfile(media, staging / 'internal.img')
-        full_image = nullcontext() if app_only else (staging / 'internal.img').open('r+b')
-        with (full_image as full, journal.open('rb') as records, (staging / 'app.img').open('r+b') as app):
+        full_image = ((staging / 'internal.img').open('r+b')
+                      if not (app_only or settings_overlay) else nullcontext())
+        settings_journal = ((staging / 'settings.bin').open('xb') if settings_overlay else nullcontext())
+        with (full_image as full, settings_journal as settings, journal.open('rb') as records,
+              (staging / 'app.img').open('r+b') as app):
             for low, high in ranges:
                 for lba in range(low, high + 1):
                     record = records.read(516)
@@ -55,9 +71,12 @@ def replay(disk, media, journal, report, output, *, app_only=False):
                     if (len(record) != 516 or unpack_from('<I', record)[0] != lba or
                             not 0 <= offset <= size - 512):
                         raise ValueError(f'Invalid or unbacked sector at LBA {lba}')
-                    dest = app if overlay.start <= offset < overlay.end else full
-                    dest.seek(offset)
-                    dest.write(record[4:])
+                    if settings is not None and not overlay.start <= offset < overlay.end:
+                        settings.write(record)
+                    else:
+                        dest = app if overlay.start <= offset < overlay.end else full
+                        dest.seek(offset)
+                        dest.write(record[4:])
                     for index, (first, last) in layout.items():
                         if first <= lba <= last:
                             seen[index] += 1
@@ -71,6 +90,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('disk', 'media', 'journal', 'report', 'output'):
         parser.add_argument(name, type=Path)
-    parser.add_argument('--app-only', action='store_true', help='Reuse the full image and write only a new compact DiskA')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--app-only', action='store_true', help='Reuse the full image and write only a new compact DiskA')
+    mode.add_argument('--settings-overlay', action='store_true',
+                      help='Write compact DiskA and a DiskA3 journal for --settings-journal')
     args = parser.parse_args()
-    replay(args.disk, args.media, args.journal, json.loads(args.report.read_bytes()), args.output, app_only=args.app_only)
+    replay(args.disk, args.media, args.journal, json.loads(args.report.read_bytes()), args.output,
+           app_only=args.app_only, settings_overlay=args.settings_overlay)
