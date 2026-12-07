@@ -409,22 +409,26 @@ static int read_link(void *opaque, uint8_t *data, unsigned capacity)
         unsigned flags = USB_IN | USB_NO_WAIT;
         if (link->read_size >= sizeof(link->staged))
             flags |= USB_SHORT_TRANSFER_OK;
-        do {
+        for (;;) {
             length = finish(link, link->api->bulk_transfer(link->input, 0, 0, flags, link->read_size,
                                                           link->staged, 0), link->read_size, 1,
                             USB_TRANSFER_BULK_IN);
 #ifdef I30_NATIVE_TLS
             if (length == 0 && link->stage != USB_STAGE_VERSION) {
-                if ((link->poll && !link->poll(link->poll_context)) || !transfer_allowed(link))
+                if (link->poll && !link->poll(link->poll_context))
                     break;
                 Sleep(1); /* A successful zero-length USB packet carries no stream data. */
+                if (!transfer_allowed(link)) {
+                    report_deadline(link, USB_TRANSFER_BULK_IN);
+                    break;
+                }
                 continue;
             }
             if (length > 0 && link->resident)
                 link->start = GetTickCount();
 #endif
             break;
-        } while (transfer_allowed(link));
+        }
         if (length <= 0)
             return -1;
         link->offset = 0;

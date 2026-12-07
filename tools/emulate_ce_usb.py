@@ -456,6 +456,7 @@ class TlsUsbClient(UsbClient):
         self.next_heap = self.heap
         self.handshake_zero_reads = 0
         self.inject_handshake_zero = False
+        self.handshake_zero_timeout = False
         self.fail_media_allocation = False
         self.local_buffer_requests = []
 
@@ -725,6 +726,12 @@ class TlsUsbClient(UsbClient):
     def GetSystemTimeAsFileTime(self, output, *_):
         self.cpu.mem_write(output, struct.pack('<Q', (self.clock + 11644473600) * 10000000))
         return 0
+
+    def Sleep(self, ms, *_):
+        if self.handshake_zero_timeout and self.handshake_zero_reads:
+            self.ms = 8000
+            return 0
+        return super().Sleep(ms)
 
     def complete(self, transfer, *_):
         return 0 if transfer == self.stalled_transfer else super().complete(transfer)
@@ -1006,9 +1013,14 @@ class NativeUsbStress(TlsUsbClient):
                 return
             self.started_video = self.ms
             self.frame_times.append(monotonic())
+            offset = len(self.pending)
             self.send_video(0)
             if self.failure == 'fragment':
                 del self.pending[80:]
+            elif self.failure in ('short-fragment-total', 'oversized-fragment-total'):
+                assert self.pending[offset] == 3 and self.pending[offset + 1] & 3 == 1
+                total = 2 if self.failure == 'short-fragment-total' else 2097163
+                struct.pack_into('>I', self.pending, offset + 4, total)
         elif code == 0x8004:
             self.video_acks += 1
             self.frame_times[-1] = 1000 * (monotonic() - self.frame_times[-1])
@@ -1329,6 +1341,13 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
             assert empty.authenticated and empty.handshake_zero_reads == empty.projected == 1
             assert not empty.allocations and not empty.transfers and not empty.pipes
             report['zero_length_bulk_before_tls_response'] = 'Connected and presented after one empty transfer'
+            empty_timeout = AareTlsUsbClient(path, files, context)
+            empty_timeout.inject_handshake_zero = empty_timeout.handshake_zero_timeout = True
+            timeout_result = empty_timeout.attach()
+            assert not empty_timeout.authenticated and empty_timeout.handshake_zero_reads == 1
+            assert 'i30 CE USB read deadline reached.' in timeout_result['debug']
+            assert not empty_timeout.allocations and not empty_timeout.pipes and not empty_timeout.transfers
+            report['zero_length_bulk_at_tls_deadline'] = 'Reported the read deadline after an empty completion'
             if reject_rgb565:
                 assert artifact_video_format(path) == 'rgb565', 'fallback fixture requires an RGB565 build'
                 fallback = AareTlsUsbClient(path, files, context, video=sample)
@@ -2000,7 +2019,8 @@ def test_stress(path, openssl, rounds):
         assert keepalive.long_checkpoints == [60, 300, 900, 1800], result
 
         abrupt = {}
-        for failure in ('tls', 'auth-complete', 'fragment', 'touch', 'reverse'):
+        for failure in ('tls', 'auth-complete', 'fragment', 'short-fragment-total',
+                        'oversized-fragment-total', 'touch', 'reverse'):
             guest = NativeUsbStress(path, files, peer, one_frame, failure=failure)
             result = guest.attach()
             assert not guest.closed_gracefully and not guest.allocations and not guest.video_active and not guest.touch_armed, result

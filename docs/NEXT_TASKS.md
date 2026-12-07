@@ -1,5 +1,7 @@
 # 다음 작업
 
+복구의 새 근거는 순정 도구가 실제로 생성한 동일 부품의 비상 파티션 배치 또는 승인된 서비스 복원 자료다. 확보되면 일반 루트 쓰기가 4113의 보호 구간과 겹치는지 확인하고 USB를 분리한 콜드 부팅에서 `Application`과 순정 UI를 확인한다. USB 장치 모드는 물리 포트 역할, 호스트 지원 및 승인된 접근을 각각 확인해야 한다. [검증된 쓰기 거부와 서비스 조건](testing/GD13MY_RECOVERY_WRITER_AND_VIDEO.md)
+
 동일 부품의 비상 배치 또는 서비스 복원 수단이 확보되면 실제 Application 루트 경로 복원부터 검증한다. USB 기능 모듈 재고는 확인했으며 물리 진입과 승인된 접근은 미확인이다. [독립 복구 연구](testing/GD13MY_AUTONOMOUS_RECOVERY_RUNTIME.md#독립-복구)
 
 복구는 DiskA 등록 이후의 루트 초기화와 순정 Application 경로 복원에 초점을 맞춘다. [정상 복구 재개 지점](testing/GD13MY_TFAT_LOADER_PATH.md#정상-복구-재개-지점)

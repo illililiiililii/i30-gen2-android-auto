@@ -1,5 +1,7 @@
 # GD13MY 비상 복구의 DiskA 등록과 순정 로더 경로
 
+후속 추적에서 드라이버가 거부한 DiskA 상대 LBA 4113 쓰기 버퍼를 관찰했다. 그 버퍼에는 클러스터 6을 가리키는 `Application` 루트 엔트리가 들어 있었다. [직접 관찰과 파티션 생성 경계](GD13MY_RECOVERY_WRITER_AND_VIDEO.md)
+
 2026-12-07. 정상 PC 대조는 `build/recovery/media/stock-diska.img`와 기존 내부 이미지다. 비상 복구 대조는 이전에 보관한 `build/accel-recovery-trial/restored/merged.img`다. 두 이미지를 읽기 전용으로 열었다. 비상 USB 설치를 다시 실행하지 않았다.
 
 ## 부트 레코드와 포맷터

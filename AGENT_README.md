@@ -1,5 +1,9 @@
 # GD13MY Android Auto 에이전트 인계
 
+## 2026-12-07 순정 루트 쓰기 추적·TLS 영상 수신
+
+가상 순정 드라이버가 거부한 DiskA 상대 LBA 4113 쓰기 버퍼에 `Application` 루트 엔트리와 시작 클러스터 6이 직접 기록돼 있었다. 설치기가 요청한 524,288섹터는 파티션 계산을 거쳐 시작 1, 길이 524,287로 포맷터에 전달됐다. ROM에서 USB 장치 모드와 RAPI 구성 요소를 확인했으며 물리 포트, 실제 서비스 정책과 권한은 미확인이다. 최신 별도 PC APP은 `build/gd13my-recovery-writer-and-video/app`이다. 영상 수신에서 평문 복사를 줄이고 빈 Bulk IN 뒤 읽기 기한 진단을 수정했다. 64 MHz 가상 WinCE와 순정 APP 검증을 통과했다. 독립 복구 미확보로 실기 HOLD다. [복구 캡처와 후보 검증](docs/testing/GD13MY_RECOVERY_WRITER_AND_VIDEO.md)
+
 ## 2026-12-07 복구 가설·런타임 성능 검증
 
 최신 별도 PC APP은 `build/gd13my-autonomous-recovery-and-runtime/app`이다. 기존 125개 중 USB DLL 하나가 다르다. TLS 전 ZLP 처리, 필요한 크기로 영상 수신 버퍼 예약, 기본 GDI의 불필요한 DirectDraw 스테이징 생략을 검증했다. 별도 DSP 빌드에서는 폴백 이력을 64 KiB부터 증가시킨다. 64 MHz 가상 USB에서 영상 ACK 20개·후진 선점·순정 메뉴 복귀를 확인했다. 복구 저널 세 개는 4113의 이전 FAT 데이터를 남겼다. 실기 HOLD다. [가설과 결과](docs/testing/GD13MY_AUTONOMOUS_RECOVERY_RUNTIME.md)

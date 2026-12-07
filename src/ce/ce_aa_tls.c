@@ -1377,13 +1377,13 @@ static int secure_write(Session *s, const I30Link *link, unsigned channel, unsig
     return error == 0;
 }
 
-static int secure_read_fragment(Session *s, const I30Link *link, unsigned *channel, unsigned *flags,
-                                unsigned *total, I30ReadPoll poll, void *poll_context)
+static int secure_read_header(Session *s, const I30Link *link, unsigned *channel, unsigned *flags,
+                              unsigned *total, I30ReadPoll poll, void *poll_context)
 {
-    br_ssl_engine_context *engine = &s->client.eng;
     uint8_t header[4];
-    unsigned length, record_bytes = 0, decoded = 0;
-    size_t capacity;
+#if !I30_AA_DIAGNOSTICS
+    (void)s;
+#endif
     if (poll && link->poll_read)
         link->poll_read(link->context, poll, poll_context);
     int received = read_exact(link, header, sizeof(header));
@@ -1404,13 +1404,10 @@ static int secure_read_fragment(Session *s, const I30Link *link, unsigned *chann
     }
     *channel = header[0];
     *flags = header[1] & 7U;
-    length = ((unsigned)header[2] << 8) | header[3];
-#if I30_AA_DIAGNOSTICS
-    const unsigned wire_len = length;
-#endif
+    const unsigned length = ((unsigned)header[2] << 8) | header[3];
     if (!length || length > TLS_FRAME_MAX) {
 #if I30_AA_DIAGNOSTICS
-        aa_diag_rx_fragment(s, *channel, *flags, wire_len, 0U, 0U, 3U);
+        aa_diag_rx_fragment(s, *channel, *flags, length, 0U, 0U, 3U);
 #endif
         return -1;
     }
@@ -1418,7 +1415,7 @@ static int secure_read_fragment(Session *s, const I30Link *link, unsigned *chann
     if ((*flags & 3U) == 1U) {
         if (!read_exact(link, header, sizeof(header))) {
 #if I30_AA_DIAGNOSTICS
-            aa_diag_rx_fragment(s, *channel, *flags, wire_len, 0U, 0U, 4U);
+            aa_diag_rx_fragment(s, *channel, *flags, length, 0U, 0U, 4U);
 #endif
             return -1;
         }
@@ -1426,16 +1423,32 @@ static int secure_read_fragment(Session *s, const I30Link *link, unsigned *chann
                  ((unsigned)header[2] << 8) | header[3];
         if (*total < 2U) {
 #if I30_AA_DIAGNOSTICS
-            aa_diag_rx_fragment(s, *channel, *flags, wire_len, 0U, 0U, 5U);
+            aa_diag_rx_fragment(s, *channel, *flags, length, 0U, 0U, 5U);
 #endif
             return -1;
         }
     }
+    return (int)length;
+}
+
+static int secure_read_payload(Session *s, const I30Link *link, unsigned channel, unsigned flags,
+                               unsigned length, uint8_t *output, unsigned limit)
+{
+    br_ssl_engine_context *engine = &s->client.eng;
+    unsigned decoded = 0;
+    size_t capacity;
+#if I30_AA_DIAGNOSTICS
+    const unsigned wire_len = length;
+    unsigned record_bytes = 0;
+#else
+    (void)channel;
+    (void)flags;
+#endif
     while (length) {
         uint8_t *record = br_ssl_engine_recvrec_buf(engine, &capacity);
         if (!record || !capacity) {
 #if I30_AA_DIAGNOSTICS
-            aa_diag_rx_fragment(s, *channel, *flags, wire_len, record_bytes, decoded, 6U);
+            aa_diag_rx_fragment(s, channel, flags, wire_len, record_bytes, decoded, 6U);
 #endif
             return -1;
         }
@@ -1443,22 +1456,24 @@ static int secure_read_fragment(Session *s, const I30Link *link, unsigned *chann
             capacity = length;
         if (!read_exact(link, record, (unsigned)capacity)) {
 #if I30_AA_DIAGNOSTICS
-            aa_diag_rx_fragment(s, *channel, *flags, wire_len, record_bytes, decoded, 7U);
+            aa_diag_rx_fragment(s, channel, flags, wire_len, record_bytes, decoded, 7U);
 #endif
             return -1;
         }
+#if I30_AA_DIAGNOSTICS
         record_bytes += (unsigned)capacity;
+#endif
         br_ssl_engine_recvrec_ack(engine, capacity);
         length -= (unsigned)capacity;
         uint8_t *app = br_ssl_engine_recvapp_buf(engine, &capacity);
         if (app) {
-            if (capacity > sizeof(s->wire) - decoded) {
+            if (capacity > limit - decoded) {
 #if I30_AA_DIAGNOSTICS
-                aa_diag_rx_fragment(s, *channel, *flags, wire_len, record_bytes, decoded, 8U);
+                aa_diag_rx_fragment(s, channel, flags, wire_len, record_bytes, decoded, 8U);
 #endif
                 return -1;
             }
-            memcpy(s->wire + decoded, app, capacity);
+            memcpy(output + decoded, app, capacity);
             decoded += capacity;
             br_ssl_engine_recvapp_ack(engine, capacity);
         }
@@ -1467,18 +1482,18 @@ static int secure_read_fragment(Session *s, const I30Link *link, unsigned *chann
     if (error) {
         debug_number(L"i30 CE protected AAP BearSSL error: ", error);
 #if I30_AA_DIAGNOSTICS
-        aa_diag_rx_fragment(s, *channel, *flags, wire_len, record_bytes, decoded, 9U);
+        aa_diag_rx_fragment(s, channel, flags, wire_len, record_bytes, decoded, 9U);
 #endif
         return -1;
     }
     if (!decoded) {
 #if I30_AA_DIAGNOSTICS
-        aa_diag_rx_fragment(s, *channel, *flags, wire_len, record_bytes, decoded, 10U);
+        aa_diag_rx_fragment(s, channel, flags, wire_len, record_bytes, decoded, 10U);
 #endif
         return -1;
     }
 #if I30_AA_DIAGNOSTICS
-    aa_diag_rx_fragment(s, *channel, *flags, wire_len, record_bytes, decoded, 0U);
+    aa_diag_rx_fragment(s, channel, flags, wire_len, record_bytes, decoded, 0U);
 #endif
     return (int)decoded;
 }
@@ -1512,8 +1527,8 @@ static int secure_read(Session *s, const I30Link *link, unsigned *channel, unsig
 #endif
     for (;;) {
         unsigned raw, total;
-        int size = secure_read_fragment(s, link, channel, &raw, &total, poll, poll_context);
-        if (size <= 0)
+        int wire_size = secure_read_header(s, link, channel, &raw, &total, poll, poll_context);
+        if (wire_size <= 0)
             return -1;
         ProtectedMessage *pending = &s->control_rx;
         uint8_t *output = s->control;
@@ -1557,25 +1572,43 @@ static int secure_read(Session *s, const I30Link *link, unsigned *channel, unsig
         }
         int first = (raw & 1U) != 0, last = (raw & 2U) != 0;
         unsigned message_flags = raw & 4U;
+        if (first ? pending->total != 0 : !pending->total || pending->flags != message_flags)
+            return -1;
+        unsigned declared = first ? total : pending->total;
+        if (declared > limit || (declared && pending->used >= declared))
+            return -1;
+        unsigned remaining = (declared ? declared : limit) - pending->used;
+        if (remaining > (unsigned)wire_size)
+            remaining = (unsigned)wire_size;
+        uint8_t *fragment;
+#ifdef I30_NATIVE_VIDEO
+        /* Do not allocate on the strength of an unauthenticated AAP length.
+         * Only stage a first video fragment when the existing buffer cannot hold it. */
+        if (pending == &s->video_rx && first &&
+            (declared ? declared : remaining) > s->video_capacity)
+            fragment = s->wire;
+        else
+#endif
+            fragment = output + pending->used;
+        int size = secure_read_payload(s, link, *channel, raw, (unsigned)wire_size, fragment, remaining);
+        if (size <= 0)
+            return -1;
         if (first) {
-            if (pending->total)
-                return -1;
             pending->total = last ? (unsigned)size : total;
             pending->flags = message_flags;
-        }
-        if (pending->total < 2U || pending->total > limit ||
-            pending->flags != message_flags || (unsigned)size > pending->total - pending->used)
-            return -1;
-#ifdef I30_NATIVE_VIDEO
-        if (pending == &s->video_rx && first) {
-            if (!reserve_video_message(s, pending->total)) {
-                OutputDebugStringW(L"i30 CE video message allocation failed.\r\n");
+            if (pending->total < 2U)
                 return -1;
+#ifdef I30_NATIVE_VIDEO
+            if (fragment == s->wire) {
+                if (!reserve_video_message(s, pending->total)) {
+                    OutputDebugStringW(L"i30 CE video message allocation failed.\r\n");
+                    return -1;
+                }
+                output = s->video_buffer;
+                memcpy(output, fragment, (unsigned)size);
             }
-            output = s->video_buffer;
-        }
 #endif
-        memcpy(output + pending->used, s->wire, (unsigned)size);
+        }
         pending->used += (unsigned)size;
         if (last != (pending->used == pending->total))
             return -1;
