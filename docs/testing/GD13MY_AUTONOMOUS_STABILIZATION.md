@@ -29,6 +29,10 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 
 `tools/run_gd13my_virtual_phone.ps1 -Stress`의 기본 연속 부하는 10,800초다. `-SoakSeconds`로 짧은 회차를 분리하고 `-Cycles`로 재시작 횟수를 지정한다. `-Acceleration directdraw`는 색상 키가 수정된 공급자를 사용한다. 결과 JSON의 `soak_requested_seconds`와 `soak_elapsed_seconds`를 함께 확인한다.
 
+**VERIFIED · 연속 6,900.566초.** 카메라와 DirectDraw를 포함한 당시 에뮬레이터를 한 번 부팅해 가상 USB 여섯 회차를 진행했다. 전송한 영상 26,212개에 모두 ACK를 받았고, 순정 후방 CCDC 픽셀 버퍼 238회 쓰기와 순정 IRQ24 확인 238회를 기록했다. 여섯 회 모두 후진 선점, 후진 중 터치 차단, 해제 뒤 투사 픽셀 복귀를 확인했다. 게스트 시각 기준으로 선점은 57–64 ms, 해제 뒤 투사 픽셀 복귀는 1.66–1.74초였다. 최종 USB 해제 후 순정 메뉴를 열고 수동 AA 재실행의 첫 프레임까지 확인했다. Windows 핸들은 시작 294, 종료 전 284였고 샘플의 private memory는 548.65–575.84 MiB였다. 138개 필드 계측 블록은 모두 완결됐고 D: 하한 중단은 발생하지 않았다.
+
+이 회차는 당시 DirectDraw와 30초 카메라 변경을 포함한다. 이후 LCD 최적화, DMB 및 PCM 캡처는 별도 시험 결과를 참조한다. 전체 10,800초 연속 시험과 실제 스마트폰 시험은 이번 회차 범위에 포함되지 않는다. 보고서와 픽셀은 `build/gd13my-autonomous-stability/directdraw-6900s/`에 보관했다.
+
 ## WinCE VID1 호스트 디코드
 
 **VERIFIED · 가상 WinCE.** 선택형 경로는 .061의 원래 `videodev.dll` 코드 서명과 실행 가능한 페이지 매핑을 확인한다. 두 가상 USB 세션에서 실제 `VID_IOControl` 진입점 `0xd35b9cd0`의 H.264 초기화 두 번과 디코드 40회를 처리했다. Windows D3D11VA가 40프레임을 디코딩했고 호출자가 넘긴 게스트 RAM에 30,720,000바이트의 UYVY를 기록한 뒤 성공을 반환했다. 두 슬롯을 해제했다. 영상 ACK는 22/22와 18/18이었고 최종 LCD 세 지점이 녹색으로 갱신됐다. 가상 후진 선점 뒤 투사와 순정 화면이 돌아왔다. 이 에뮬레이터는 VID 요청을 동기로 완료한다. 실제 C64x+, 물리 EDMA, 캐시 일관성 및 DMB 튜너는 별도 검증 범위다.

@@ -4,7 +4,7 @@ COM4 기동 뒤 순정 Bluetooth 앱의 완료 이벤트, DMB 튜너와 SPI 데�
 
 수정 DirectDraw 공급자의 실폰 WinUSB 출력, Trimble의 순정 GPS fix 조건, AA와 순정 안내의 실폰 동시 출력과 순정 버튼음·라디오·미디어를 검증한다. 순정 안내 WAV는 PC에서 확인했다. [이번 계측](testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)
 
-2026-12-09 PC의 기존 뷰어를 닫은 뒤, 준비한 3시간 WinCE 가상폰 시험에서 여섯 세션의 표시·터치·오디오 자원 반환을 확인한다. [실행과 중지 조건](testing/GD13MY_FINAL_STABILITY.md#2026-12-09-무인-스트레스-준비)
+DirectDraw 6,900.566초의 USB 여섯 세션과 종료·재실행을 확인했다. 최신 하드웨어 변경을 포함한 10,800초 연속 시험이 남아 있다. [검증 기록](testing/GD13MY_AUTONOMOUS_STABILIZATION.md#통합-시험-실행) · [실행과 중지 조건](testing/GD13MY_FINAL_STABILITY.md#2026-12-09-무인-스트레스-준비)
 
 순정 영상 후속은 승인된 관측 환경에서 실제 카메라 신호와 수신 가능한 DMB 서비스를 확보한 뒤 입력–표시 지연, 갱신 누락 및 선점·복귀를 계측한다. 실제 버튼의 MICOM 접점·해제와 AA 동시 사용도 하드웨어 검증 항목이다. [가상 시험 기준값](testing/GD13MY_NATIVE_VIDEO_INPUT_OBSERVATION.md)
 
