@@ -6,6 +6,8 @@
 
 ## 먼저 읽을 문서
 
+- [GD13MY .061 배포 후보와 독립 복구](testing/GD13MY_DEPLOYMENT_RECOVERY_AND_VID1.md)
+
 - [GD13MY AA 재연결과 오디오 안정화](testing/GD13MY_SECOND_SESSION_AUDIO.md)
 
 - [GD13MY Windows 뷰어 입력·오디오 회귀](testing/GD13MY_VIEWER_USABILITY_REGRESSION.md)

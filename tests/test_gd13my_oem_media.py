@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from view_gd13my import DISK_START_LBA, NAVIGATION_MENU_ACK, WindowedRun
 
 if find_spec('pyfatfs') is not None:
+    from stage_gd13my_media import inventory, verify_copy
     from verify_gd13my_oem_media import (OemMediaRun, installer_stage_passed, read_partition_journal,
                                         read_recovery_journal, read_update_journal)
 else:
@@ -19,6 +20,21 @@ else:
 
 @unittest.skipIf(OemMediaRun is None, 'Requires the OEM bench PyFatFS dependency')
 class OemMediaRunTests(unittest.TestCase):
+    def test_staged_media_readback_rejects_changed_bytes_and_extra_files(self):
+        with TemporaryDirectory() as folder:
+            usb = Path(folder)
+            stock = usb / 'install.exe'
+            stock.write_bytes(b'stock')
+            expected = inventory(usb)
+            self.assertEqual(verify_copy(usb, expected), 1)
+            stock.write_bytes(b'error')
+            with self.assertRaisesRegex(ValueError, 'install.exe'):
+                verify_copy(usb, expected)
+            stock.write_bytes(b'stock')
+            (usb / 'extra.bin').write_bytes(b'extra')
+            with self.assertRaisesRegex(ValueError, 'extra.bin'):
+                verify_copy(usb, expected)
+
     def test_completion_branch_does_not_hide_failed_marker_removal(self):
         report = {'stop': 'guest_stopped', 'media': {'write_outcomes': {'started': 10, 'completed': 10}},
                   'native_installer': {
@@ -108,6 +124,30 @@ class OemMediaRunTests(unittest.TestCase):
                     path.write_bytes(pack('<I', lba) + data)
                     with self.assertRaises(ValueError):
                         read_update_journal(path, partitions)
+
+    def test_stock_relocation_is_limited_to_the_new_diska(self):
+        original = bytearray(512)
+        original[510:] = b'\x55\xaa'
+        original[450] = 0x0c
+        pack_into('<II', original, 454, 2048, 524288)
+        pack_into('<II', original, 470, 526336, 20)
+        relocated = bytearray(original)
+        relocated[450] = 6
+        pack_into('<II', relocated, 454, 1, 524287)
+        boot = pack('<I', DISK_START_LBA + 1) + bytes(512)
+        mbr = pack('<I', DISK_START_LBA)
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'stock-relocation.bin'
+            path.write_bytes(mbr + relocated + boot)
+            self.assertEqual(len(read_recovery_journal(path, original, 526356)), 2)
+            path.write_bytes(mbr + relocated + boot + pack('<I', DISK_START_LBA + 524288) + bytes(512))
+            with self.assertRaisesRegex(ValueError, 'outside DiskA'):
+                read_recovery_journal(path, original, 526356)
+            pack_into('<I', original, 470, 2000)
+            pack_into('<I', relocated, 470, 2000)
+            path.write_bytes(mbr + relocated + boot)
+            with self.assertRaisesRegex(ValueError, 'overlaps'):
+                read_recovery_journal(path, original, 526356)
 
     def test_menu_event_without_menu_pixels_does_not_finish(self):
         run = OemMediaRun.__new__(OemMediaRun)

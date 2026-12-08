@@ -1,5 +1,7 @@
 # GD13MY Android Auto 에이전트 인계
 
+.061 배포용 APP 125개에서 `i30usb.dll`만 갱신했다. VID1 표시 단계에서 실패하면 H.264 기록을 소프트웨어 디코더에 전달하고, 핸들을 반환하지 못한 세션은 새 VID1 접근을 차단한다. OEM 설치 USB 44개와 순정 TFAT16 복구 USB 57개의 파일 읽기 검사를 마쳤다. 중단된 가상 DiskA에서 순정 비상 설치를 완료해 두 FAT와 공식 APP 119개를 확인했다. 실기 설치는 **HOLD**다. [배포 매체, 독립 복구와 VID1 검증](docs/testing/GD13MY_DEPLOYMENT_RECOVERY_AND_VID1.md)
+
 두 번째 AA 세션의 오디오 실패는 후방카메라 선점이 가상폰의 PCM 재시작 시험을 중단하면서 발생했다. PCM과 STOP을 확인한 뒤 화면 소유권을 바꾸고, 재연결과 수동 재실행의 개별 시험음을 호스트 WAV로 검증한다. PC 뷰어에 DMA 취소 시 포트별 큐 초기화와 명시적인 가상 버튼음을 적용했다. [재연결과 오디오 안정화](docs/testing/GD13MY_SECOND_SESSION_AUDIO.md) · 실기 설치 **HOLD**
 
 Windows 뷰어의 순정 오디오 상태 응답 `D0 59`를 .061 V850 기본값과 필드 순서에 맞췄다. 기본 `00` 음소거 응답을 `01`로 바로잡고, 순정 미디어와 PC 출력을 독립 제어한다. AV를 먼저 연 뒤 순정 지도에 들어가도 F2 및 후방 제어를 활성화한다. 가상폰 WaveOut 캡처에서 400 Hz 비무음 PCM과 D3D11VA 54/54프레임, 두 후방 선점·복귀, VID1 오류 0건을 확인했다. 두 번째 오디오 재시작은 시험 판정을 통과하지 못했다. [이번 조작·회귀 기록](docs/testing/GD13MY_VIEWER_USABILITY_REGRESSION.md) · 실기 설치 **HOLD**

@@ -132,15 +132,17 @@ class OemMediaRun(WindowedRun):
         elif len(command) == 3 and command[0] == 'source' and command[2] in ('down', 'up'):
             sent = self.micom.panel_source(command[1], command[2] == 'down')
             record['micom_payloads'] = [payload.hex(' ') for payload in sent]
-        elif len(command) == 3 and command[0] in ('tap', 'hold'):
+        elif len(command) == 3 and command[0] in ('tap', 'hold', 'doubletap'):
             x, y = map(int, command[1:])
             if not (0 <= x < 800 and 0 <= y < 480):
                 raise ValueError('Tap is outside the 800x480 virtual LCD')
-            for _ in range(34 if command[0] == 'hold' else 12):
-                self.pointer.put((x, y, True))
-            self.pointer.put((x, y, False))
+            duration = {'doubletap': 6, 'tap': 12, 'hold': 34}[command[0]]
+            for _ in range(2 if command[0] == 'doubletap' else 1):
+                for _ in range(duration):
+                    self.pointer.put((x, y, True))
+                self.pointer.put((x, y, False))
         else:
-            raise ValueError('Expected menu, stop, display MODE, source NAME down|up, tap X Y or hold X Y')
+            raise ValueError('Expected menu, stop, display MODE, source NAME down|up, tap/hold/doubletap X Y')
         self.ui_commands.append(record)
 
     def poll_devices(self, cpu):
@@ -342,11 +344,22 @@ def iter_recovery_journal(path, mbr, media_sectors):
     if first != DISK_START_LBA or recovered[:446] != mbr[:446] or recovered[462:] != mbr[462:]:
         raise ValueError('The recovery journal must preserve the rest of the MBR')
     new_start, new_count = unpack_from('<II', recovered, 454)
-    if not (start <= new_start <= new_start + new_count - 1 < start + count):
+    # The stock installer can consume the empty leading gap of the original
+    # 256 MiB PC DiskA layout. Allow only the observed .061 TFAT16 relocation.
+    relocated = (mbr[450], start, count, recovered[450], new_start, new_count) == (
+        0x0c, 2048, 524288, 0x06, 1, 524287)
+    if relocated:
+        lower, upper = DISK_START_LBA + new_start, DISK_START_LBA + new_start + new_count - 1
+        if any(item['index'] != 0 and item['lba'][0] <= upper
+               for item in disk_partition_ranges(mbr)):
+            raise ValueError('Recovered DiskA overlaps another original partition')
+    elif start <= new_start <= new_start + new_count - 1 < start + count:
+        lower, upper = DISK_START_LBA + start, DISK_START_LBA + start + count - 1
+    else:
         raise ValueError('Recovered DiskA is outside the original partition')
     yield first, recovered
     for sector, data in entries:
-        if sector < DISK_START_LBA + start:
+        if not lower <= sector <= upper:
             raise ValueError('The recovery journal contains a write outside DiskA')
         yield sector, data
 
@@ -404,7 +417,7 @@ def main():
     parser.add_argument('--calibrate', action='store_true', help='Replay stock touchscreen calibration through virtual input')
     panel_arg = parser.add_mutually_exclusive_group()
     panel_arg.add_argument('--ui-control', type=Path,
-                           help='Replay menu, display MODE, source NAME down|up, tap X Y or hold X Y with live LCD captures')
+                           help='Replay menu, display MODE, source NAME down|up or tap/hold/doubletap X Y')
     panel_arg.add_argument('--ui-replay', type=Path, help='Replay panel commands at guest ticks from a previous OEM report')
     parser.add_argument('--stop-after', choices=('prepared', 'app-started', 'applied'),
                         help='Save the RAM journal after the selected native installer checkpoint')
@@ -448,8 +461,8 @@ def main():
         parser.error('--without-usb requires a stock calibrated cold boot with the stock GLES model')
     if args.disk is None and (not args.stock_launcher or args.trace_ucomh):
         parser.error('--disk is required without a full-media stock boot or with compact DiskA tracing')
-    if args.recovery_journal and (not (args.stock_launcher and args.calibrate) or args.disk or args.settings_journal):
-        parser.error('--recovery-journal requires a calibrated stock boot from the full recovery source image')
+    if args.recovery_journal and (not (args.stock_launcher and args.calibrate) or args.settings_journal):
+        parser.error('--recovery-journal requires a calibrated stock boot with the original recovery backing')
     if args.recovery_journal and args.without_usb and (args.ui_control or args.ui_replay):
         parser.error('The recovery cold boot automatically verifies the stock menu')
     if args.update_journal and (not args.recovery_journal or args.virtual_recovery_input):
@@ -614,7 +627,8 @@ def main():
                           writable_lbas=writes,
                           settings_seed_sectors=0 if args.recovery_journal else len(card.initial_sectors),
                           recovery_seed_sectors=recovery_seed_count,
-                          stock_launcher=args.stock_launcher, probe_with_stock_handler=args.probe_with_stock_handler,
+                          stock_launcher=args.stock_launcher, compact_diska=args.disk is not None,
+                          probe_with_stock_handler=args.probe_with_stock_handler,
                           overlay_lba_ranges=sector_ranges(card.overlay),
                           internal_partitions=partitions)
     if args.stop_after:

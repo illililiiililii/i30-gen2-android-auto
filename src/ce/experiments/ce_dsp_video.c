@@ -96,11 +96,17 @@ static void stop(I30DspVideo *video)
             video->quarantined = 1;
             return;
         }
-        CloseHandle(video->device);
+        if (!CloseHandle(video->device)) {
+            video->quarantined = 1;
+            return;
+        }
         video->device = 0;
     }
     if (video->claim) {
-        CloseHandle(video->claim);
+        if (!CloseHandle(video->claim)) {
+            video->quarantined = 1;
+            return;
+        }
         video->claim = 0;
     }
 }
@@ -425,6 +431,13 @@ int i30_dsp_video_push(I30DspVideo *video, uint8_t *bytes, unsigned size, void *
 #endif
         return fallback(video, context, software, bytes, size, I30_DSP_DECODE_FAILED);
     }
+    /* A successful decode can still fail in the presenter, for example
+     * allocating its packed-to-planar fallback. Replay up to this packet and
+     * let the software path try it once. A hidden surface returns zero. */
+    const int painted = present ? present(context, &video->geometry,
+                                         (const uint8_t *)(uintptr_t)video->output.va) : 0;
+    if (painted < 0)
+        return fallback(video, context, software, bytes, size, I30_DSP_PRESENT_FAILED);
     if (can_restart) {
         if (restart_size) {
             memcpy(video->history, video->sps, video->sps_size);
@@ -435,5 +448,5 @@ int i30_dsp_video_push(I30DspVideo *video, uint8_t *bytes, unsigned size, void *
     memcpy(video->history + video->history_size, bytes, size);
     video->history_size += size;
     video->pending_offset = video->history_size;
-    return present ? present(context, &video->geometry, (const uint8_t *)(uintptr_t)video->output.va) : 0;
+    return painted;
 }

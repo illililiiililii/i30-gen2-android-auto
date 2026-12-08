@@ -1,6 +1,7 @@
 """Verify both FAT views of stock APP restored by a PC TFAT16 recovery run."""
 
 import argparse
+from contextlib import nullcontext
 from io import BytesIO
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ from struct import unpack_from
 from pyfatfs.PyFatFS import PyFatBytesIOFS
 
 from build_gd13my_app_archive import ARCHIVE_NAMES, stock_members
-from verify_gd13my_oem_media import (DISK_START_LBA, disk_partition_ranges, installer_stage_passed,
+from verify_gd13my_oem_media import (AppPartitionOverlay, DISK_START_LBA, disk_partition_ranges, installer_stage_passed,
                                      iter_recovery_journal, read_recovery_journal, read_update_journal)
 
 
@@ -46,6 +47,7 @@ def audit_geometry(source, journals):
             raise ValueError('The journal has invalid DiskA allocation geometry')
         clusters, tail = divmod(count - overhead, cluster)
         label_offset = 54 if fat16_sectors else 82
+        label = boot[label_offset:label_offset + 8].decode('ascii').strip()
         stages.append({'journal': path.name, 'old_start': old_start, 'start': start,
                        'old_sectors': old_count, 'sectors': count, 'bpb_sectors': total,
                        'partition_bytes_lost': (old_count - count) * 512, 'journal_sectors': sectors,
@@ -53,15 +55,18 @@ def audit_geometry(source, journals):
                        'sectors_per_cluster': cluster, 'fat_copies': fats,
                        'data_clusters': clusters, 'data_capacity_bytes': clusters * cluster * 512,
                        'unclustered_tail_sectors': tail,
-                       'bpb_label': boot[label_offset:label_offset + 8].decode('ascii').strip()})
+                       'bpb_label': label})
+        if label == 'TFAT16' and start == old_start and count == old_count - 1:
+            stages[-1]['recoveries_to_first_cluster_loss_if_geometry_unchanged'] = tail + 1
     return {'audit_scope': 'partition geometry', 'stages': stages,
             'total_partition_bytes_lost': sum(item['partition_bytes_lost'] for item in stages)}
 
 
-def audit(source, journal_path, stock, updates=()):
+def audit(source, journal_path, stock, updates=(), disk=None):
     expected = {key.casefold(): value for key, value in stock_members(*(
         (stock / name).read_bytes() for name in ARCHIVE_NAMES)).items()}
-    with source.open('rb') as stream:
+    app_source = disk.open('rb') if disk else nullcontext()
+    with source.open('rb') as stream, app_source as app:
         source_mbr = stream.read(512)
         records = read_recovery_journal(journal_path, source_mbr, source.stat().st_size // 512)
         recovered = records.pop(DISK_START_LBA)
@@ -69,8 +74,9 @@ def audit(source, journal_path, stock, updates=()):
         for update in updates:
             records.update(read_update_journal(update, partitions))
         start, count = unpack_from('<II', recovered, 454)
-        stream.seek(start * 512)
-        volume = bytearray(stream.read(count * 512))
+        backing = AppPartitionOverlay(stream, app) if app is not None else stream
+        backing.seek(start * 512)
+        volume = bytearray(backing.read(count * 512))
     for lba, data in records.items():
         offset = (lba - DISK_START_LBA - start) * 512
         if 0 <= offset < len(volume):
@@ -119,6 +125,7 @@ def main():
     parser.add_argument('journal', type=Path)
     parser.add_argument('report', type=Path, nargs='?', help='OEM bench JSON from the same recovery run')
     parser.add_argument('--stock', type=Path, help='Official GD13MY APP directory')
+    parser.add_argument('--disk', type=Path, help='Same compact DiskA overlay used in the recovery run')
     parser.add_argument('--geometry-only', action='store_true', help='Audit MBR and BPB without reading APP contents')
     parser.add_argument('--next-recovery', type=Path, action='append', default=[],
                         help='Additional emergency journals in the order they were applied')
@@ -126,7 +133,7 @@ def main():
                         help='Replay later normal-update journals in order and give the final apply report')
     args = parser.parse_args()
     if args.geometry_only:
-        if args.report or args.stock or args.update_journal:
+        if args.report or args.stock or args.update_journal or args.disk:
             parser.error('--geometry-only accepts recovery journals only')
         print(json.dumps(audit_geometry(args.media, (args.journal, *args.next_recovery)), indent=2))
         return
@@ -146,7 +153,9 @@ def main():
     for partition in report['internal_partitions']:
         if partition['index'] != 0 and partition['overlay_sectors']:
             raise ValueError('The recovery journal changed a non-APP partition')
-    result = audit(args.media, args.journal, args.stock, args.update_journal)
+    if 'compact_diska' in report and report['compact_diska'] != bool(args.disk):
+        raise ValueError('Supply the original compact DiskA precisely when the recovery report used one')
+    result = audit(args.media, args.journal, args.stock, args.update_journal, args.disk)
     if not args.update_journal and result['journal_sectors'] != 1 + next(
             item['overlay_sectors'] for item in report['internal_partitions'] if item['index'] == 0):
         raise ValueError('Expected only the recorded original DiskA changes and the MBR record')

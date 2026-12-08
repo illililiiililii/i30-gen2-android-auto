@@ -1,5 +1,7 @@
 # 다음 작업
 
+배포 우선순위는 같은 제품의 승인된 순정 UI 독립 셸 접근, 복구 매체 검증, USB 없는 순정 메뉴 콜드 부팅이다. 확인 후 VID1 DMA·캐시·DPB, 후방카메라 선점·복귀와 800×480 30 FPS 목표를 실기에서 측정한다. 관련 없는 가상 하드웨어 작업은 보류한다. [현재 배포 게이트](testing/GD13MY_DEPLOYMENT_RECOVERY_AND_VID1.md)
+
 실폰이 연결된 환경에서 USB 재연결 뒤 PCM과 순정 안내의 동시 발생을 검증한다. 순정 외부 DSP의 실제 버튼음 파형은 확보 대기다. [가상폰과 PCM 시험 범위](testing/GD13MY_SECOND_SESSION_AUDIO.md)
 
 순정 외부 오디오 DSP에서 버튼음·경고음의 파형을 확보하고, 실제 스마트폰의 USB 음악과 순정 안내 동시 출력을 확인한다. 순정 Bluetooth 페어링, GPS 위치 fix, DMB 전체 WinCE 채널은 실험 상태다. [최신 회귀 증거](testing/GD13MY_VIEWER_USABILITY_REGRESSION.md)

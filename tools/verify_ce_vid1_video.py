@@ -63,6 +63,9 @@ class Vid1(Machine):
 
     def HeapAlloc(self, heap, flags, size, *_):
         assert heap == HEAP and not flags and size <= 4 * 1024 * 1024
+        if self.mode == 'present-alloc-fails' and self.decodes == 2 and size == self.width * self.height * 3 // 2:
+            self.mode = 'after-present-alloc-fails'
+            return 0
         if size in (65536, 131072, 262144, 2097152):
             self.history_requests.append(size)
             if self.mode == 'history-grow-fails' and size == 131072:
@@ -119,9 +122,13 @@ class Vid1(Machine):
     def CloseHandle(self, handle, *_):
         if handle == DEVICE:
             assert self.device_open
+            if self.mode == 'device-close-fails':
+                return 0
             self.device_open = False
         elif handle == CLAIM:
             assert self.claim_open
+            if self.mode == 'claim-close-fails':
+                return 0
             self.claim_open = False
         else:
             assert handle == 0x44 and self.claim_open
@@ -185,7 +192,7 @@ class Vid1(Machine):
         assert unpack('<6I', self.cpu.mem_read(geometry, 24)) == (
             self.width, self.height, 0, 0, self.width, self.height)
         assert bytes(self.cpu.mem_read(data, 4)) == b'\x80\x51\x80\x52'
-        if self.mode != 'gdi-output':
+        if self.mode != 'gdi-output' and not (self.mode == 'present-alloc-fails' and self.decodes == 2):
             self.hardware_frames += 1
             return 1
         return 0
@@ -244,7 +251,7 @@ def verify(build, mode, width, height):
 
     commands = [entry for entry in test.events if isinstance(entry, int)]
     normal = [ALLOC, ALLOC, INIT, DECODE, DECODE, DECODE, CLEANUP, DEINIT, FREE, FREE]
-    if mode in ('normal', 'split-headers', 'gdi-output'):
+    if mode in ('normal', 'split-headers', 'gdi-output', 'device-close-fails', 'claim-close-fails'):
         assert commands == normal
         assert (test.hardware_frames, test.software_frames) == (3, 0)
     elif mode == 'large-history':
@@ -254,6 +261,9 @@ def verify(build, mode, width, height):
         assert commands == normal[:4] + normal[-4:]
         assert (test.hardware_frames, test.software_frames) == (1, 2)
         assert test.history_requests[:2] == [65536, 131072]
+    elif mode == 'present-alloc-fails':
+        assert commands == normal[:5] + normal[-4:]
+        assert (test.hardware_frames, test.software_frames) == (1, 2)
     elif mode in ('no-device', 'software-selected', 'neon-unavailable'):
         assert not commands and (test.hardware_frames, test.software_frames) == (0, 3)
         assert test.neon_queries == int(mode == 'neon-unavailable')
@@ -272,15 +282,18 @@ def verify(build, mode, width, height):
     elif mode == 'cleanup-fails':
         assert commands == normal[:7] and test.hardware_frames == 3
 
-    quarantined = mode in ('bad-slot', 'second-decode-fails', 'second-status-fails',
-                           'restart-idr-then-fail', 'cleanup-fails')
-    assert (test.claim_open, test.device_open, bool(test.buffers)) == (quarantined,) * 3
-    if quarantined:
+    retained_dma = mode in ('bad-slot', 'second-decode-fails', 'second-status-fails',
+                            'restart-idr-then-fail', 'cleanup-fails')
+    retained_device = retained_dma or mode == 'device-close-fails'
+    retained_claim = retained_device or mode == 'claim-close-fails'
+    retained = retained_claim, retained_device, retained_dma
+    assert (test.claim_open, test.device_open, bool(test.buffers)) == retained
+    if retained_claim:
         retry = test.open_decoder()
         assert test.send(retry, packets[0]) == 1
         test.call('i30_video_close', retry)
         assert [entry for entry in test.events if isinstance(entry, int)] == commands
-        assert test.claim_open and test.device_open and test.buffers and not test.allocations
+        assert (test.claim_open, test.device_open, bool(test.buffers)) == retained and not test.allocations
     print(f'{width}x{height} {mode}: {len(commands)} VID1 calls, frame and ownership checks passed')
 
 
@@ -321,8 +334,10 @@ if __name__ == '__main__':
     args = parser.parse_args()
     for dims in ((320, 240), (480, 272), (640, 352), (800, 480)):
         verify(args.build, 'normal', *dims)
-    for case in ('split-headers', 'gdi-output', 'no-device', 'second-alloc-fails', 'short-input', 'short-output', 'bad-slot',
-                 'second-decode-fails', 'second-status-fails', 'restart-idr-then-fail', 'cleanup-fails', 'large-history', 'history-grow-fails'):
+    for case in ('split-headers', 'gdi-output', 'present-alloc-fails', 'no-device',
+                 'second-alloc-fails', 'short-input', 'short-output', 'bad-slot',
+                 'second-decode-fails', 'second-status-fails', 'restart-idr-then-fail', 'cleanup-fails',
+                 'device-close-fails', 'claim-close-fails', 'large-history', 'history-grow-fails'):
         verify(args.build, case, 320, 240)
     runtime = json.loads((args.build / 'abi.json').read_bytes())['i30usb.dll']['video_function_rvas']
     if 'i30_video_open_selected' in runtime:

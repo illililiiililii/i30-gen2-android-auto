@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+`build/gd13my-deployment-hold-818d/`에 일반 OEM 설치 패키지와 ARM 검사 결과를 보관했다. 독립 TFAT16 USB의 로컬 위치, 파일별 읽기 검사, 실기 서비스 진입점과 VID1의 남은 검증은 [배포 후보와 독립 복구](testing/GD13MY_DEPLOYMENT_RECOVERY_AND_VID1.md)에서 재개한다.
+
 두 번째 USB 세션의 오디오 회귀 재현과 WAV는 `build/gd13my-autonomous-stability/second-aa-session/`에 보관했다. 가상폰 시험기의 후방 타이밍, 포트별 큐 초기화, 효과음 경계는 [AA 재연결과 오디오 안정화](testing/GD13MY_SECOND_SESSION_AUDIO.md)에 기록했다.
 
 MICOM 음소거와 AV 우선 진입 회귀는 `tools/gd13my_mmio.py`, `tools/gd13my_guest_audio.py`, `tools/view_gd13my.py`에서 재개한다. PC 전용 VID1 오버레이의 정리 경계와 실제 Windows 조작 기록도 함께 보관했다. [조작과 회귀 기록](testing/GD13MY_VIEWER_USABILITY_REGRESSION.md)

@@ -95,16 +95,20 @@ def inventory(fs):
     return files
 
 
-def shell_probe_usb(source, compiler, work):
+def usb_partition_offset(source):
     source.seek(0)
     mbr = source.read(512)
     if len(mbr) != 512 or mbr[510:] != b'\x55\xaa':
         raise ValueError('Expected the partitioned OEM rescue USB image')
     start, count = unpack_from('<II', mbr, 454)
-    fixture = UsbFixture(source)
-    if not (0 < start < start + count <= fixture.size // 512):
+    if not (0 < start < start + count <= fstat(source.fileno()).st_size // 512):
         raise ValueError('Expected the partitioned OEM rescue USB image')
-    offset = start * 512
+    return start * 512
+
+
+def shell_probe_usb(source, compiler, work):
+    offset = usb_partition_offset(source)
+    fixture = UsbFixture(source)
     with PyFatBytesIOFS(UsbFixture(source), offset=offset) as fs:
         original = inventory(fs)
     mismatched = [path for path, digest in STOCK_FILES.items() if original.get(path) != digest]
