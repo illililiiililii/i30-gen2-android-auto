@@ -264,8 +264,9 @@ class GuestAudioOutput:
         local_gain = 0.0 if self.settings.muted else self.settings.volume
         available = 0
         finished = []
+        media_active = False
         with self.lock:
-            guide_active = local_gain and any(
+            guide_active = bool(local_gain) and any(
                 stream.device == GUIDANCE_DEVICE and not stream.paused and any(stream.queue[:size])
                 for stream in self.streams.values())
             for handle, stream in self.streams.items():
@@ -274,6 +275,8 @@ class GuestAudioOutput:
                     del stream.queue[:size]
                     available = max(available, len(chunk))
                     if local_gain:
+                        if not media_active and stream.device != GUIDANCE_DEVICE and any(chunk):
+                            media_active = True
                         device = self.device_volume.get(stream.device, 0xffffffff)
                         gain = local_gain * GUIDANCE_DUCK if guide_active and stream.device != GUIDANCE_DEVICE else local_gain
                         left = gain * (stream.volume & 0xffff) * (device & 0xffff) / (65535 ** 2)
@@ -290,15 +293,25 @@ class GuestAudioOutput:
                 self.stats['partial_blocks'] += 1
             if any(block):
                 self.stats['audible_blocks'] += 1
+            if guide_active:
+                self.stats['guidance_blocks'] += 1
+            if media_active:
+                self.stats['media_blocks'] += 1
+            if guide_active and media_active:
+                self.stats['guidance_and_media_blocks'] += 1
         return pcm_bytes(max(-32768, min(32767, value)) for value in block)
 
-    def report(self):
-        if self.report_path is None:
-            return
+    def snapshot(self):
         with self.lock:
             report = {'source': self.source, 'formats': dict(self.formats), **self.stats}
         if self.dma is not None:
             report.update(dma_half_frames=self.dma.playback_halves, dma_completed_frames=self.dma.playback_transfers)
+        return report
+
+    def report(self):
+        if self.report_path is None:
+            return
+        report = self.snapshot()
         staging = self.report_path.with_suffix('.tmp')
         try:
             staging.write_text(json.dumps(report, indent=2), encoding='utf-8')

@@ -4,6 +4,7 @@ import argparse
 from fractions import Fraction
 from io import BytesIO
 import json
+from math import sin, tau
 from pathlib import Path
 from queue import SimpleQueue
 import re
@@ -38,6 +39,7 @@ from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessag
 
 sys.path.insert(0, str(kernel.ROOT / 'src'))
 from i30_receiver import schema
+from i30_receiver.audio import MUSIC, pcm_bytes
 from i30_receiver.mock import test_identity
 from i30_receiver.protocol import INPUT, INPUT_CHANNEL, input_code
 from i30_receiver.tls import TlsRecords
@@ -432,7 +434,7 @@ class GearheadStartupPhone(StreamingPhone):
     OPEN, OPENED, SETUP, CONFIG = 7, 8, 0x8000, 0x8003
     SETUP_READY = bytes((8, 2, 16, 1, 26, 1, 0))
 
-    def __init__(self, context, frames, fps, startup, av_mode, audio_route=None):
+    def __init__(self, context, frames, fps, startup, av_mode, audio_route=None, pcm_payload=None):
         super().__init__(context, frames, fps)
         self.startup, self.av_mode = startup, av_mode
         self.audio_route = audio_route
@@ -450,6 +452,7 @@ class GearheadStartupPhone(StreamingPhone):
         self.mic_status = None
         self.mic_closed = False
         self.mic_bytes = 0
+        self.pcm_payload = bytes(8 + MUSIC.block_bytes()) if pcm_payload is None else pcm_payload
 
     def open_next(self):
         channel = next(self.opens, None)
@@ -549,7 +552,7 @@ class GearheadStartupPhone(StreamingPhone):
                 self.playback_ack = True
                 self.send(0x8002, channel=self.AUDIO)
                 self.send(0x8001, b'\x08\x25\x10\x00', channel=self.AUDIO)
-                self.send(0, bytes(8 + 3840), channel=self.AUDIO, fragment_size=1216)
+                self.send(0, self.pcm_payload, channel=self.AUDIO, fragment_size=1216)
             else:
                 assert data == b'\x08\x25\x10\x01'
                 self.playback_restart_ack = True
@@ -575,7 +578,7 @@ class GearheadStartupPhone(StreamingPhone):
         if self.acks == 1:
             if self.av_mode in ('playback', 'both'):
                 self.send(0x8001, b'\x08\x24\x10\x00', channel=self.AUDIO)
-                self.send(0, bytes(8 + 3840), channel=self.AUDIO, fragment_size=1216)
+                self.send(0, self.pcm_payload, channel=self.AUDIO, fragment_size=1216)
             if self.av_mode in ('microphone', 'both'):
                 self.send(self.SETUP, b'\x08\x01', channel=self.MIC)
 
@@ -1074,7 +1077,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         old = self.phone_port
         if isinstance(old, GearheadStartupPhone):
             route = old.audio_route
-            phone = GearheadStartupPhone(old.context, 12, old.fps, old.startup, old.av_mode, route)
+            phone = GearheadStartupPhone(old.context, 12, old.fps, old.startup, old.av_mode, route, old.pcm_payload)
         else:
             phone = StreamingPhone(old.context, min(old.frames, 4), old.fps)
         phone.ui_config_experiment = old.ui_config_experiment
@@ -1488,8 +1491,13 @@ def verify(args):
                              sha256(cert_der).hexdigest().encode('ascii') + b'\r\n')
         with progress_path.open('a', encoding='utf-8') as log:
             print(json.dumps({'stage': 'virtual-phone-image-ready', 'host_monotonic': monotonic()}), file=log)
+        pcm_payload = None
+        if args.capture_guest_pcm:
+            tone = (round(4000 * sin(tau * 400 * frame / MUSIC.rate))
+                    for frame in range(MUSIC.block_bytes() // MUSIC.frame_bytes))
+            pcm_payload = bytes(8) + pcm_bytes(sample for value in tone for sample in (value, -value))
         phone = (GearheadStartupPhone(ctx, args.stream_frames, args.fps, args.gearhead_startup,
-                                      args.gearhead_av, args.audio_route)
+                                      args.gearhead_av, args.audio_route, pcm_payload)
                  if args.gearhead_startup else StreamingPhone(ctx, args.stream_frames, args.fps) if args.stream_frames else
                  VirtualPhone(ctx, test_picture(frame=image), close_after_frame=not native_navigation,
                               interleave_control=args.interleave_control,
@@ -1547,10 +1555,23 @@ def verify(args):
                     run.auto_projection = True
             renderer = GuestGL(run, native_navigation) if native_navigation else None
             run.stock_renderer = renderer
+            pcm = None
             started = monotonic()
             try:
+                if args.capture_guest_pcm:
+                    from gd13my_guest_audio import GuestAudioOutput, GuestAudioSettings, GuestWaveTap, PcmCapture
+
+                    audio_settings = GuestAudioSettings(volume=0.25, source=args.capture_guest_pcm, capture_only=True)
+                    pcm = GuestAudioOutput(PcmCapture(output.with_suffix('.guest-pcm.wav')), audio_settings)
+                    if audio_settings.source == 'dma':
+                        pcm.bind_mcbsp(run.dma, GUEST_TICKS_PER_SECOND)
+                    else:
+                        GuestWaveTap(run, pcm)
+                    pcm.start()
                 report = run.run_window(args.seconds)
             finally:
+                if pcm is not None:
+                    pcm.close()
                 if run.guest_vid1 is not None:
                     run.guest_vid1.close()
                 if renderer is not None:
@@ -1563,6 +1584,8 @@ def verify(args):
                       'usb_clock_mhz': args.usb_clock_mhz,
                       'settings_seeded_sectors': len(settings),
                       'transfers': phone.transfers, 'wall_seconds': round(monotonic() - started, 3)}
+            if pcm is not None:
+                status['guest_pcm'] = pcm.snapshot()
             ui_phone = getattr(run, 'phone_port', phone)
             if candidate:
                 status['ce_candidate_sha256'] = {name: sha256(data).hexdigest() for name, data in candidate.items()}
@@ -1681,6 +1704,8 @@ def verify(args):
     if status.get('projection_startup_error') or status.get('disk_reserve_reached'):
         return False
     if args.vid1_host_backend and not status['guest_vid1']['calls'].get('decoded'):
+        return False
+    if args.capture_guest_pcm and not status['guest_pcm'].get('media_blocks'):
         return False
     if args.client_identity and not args.startup_fault and not status['selected_client_verified']:
         return False
@@ -1811,6 +1836,8 @@ def main():
                         help='Replay the stock handset handshake, then send or wait for video focus')
     parser.add_argument('--gearhead-av', choices=('inactive', 'playback', 'microphone', 'both'), default='inactive',
                         help='Exercise WaveOut or WaveIn after the replayed startup')
+    parser.add_argument('--capture-guest-pcm', choices=('wave', 'dma'),
+                        help='Require nonzero virtual-phone PCM in a bounded host WAV and skip microphone exercise')
     parser.add_argument('--audio-route', choices=('stock-bt', 'stock-bt-compat', 'aa-usb'),
                         help='Set the DiskA3 preference and require the corresponding Gearhead discovery channels')
     parser.add_argument('--fps', type=int, choices=(15, 24, 30), default=15)
@@ -1883,6 +1910,8 @@ def main():
         parser.error('--acceleration requires --field-log to verify the runtime selection')
     if args.gearhead_av != 'inactive' and not args.gearhead_startup:
         parser.error('--gearhead-av requires --gearhead-startup')
+    if args.capture_guest_pcm and (args.gearhead_av != 'playback' or not args.gearhead_startup):
+        parser.error('--capture-guest-pcm requires --gearhead-av playback and Gearhead startup')
     if args.audio_route and not args.gearhead_startup:
         parser.error('--audio-route requires --gearhead-startup')
     if args.audio_route == 'stock-bt' and args.gearhead_av != 'inactive':

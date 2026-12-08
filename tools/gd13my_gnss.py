@@ -77,6 +77,46 @@ class VirtualGnss:
         self.transmitted += 2
 
 
+class VirtualGnb(VirtualGnss):
+    """GN GPS receiver startup on the stock GPIO1 reset and COM2 UART."""
+
+    RESET_PIN = 1 << 1
+    # .061 DrFish decodes #STAT at 0x4b5ac. It needs a delimiter after the
+    # decimal ROM version and the additive 8-bit checksum after ampersand.
+    STARTUP = b'#STAT 0 506 &67\r\n'
+
+    def __init__(self):
+        super().__init__()
+        self.uart = None
+        self.state = 'waiting for reset'
+        self.ready_at = None
+
+    def connect_board(self, uart, gpio):
+        self.uart = uart
+        gpio.write(0x3c, 4, gpio.read(0x3c, 4) | self.RESET_PIN)
+        gpio.output_changed = self.reset_output
+
+    def reset_output(self, changed, value):
+        if not changed & self.RESET_PIN:
+            return
+        if not value & self.RESET_PIN:
+            self.state = 'reset asserted'
+            self.ready_at = None
+            self.uart.input.clear()
+        elif self.state == 'reset asserted':
+            self.state = 'booting'
+
+    def service(self, uart, ticks, timer_hz):
+        if not self.enabled or self.state != 'booting':
+            return
+        if self.ready_at is None:
+            self.ready_at = ticks + timer_hz * 120 // 1000
+        if ticks >= self.ready_at and uart.data[4] & 1 and not uart.data[0x0c] & 0x80:
+            uart.input.extend(self.STARTUP)
+            self.transmitted += 1
+            self.state = 'STAT sent'
+
+
 class VehiclePulseInput:
     """Drive the .061 GPS1 speed and reverse inputs from the virtual drive controls."""
 
@@ -89,10 +129,14 @@ class VehiclePulseInput:
         self.pulses_per_km = pulses_per_km
         self.last_tick = None
         self.phase = 0.0
-        self.emitted = self.missed = 0
+        self.emitted = self.missed = self.acknowledged = 0
 
     def connect_board(self, speed_gpio, reverse_gpio):
         self.speed_gpio, self.reverse_gpio = speed_gpio, reverse_gpio
+        self.speed_gpio.acknowledged = self.speed_acknowledged
+
+    def speed_acknowledged(self, pins):
+        self.acknowledged += bool(pins & self.SPEED_PIN)
 
     def set_reverse(self, active):
         self.reverse_gpio.set_input(self.REVERSE_PIN, active)
@@ -118,5 +162,6 @@ class VehiclePulseInput:
         self.missed += count - 1
 
     def report(self):
-        return {'pulses_per_km': self.pulses_per_km, 'emitted': self.emitted, 'missed': self.missed,
+        return {'pulses_per_km': self.pulses_per_km, 'emitted': self.emitted,
+                'acknowledged': self.acknowledged, 'missed': self.missed,
                 'reverse': bool(self.reverse_gpio.inputs & self.REVERSE_PIN)}

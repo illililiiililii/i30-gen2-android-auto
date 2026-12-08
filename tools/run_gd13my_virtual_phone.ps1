@@ -11,14 +11,15 @@ param(
     [ValidateRange(2, 12)][int]$Cycles = 6,
     [ValidateSet('software', 'neon', 'directdraw', 'dsp')][string]$Acceleration,
     [ValidateSet('software', 'd3d11va', 'dxva2')][string]$Vid1HostBackend,
+    [ValidateSet('wave', 'dma')][string]$CaptureGuestPcm,
     [ValidateRange(1, 1800)][int]$Seconds = 230
 )
 
 $ErrorActionPreference = 'Stop'
 if (-not $Stress -and ($PSBoundParameters.ContainsKey('SoakSeconds') -or
         $PSBoundParameters.ContainsKey('Cycles') -or $Acceleration -or $Vid1HostBackend -or
-        $RearCameraSource -or $Reopen)) {
-    throw 'SoakSeconds, Cycles, Acceleration, Vid1HostBackend, RearCameraSource and Reopen require -Stress.'
+        $RearCameraSource -or $Reopen -or $CaptureGuestPcm)) {
+    throw 'SoakSeconds, Cycles, Acceleration, Vid1HostBackend, RearCameraSource, Reopen and CaptureGuestPcm require -Stress.'
 }
 if ($Vid1HostBackend -and $Acceleration -ne 'dsp') { throw 'Vid1HostBackend requires DSP acceleration.' }
 $root = Split-Path -Parent $PSScriptRoot
@@ -78,8 +79,9 @@ if ($Stress) {
     $volume = [IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetFullPath($OutputDirectory)))
     $required = 8GB + (Get-Item -LiteralPath (Join-Path $build $image)).Length + 192MB
     if ($volume.AvailableFreeSpace -lt $required) { throw "Insufficient space for the stress run on $($volume.Name)" }
+    $avMode = if ($CaptureGuestPcm) { 'playback' } else { 'both' }
     $verifyArgs += @('--ce-build', $ceBuild, '--native-menu', $stockNavi, '--calibrate', '--stock-ui',
-                     '--auto-preferences', 'off', '--gearhead-startup', 'request', '--gearhead-av', 'both',
+                     '--auto-preferences', 'off', '--gearhead-startup', 'request', '--gearhead-av', $avMode,
                      '--audio-route', 'aa-usb', '--stream-frames', '12', '--cycles', $Cycles,
                      '--soak-seconds', $SoakSeconds,
                      '--camera', '--restore-map', '--field-log', '--host-filetime', '--guest-rtc',
@@ -88,6 +90,7 @@ if ($Stress) {
     if ($Reopen) { $verifyArgs += '--reopen' }
     if ($Acceleration) { $verifyArgs += @('--acceleration', $Acceleration) }
     if ($Vid1HostBackend) { $verifyArgs += @('--vid1-host-backend', $Vid1HostBackend) }
+    if ($CaptureGuestPcm) { $verifyArgs += @('--capture-guest-pcm', $CaptureGuestPcm) }
     if ($Acceleration -eq 'directdraw') {
         $provider = Join-Path $root 'build\gd13my-ddraw-key-provider'
         foreach ($file in @('abi.json', 'i30ddraw.dll')) {

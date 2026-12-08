@@ -221,14 +221,19 @@ class WindowedRun(KernelRun):
                  controls=None, projection=None, auto_calibrate=False, boot_trace=False, usb_clock_units=None,
                  live_png=False, musb=None, micom_version=None, rtc=None, virtual_gps=False,
                  virtual_bluetooth=False, virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False,
-                 virtual_dmb=False, dmb_transport=b''):
+                 virtual_dmb=False, dmb_transport=b'', gps_protocol='nmea'):
         self.touch = TouchController()
         self.gps_uart = None
+        self.gps_protocol = gps_protocol
+        gnb = None
         if virtual_gps:
-            from gd13my_gnss import VehiclePulseInput, VirtualGnss
+            from gd13my_gnss import VehiclePulseInput, VirtualGnb, VirtualGnss
             from gd13my_mmio import OmapUart
 
-            self.gnss = VirtualGnss()
+            if gps_protocol == 'gnb':
+                self.gnss = gnb = VirtualGnb()
+            else:
+                self.gnss = VirtualGnss()
             self.gps_uart = OmapUart()
             self.vehicle_sensors = VehiclePulseInput(gps_pulses_per_km)
         if virtual_bluetooth:
@@ -253,7 +258,7 @@ class WindowedRun(KernelRun):
                          card=card, display=True, timer_irq=True, boot_trace=boot_trace, touch=self.touch,
                          omap_public_rom=omap_public_rom, musb=phone_port.controller if phone_port else musb,
                          rtc=rtc, uart2=self.gps_uart, bluetooth=self.bluetooth, camera=self.rear_camera,
-                         vehicle_sensors=self.vehicle_sensors, dmb=self.dmb)
+                         vehicle_sensors=self.vehicle_sensors, dmb=self.dmb, gnb=gnb)
         self.phone_port = phone_port
         self.usb_clock_units = usb_clock_units
         self.projection = projection
@@ -333,7 +338,7 @@ class WindowedRun(KernelRun):
                 enabled, fix = pressed
                 self.gnss.update(self.gps_uart, enabled, fix)
                 label = '연결' if enabled else '분리'
-                self.messages.put(('menu', f'가상 GPS {label} · COM2'))
+                self.messages.put(('menu', f'가상 {self.gps_protocol.upper()} {label} · COM2'))
             elif name == 'bluetooth' and self.bluetooth is not None:
                 self.bluetooth.configure(pressed)
                 self.messages.put(('bluetooth', self.bluetooth.state))
@@ -533,7 +538,7 @@ class WindowedRun(KernelRun):
             self.dma.service_playback(ticks)
         if self.gnss is not None:
             self.gnss.service(self.gps_uart, ticks, TIMER_HZ)
-            self.vehicle_sensors.service(ticks, TIMER_HZ, self.gnss.fix.speed if self.gnss.enabled else 0)
+            self.vehicle_sensors.service(ticks, TIMER_HZ, self.gnss.fix.speed)
         if self.bluetooth is not None:
             previous = self.bluetooth.state
             self.bluetooth.service(ticks, TIMER_HZ)
@@ -570,6 +575,8 @@ class WindowedRun(KernelRun):
             self.service_menu_button(now)
         if now >= self.next_serial_time:
             self.next_serial_time = now + 1
+            if self.vehicle_sensors is not None:
+                self.messages.put(('vehicle_sensors', self.vehicle_sensors.report()))
             self.service_usb_test()
             self.correct_touch_coordinates()
             self.start_navigation()
@@ -736,7 +743,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
          boot_trace=False, show_map_preview=False, host_utc_offset=None, boot_clock_units=None, usb_clock_units=None,
          live_png=False, sample_performance=False, guest_audio_settings=None, host_filetime=False,
          host_gl_backend=None, guest_rtc=False, virtual_gps=False, virtual_bluetooth=False, vid1_host_backend=None,
-         virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False, virtual_dmb=False, dmb_transport=b''):
+         virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False, virtual_dmb=False, dmb_transport=b'',
+         gps_protocol='nmea'):
     phone_port = None
     try:
         if boot_clock_units is not None:
@@ -796,7 +804,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                                   rtc=rtc, virtual_gps=virtual_gps, virtual_bluetooth=virtual_bluetooth,
                                   virtual_camera=virtual_camera, gps_pulses_per_km=gps_pulses_per_km,
                                   virtual_radio=virtual_radio, virtual_dmb=virtual_dmb,
-                                  dmb_transport=dmb_transport)
+                                  dmb_transport=dmb_transport, gps_protocol=gps_protocol)
                 if host_filetime:
                     from gd13my_guest_clock import install_test_filetime
 
@@ -872,9 +880,14 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                         staging.write_text(json.dumps(rtc.offset), encoding='utf-8')
                         staging.replace(rtc_path)
                 if run.gnss is not None:
-                    report['virtual_gps'] = {'nmea_sentences': run.gnss.transmitted, 'enabled': run.gnss.enabled,
+                    report['virtual_gps'] = {'protocol': gps_protocol, 'sentences': run.gnss.transmitted,
+                                             'enabled': run.gnss.enabled,
                                              'guest_tx_first_bytes': run.gps_uart.output[:64].hex(),
                                              'rx_pending_bytes': len(run.gps_uart.input)}
+                    if gps_protocol == 'gnb':
+                        report['virtual_gps']['receiver_state'] = run.gnss.state
+                    else:
+                        report['virtual_gps']['nmea_sentences'] = run.gnss.transmitted
                     report['vehicle_sensors'] = run.vehicle_sensors.report()
                 if run.bluetooth is not None:
                     report['virtual_bluetooth'] = run.bluetooth.status()
@@ -920,6 +933,8 @@ def main():
                         help='Supply current host UTC through the WinCE FILETIME API for emulator tests')
     parser.add_argument('--guest-rtc', action='store_true', help='Attach the virtual Epson calendar on WinCE I2C2')
     parser.add_argument('--virtual-gps', action='store_true', help='Attach the editable virtual NMEA receiver on COM2')
+    parser.add_argument('--gps-protocol', choices=('nmea', 'gnb'), default='nmea',
+                        help='Choose diagnostic NMEA or the experimental native GNB startup model')
     parser.add_argument('--gps-pulses-per-km', type=int, default=4000,
                         help='Bench calibration for the virtual GPS1 vehicle-speed input')
     parser.add_argument('--virtual-bluetooth', action='store_true',
@@ -981,6 +996,8 @@ def main():
         parser.error('--seconds must be positive')
     if not 1 <= args.gps_pulses_per_km <= 20000:
         parser.error('--gps-pulses-per-km must be between 1 and 20000')
+    if args.gps_protocol == 'gnb' and not args.virtual_gps:
+        parser.error('--gps-protocol gnb requires --virtual-gps')
     dmb_transport = b''
     if args.dmb_ts:
         if not args.virtual_dmb:
@@ -1178,7 +1195,7 @@ def main():
                     'virtual_bluetooth': args.virtual_bluetooth, 'vid1_host_backend': vid1_backend,
                     'virtual_camera': args.virtual_camera, 'gps_pulses_per_km': args.gps_pulses_per_km,
                     'virtual_radio': args.virtual_radio, 'virtual_dmb': args.virtual_dmb,
-                    'dmb_transport': dmb_transport},
+                    'dmb_transport': dmb_transport, 'gps_protocol': args.gps_protocol},
             daemon=True,
         )
         ignition_on.configure(state='disabled')
@@ -1266,7 +1283,8 @@ def main():
                 projection_status.set(payload)
             elif kind == 'bluetooth':
                 labels = {'waiting for guest reset': '순정 초기화 대기', 'disconnected': '분리됨',
-                          'UART ready': 'UART 기동 완료', 'startup overrun': 'UART 기동 오류'}
+                          'UART ready': 'UART 기동 완료', 'startup overrun': 'UART 기동 오류',
+                          'powered off': '모듈 종료됨'}
                 bluetooth_status.set(labels.get(payload, payload))
             elif kind == 'bluetooth_host':
                 bluetooth_host.set(payload)
@@ -1281,6 +1299,8 @@ def main():
                 dmb_status.set('181.280 MHz · SPI3 시험 스트림' if locked and streaming else
                                '181.280 MHz · 시험 채널 동기화' if locked else
                                '가상 DMB · 채널 검색 대기' if present else '가상 DMB · 분리됨')
+            elif kind == 'vehicle_sensors':
+                vehicle_status.set(f"GPS1 속도 펄스 확인 {payload['acknowledged']:,}/{payload['emitted']:,}")
             elif kind == 'idle':
                 idle = True
             elif kind == 'resumed':
@@ -1417,8 +1437,10 @@ def main():
             else:
                 queue_panel(update)
 
-        tk.Checkbutton(gps_bar, text='가상 GPS · COM2', variable=gps_connected, command=change_gps).pack(side='left')
-        tk.Label(gps_bar, text=f'속도 센서 {args.gps_pulses_per_km}/km').pack(side='right')
+        gps_label = '가상 GNB 기동 · COM2' if args.gps_protocol == 'gnb' else '가상 NMEA · COM2'
+        tk.Checkbutton(gps_bar, text=gps_label, variable=gps_connected, command=change_gps).pack(side='left')
+        vehicle_status = tk.StringVar(value='GPS1 속도 펄스 대기')
+        tk.Label(gps_bar, textvariable=vehicle_status).pack(side='right')
         for label, field in zip(('위도', '경도', 'km/h', '방향 °'), gps_fields):
             tk.Label(gps_bar, text=label).pack(side='left', padx=(6, 2))
             tk.Entry(gps_bar, width=9, textvariable=field).pack(side='left')

@@ -11,7 +11,13 @@ class VirtualParrot:
     RESET_PIN = 1 << (92 % 32)
     IRQ_PIN = 1 << 28
     STARTUP = b'\r\n*PSTU\r\n'
-    COMMAND = re.compile(rb'AT([*+][A-Z0-9]+)?(?:[=?].*)?')
+    COMMAND = re.compile(rb'AT([*+][A-Z0-9]+)?([=?].*)?')
+    NUMBERS = re.compile(rb'-?\d{1,5}(?:,-?\d{1,5})*')
+    # Numeric arguments expected by stock TIMBRE_PARAM.dat.
+    TIMBRE = {b'*PALGOSELECT': 1, b'*PALGOSETMIC': 1, b'+VGM': 1, b'*PALGOSELECTRX': 1,
+              b'*PALGOCOMPRESSOR': 1, b'*PALGOAECDELAY': 1, b'*PALGOMICDIST': 1, b'*PALGONOISECOMFORT': 1,
+              b'*PALGONRRX': 1, b'*PALGONR': 3, b'*PALGOTXEQ': 9, b'*PALGORX': 2, b'*PALGOAEC': 2,
+              b'*PALGOADC': 2, b'*PALGORXEQ': 9}
 
     def __init__(self):
         self.uart = None
@@ -19,6 +25,7 @@ class VirtualParrot:
         self.state = 'waiting for guest reset'
         self.startup_count = 0
         self.commands = Counter()
+        self.audio_options = {}
         self.line = bytearray()
         self.line_overflow = False
         self.ready_at = None
@@ -44,6 +51,7 @@ class VirtualParrot:
         self.ready_at = None
         self.line.clear()
         self.line_overflow = False
+        self.audio_options.clear()
         self.uart.rx.clear()
         self.uart.overrun = False
         self.uart.update_irq()
@@ -76,10 +84,9 @@ class VirtualParrot:
             command = self.COMMAND.fullmatch(self.line)
             if command and not self.line_overflow:
                 # Log command names only. Data can contain pairing or phone metadata.
-                name = command.group(1)
+                name, arguments = command.groups()
                 self.commands[name.decode('ascii') if name else 'AT'] += 1
-                if self.line == b'AT':
-                    self.uart.receive(b'\r\nOK\r\n')
+                self.handle_command(name, arguments)
             self.line.clear()
             self.line_overflow = False
         elif len(self.line) < 96:
@@ -87,10 +94,27 @@ class VirtualParrot:
         else:
             self.line_overflow = True
 
+    def handle_command(self, name, arguments):
+        if name is None and arguments is None:
+            self.uart.receive(b'\r\nOK\r\n')
+        elif name == b'*POFF' and arguments is None:
+            self.uart.receive(b'\r\n*POFF:END\r\n')
+            self.state = 'powered off'
+        elif name in self.TIMBRE and arguments and arguments.startswith(b'='):
+            data = arguments[1:]
+            if self.NUMBERS.fullmatch(data):
+                values = tuple(map(int, data.split(b',')))
+                if len(values) == self.TIMBRE[name] and all(-32768 <= value <= 32767 for value in values):
+                    self.audio_options[name] = values
+                    self.uart.receive(b'\r\nOK\r\n')
+                    return
+            self.uart.receive(b'\r\nERROR\r\n')
+
     def status(self):
         return {'state': self.state, 'startup_events': self.startup_count,
                 'rx_bytes': self.uart.read_bytes, 'tx_bytes': self.uart.written_bytes,
-                'uart_overrun_bytes': self.uart.dropped_bytes, 'at_commands': dict(self.commands)}
+                'uart_overrun_bytes': self.uart.dropped_bytes, 'at_commands': dict(self.commands),
+                'configured_audio_options': len(self.audio_options)}
 
 
 def host_radio_status():

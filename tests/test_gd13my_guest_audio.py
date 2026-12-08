@@ -34,9 +34,11 @@ class GuestAudioTests(unittest.TestCase):
         self.sink.push(1, pcm_bytes([1000, -1000] * 960))
         self.sink.push(2, bytes([132]) * 320)
         self.assertEqual(samples(self.sink.take_block()).tolist(), [1274, 774] * 960)
+        self.assertEqual(self.sink.snapshot()['guidance_and_media_blocks'], 1)
         self.settings.muted = True
         self.sink.push(1, pcm_bytes([1000, -1000] * 960))
         self.assertEqual(self.sink.take_block(), bytes(MUSIC.block_bytes()))
+        self.assertEqual(self.sink.snapshot()['media_blocks'], 1)
         self.assertIsNone(self.sink.take_block())
 
     def test_silent_guidance_does_not_duck_media(self):

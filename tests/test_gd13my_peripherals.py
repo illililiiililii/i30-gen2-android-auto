@@ -16,7 +16,7 @@ from gd13my_display import (CONFIG, CONTROL, DISPC, GFX_ATTRIBUTES, GFX_BA0, GFX
 from gd13my_block_clock import install_block_clock
 from gd13my_bluetooth import VirtualParrot
 from gd13my_camera import CameraIsp
-from gd13my_gnss import GnssFix, VehiclePulseInput, VirtualGnss, nmea
+from gd13my_gnss import GnssFix, VehiclePulseInput, VirtualGnb, VirtualGnss, nmea
 from gd13my_dmb_tuner import IncDmbTuner
 from gd13my_mmio import (ClockManager, DebugUart, EmptyI2c, EmptyMcSpi, GpTimer, MicomCdp, OmapIntc, OmapSdMa, OmapUart, QuartUart,
                          I2cBus, PowerRegisters, ReadOnlyHsMmc, SdMaIrq, SyncTimer, TouchController, boot_devices)
@@ -315,6 +315,24 @@ class HostMusbTests(unittest.TestCase):
 
 
 class Gd13myPeripheralTests(unittest.TestCase):
+    def test_gnb_replies_after_stock_reset_and_receiver_enable(self):
+        gnb = VirtualGnb()
+        uart = OmapUart()
+        gpio = boot_devices(DebugUart(), uart2=uart, gnb=gnb)[0x48310000][1]
+        uart.write(4, 1, 1)
+        gpio.write(0x90, 4, gnb.RESET_PIN)
+        gpio.write(0x94, 4, gnb.RESET_PIN)
+        gnb.service(uart, 100, 1000)
+        gnb.service(uart, 219, 1000)
+        self.assertFalse(uart.irq_pending())
+        gnb.service(uart, 220, 1000)
+        self.assertTrue(uart.irq_pending())
+        message = bytes(uart.read(0, 1) for _ in gnb.STARTUP)
+        self.assertEqual(message, b'#STAT 0 506 &67\r\n')
+        self.assertEqual(sum(message[1:message.index(b'&')]) & 255, int(message[-4:-2], 16))
+        gnb.service(uart, 1220, 1000)
+        self.assertEqual(gnb.transmitted, 1)
+
     def test_virtual_radio_reports_stock_tuning_indexes_and_keeps_band_settings(self):
         radio = VirtualRadio()
         self.assertEqual(radio.receive(bytes.fromhex('81 02 49 81'))[:6], bytes.fromhex('81 10 59 81 46 10'))
@@ -342,6 +360,8 @@ class Gd13myPeripheralTests(unittest.TestCase):
         sensors.service(200, 1000, 10)
         self.assertEqual((sensors.emitted, sensors.missed), (1, 1))
         gpio2.write(0x18, 4, sensors.SPEED_PIN)
+        gpio2.write(0x18, 4, sensors.SPEED_PIN)
+        self.assertEqual(sensors.report()['acknowledged'], 1)
         sensors.service(300, 1000, 10)
         self.assertEqual(sensors.emitted, 2)
         sensors.set_reverse(True)
@@ -416,6 +436,18 @@ class Gd13myPeripheralTests(unittest.TestCase):
             quart.write(0, 1, byte)
         self.assertFalse(quart.rx)
         self.assertEqual(bt.status()['at_commands'], {'AT': 1, '*PFAKE': 1})
+        for byte in b'AT*PALGONR=21,0,10\r':
+            quart.write(0, 1, byte)
+        self.assertEqual(bytes(quart.read(0, 1) for _ in range(6)), b'\r\nOK\r\n')
+        self.assertEqual(bt.status()['configured_audio_options'], 1)
+        for byte in b'AT*PALGONR=21,0\r':
+            quart.write(0, 1, byte)
+        self.assertEqual(bytes(quart.read(0, 1) for _ in range(9)), b'\r\nERROR\r\n')
+        self.assertEqual(bt.audio_options[b'*PALGONR'], (21, 0, 10))
+        for byte in b'AT*POFF\r':
+            quart.write(0, 1, byte)
+        self.assertEqual(bytes(quart.read(0, 1) for _ in range(13)), b'\r\n*POFF:END\r\n')
+        self.assertEqual(bt.state, 'powered off')
         bt.configure(False)
         self.assertEqual(quart.read(0x0c, 1), 0)
         self.assertEqual(bt.state, 'disconnected')

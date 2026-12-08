@@ -543,6 +543,7 @@ class OmapGpio(ResetBank):
         self.attached_pins = attached_pins
         self.inputs = 0
         self.output_changed = None
+        self.acknowledged = None
 
     def set_input(self, pin, high):
         before = self.inputs
@@ -563,7 +564,10 @@ class OmapGpio(ResetBank):
     def write(self, offset, size, value):
         if size == 4:
             if offset == 0x18:
-                value = super().read(offset, size) & ~value
+                pending = super().read(offset, size)
+                if self.acknowledged is not None and pending & value:
+                    self.acknowledged(pending & value)
+                value = pending & ~value
             elif offset == 0x60:
                 offset, value = 0x1c, self.read(0x1c, 4) & ~value
             elif offset == 0x64:
@@ -1274,7 +1278,7 @@ class SyncTimer(RegisterBank):
 
 def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, timer_irq=False,
                  touch=None, dma=None, musb=None, rtc=None, uart2=None, bluetooth=None, camera=None,
-                 vehicle_sensors=None, dmb=None):
+                 vehicle_sensors=None, dmb=None, gnb=None):
     timer = GpTimer(timer_clock)
     i2c = {irq: EmptyI2c() for irq in (56, 57, 61)}
     i2c2 = {}
@@ -1302,11 +1306,14 @@ def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, 
         gpio2 = OmapGpio(vehicle_sensors.SPEED_PIN)
         sources[30] = gpio2
         vehicle_sensors.connect_board(gpio2, gpio3)
+    if bluetooth is not None or gnb is not None:
+        gpio1 = OmapGpio(1 << 28 if bluetooth is not None else 0)
+        sources[29] = gpio1
     if bluetooth is not None:
         # HKLM\Drivers\BuiltIn\Uart4 .061 lists GPIO 28 and GPIO virtual IRQ 156.
-        gpio1 = OmapGpio(1 << 28)
-        sources[29] = gpio1
         bluetooth.connect_board(quart, gpio1, gpio3)
+    if gnb is not None:
+        gnb.connect_board(uart2, gpio1)
     if uart2 is not None:
         sources[73] = uart2
     if touch is not None:
@@ -1341,7 +1348,7 @@ def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, 
         devices[base] = (f'I2C{index}', i2c[irq])
     for index, base in enumerate((0x48310000, 0x49050000, 0x49052000, 0x49054000, 0x49056000, 0x49058000), 1):
         devices[base] = (f'GPIO{index}', touch.gpio if touch is not None and index == 4 else RegisterBank())
-    if bluetooth is not None:
+    if bluetooth is not None or gnb is not None:
         devices[0x48310000] = ('GPIO1', gpio1)
     if vehicle_sensors is not None:
         devices[0x49050000] = ('GPIO2', gpio2)
