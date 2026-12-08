@@ -36,11 +36,23 @@ def audit_geometry(source, journals):
         total = unpack_from('<H', boot, 19)[0] or unpack_from('<I', boot, 32)[0]
         if total != count:
             raise ValueError('The journal MBR and DiskA boot sector disagree')
-        label_offset = 54 if unpack_from('<H', boot, 22)[0] else 82
+        cluster, reserved, fats, root_entries = unpack_from('<BHBH', boot, 13)
+        fat16_sectors, = unpack_from('<H', boot, 22)
+        fat_sectors = fat16_sectors or unpack_from('<I', boot, 36)[0]
+        root_sectors = (root_entries * 32 + 511) // 512
+        overhead = reserved + fats * fat_sectors + root_sectors
+        if (not cluster or cluster & (cluster - 1) or not (reserved and fats and fat_sectors)
+                or overhead >= count):
+            raise ValueError('The journal has invalid DiskA allocation geometry')
+        clusters, tail = divmod(count - overhead, cluster)
+        label_offset = 54 if fat16_sectors else 82
         stages.append({'journal': path.name, 'old_start': old_start, 'start': start,
                        'old_sectors': old_count, 'sectors': count, 'bpb_sectors': total,
                        'partition_bytes_lost': (old_count - count) * 512, 'journal_sectors': sectors,
-                       'sectors_per_cluster': boot[13], 'fat_copies': boot[16],
+                       'last_lba': start + count - 1, 'first_data_lba': start + overhead,
+                       'sectors_per_cluster': cluster, 'fat_copies': fats,
+                       'data_clusters': clusters, 'data_capacity_bytes': clusters * cluster * 512,
+                       'unclustered_tail_sectors': tail,
                        'bpb_label': boot[label_offset:label_offset + 8].decode('ascii').strip()})
     return {'audit_scope': 'partition geometry', 'stages': stages,
             'total_partition_bytes_lost': sum(item['partition_bytes_lost'] for item in stages)}

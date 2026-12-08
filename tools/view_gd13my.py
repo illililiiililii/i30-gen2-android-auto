@@ -1137,6 +1137,7 @@ def main():
     perf_wall, perf_cpu = monotonic(), process_time()
     perf_frames, perf_submit_ms, perf_label = 0, 0.0, ''
     boot_output = None
+    active_gps_protocol = args.gps_protocol
 
     def save_presentation():
         if presentation:
@@ -1148,6 +1149,7 @@ def main():
         nonlocal displayed_frame, picture, stock_frame, projected_frame, guest_visible, navigation_ready, pressed
         nonlocal idle, last_heartbeat, guest_seconds, touches, map_view, map_picture, power_error
         nonlocal perf_wall, perf_cpu, perf_frames, perf_submit_ms, perf_label
+        nonlocal active_gps_protocol
         if window_closing or power_stopping or (worker is not None and worker.is_alive()):
             return
         # The previous boot has released USB and committed its DiskA overlay before this starts.
@@ -1179,6 +1181,7 @@ def main():
             vid1_status.set('기존 디코더 경로' if vid1_backend is None else 'WinCE VID1 드라이버 검색 중')
         last_heartbeat = None
         guest_seconds = touches = 0
+        active_gps_protocol = gps_mode.get() if args.virtual_gps else args.gps_protocol
         canvas.itemconfigure(viewport, image='')
         if map_view is not None:
             map_view.destroy()
@@ -1208,13 +1211,17 @@ def main():
                     'virtual_bluetooth': args.virtual_bluetooth, 'vid1_host_backend': vid1_backend,
                     'virtual_camera': args.virtual_camera, 'gps_pulses_per_km': args.gps_pulses_per_km,
                     'virtual_radio': args.virtual_radio, 'virtual_dmb': args.virtual_dmb,
-                    'dmb_transport': dmb_transport, 'gps_protocol': args.gps_protocol},
+                    'dmb_transport': dmb_transport, 'gps_protocol': active_gps_protocol},
             daemon=True,
         )
         ignition_on.configure(state='disabled')
         ignition_off.configure(state='normal')
         menu_control.configure(state='normal')
         if args.virtual_gps:
+            gps_label.set('GNB 기동' if active_gps_protocol == 'gnb' else '진단 NMEA')
+            for index, entry in enumerate(gps_entries):
+                entry.configure(state='normal' if active_gps_protocol == 'nmea' or index == 2 else 'disabled')
+            vehicle_status.set('GPS1 속도 펄스 대기')
             change_gps(during_boot=True)
         if args.virtual_bluetooth:
             bluetooth_connected.set(True)
@@ -1224,6 +1231,10 @@ def main():
             camera_input.set(True)
         if args.virtual_dmb:
             dmb_input.set(True)
+        if args.virtual_radio:
+            radio_status.set('가상 라디오 · 초기화 대기')
+            if guest_audio_settings is not None:
+                radio_monitor.set(False)
         worker.start()
 
     def power_off():
@@ -1436,11 +1447,17 @@ def main():
         gps_bar = tk.Frame(root)
         gps_bar.pack(fill='x', padx=8, pady=4)
         gps_connected = tk.BooleanVar(value=True)
+        gps_mode = tk.StringVar(value=args.gps_protocol)
         gps_fields = [tk.StringVar(value=value) for value in ('37.4700', '127.0400', '0', '0')]
+        gps_label = tk.StringVar()
+        gps_entries = []
 
         def change_gps(during_boot=False):
             try:
-                fix = GnssFix(*(float(field.get()) for field in gps_fields))
+                if active_gps_protocol == 'gnb':
+                    fix = GnssFix(speed=float(gps_fields[2].get()))
+                else:
+                    fix = GnssFix(*(float(field.get()) for field in gps_fields))
             except ValueError:
                 input_status.set('위도·경도·속도·방향 값을 확인하세요.')
                 return
@@ -1450,14 +1467,17 @@ def main():
             else:
                 queue_panel(update)
 
-        gps_label = '가상 GNB 기동 · COM2' if args.gps_protocol == 'gnb' else '가상 NMEA · COM2'
-        tk.Checkbutton(gps_bar, text=gps_label, variable=gps_connected, command=change_gps).pack(side='left')
+        tk.Checkbutton(gps_bar, textvariable=gps_label, variable=gps_connected, command=change_gps).pack(side='left')
         vehicle_status = tk.StringVar(value='GPS1 속도 펄스 대기')
         tk.Label(gps_bar, textvariable=vehicle_status).pack(side='right')
         for label, field in zip(('위도', '경도', 'km/h', '방향 °'), gps_fields):
             tk.Label(gps_bar, text=label).pack(side='left', padx=(6, 2))
-            tk.Entry(gps_bar, width=9, textvariable=field).pack(side='left')
+            entry = tk.Entry(gps_bar, width=8, textvariable=field)
+            entry.pack(side='left')
+            gps_entries.append(entry)
         tk.Button(gps_bar, text='적용', command=change_gps).pack(side='left', padx=6)
+        tk.Label(gps_bar, text='다음 시동').pack(side='left')
+        tk.OptionMenu(gps_bar, gps_mode, 'nmea', 'gnb').pack(side='left')
 
     def panel_button(label, key, button):
         tk.Button(bezel, text=label, command=lambda: queue_panel(button)).pack(side='left', padx=3)

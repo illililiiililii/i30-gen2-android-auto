@@ -96,6 +96,12 @@ class VirtualGnb(VirtualGnss):
         gpio.write(0x3c, 4, gpio.read(0x3c, 4) | self.RESET_PIN)
         gpio.output_changed = self.reset_output
 
+    def update(self, uart, enabled, fix):
+        self.fix = fix
+        if self.enabled != enabled:
+            self.enabled = enabled
+            uart.input.clear()
+
     def reset_output(self, changed, value):
         if not changed & self.RESET_PIN:
             return

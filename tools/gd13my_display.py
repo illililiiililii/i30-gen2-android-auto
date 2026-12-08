@@ -309,6 +309,11 @@ class LcdDisplay(ResetBank):
                 rgb[len(header):] = overlay
                 continue
             key_row = mask * w if mask is not None else None
+            opaque_keys = (mask is not None and video_alpha == 255 and
+                           (self.global_alpha is None or uniform_alpha == 0))
+            if opaque_keys:
+                low_key, high_key = (bytes(255 if value == byte else 0 for value in range(256)) for byte in mask)
+                rgb_selector = bytearray(w * 3)
             for row in range(h):
                 dst = len(header) + ((y + row) * width + x) * 3
                 src = row * w * 3
@@ -316,6 +321,21 @@ class LcdDisplay(ResetBank):
                 keyed = source[start:start + w * 2] if mask is not None else None
                 if (keyed is not None and keyed == key_row or keyed is None and uniform_alpha == 255) and video_alpha == 255:
                     rgb[dst:dst + w * 3] = overlay[src:src + w * 3]
+                    continue
+                if opaque_keys:
+                    if mask in keyed:
+                        # Match each byte lane of the same RGB565 pixel.
+                        low = int.from_bytes(keyed[::2].translate(low_key), 'little')
+                        high = int.from_bytes(keyed[1::2].translate(high_key), 'little')
+                        match = low & high
+                        if match:
+                            selected = match.to_bytes(w, 'little')
+                            rgb_selector[::3] = rgb_selector[1::3] = rgb_selector[2::3] = selected
+                            selector = int.from_bytes(rgb_selector, 'little')
+                            foreground = int.from_bytes(rgb[dst:dst + w * 3], 'little')
+                            background = int.from_bytes(overlay[src:src + w * 3], 'little')
+                            merged = foreground ^ ((foreground ^ background) & selector)
+                            rgb[dst:dst + w * 3] = merged.to_bytes(w * 3, 'little')
                     continue
                 if uniform_alpha == 0 and mask not in keyed:
                     continue

@@ -11,7 +11,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 
 from gd13my_display import (CONFIG, CONTROL, DISPC, GFX_ATTRIBUTES, GFX_BA0, GFX_DESTINATION_KEY,
-                            GFX_PIXEL_INC, GFX_ROW_INC, GFX_SIZE, LcdDisplay, TRANS_COLOR, VID1_REGISTERS,
+                            GFX_PIXEL_INC, GFX_ROW_INC, GFX_SIZE, LcdDisplay, RGB565, TRANS_COLOR, VID1_REGISTERS,
                             uyvy_rgb_software)
 from gd13my_block_clock import install_block_clock
 from gd13my_bluetooth import VirtualParrot
@@ -327,6 +327,7 @@ class Gd13myPeripheralTests(unittest.TestCase):
         self.assertFalse(uart.irq_pending())
         gnb.service(uart, 220, 1000)
         self.assertTrue(uart.irq_pending())
+        gnb.update(uart, True, GnssFix(speed=72))
         message = bytes(uart.read(0, 1) for _ in gnb.STARTUP)
         self.assertEqual(message, b'#STAT 0 506 &67\r\n')
         self.assertEqual(sum(message[1:message.index(b'&')]) & 255, int(message[-4:-2], 16))
@@ -911,8 +912,14 @@ class Gd13myPeripheralTests(unittest.TestCase):
         self.assertEqual(video[-24:-18], bytes.fromhex('ff0000 ff0000'))
         self.assertEqual(video[-12:-9], bytes((19, 19, 19)))
         self.assertEqual(video[-3:], bytes.fromhex('0000ff'))
+        # The first two pixels contain the key across a word boundary.
+        # Only the correctly aligned third pixel can show the video plane.
+        inputs[front] = struct.pack('<8H', 0x1800, 0x00f8, key, 0x001f, key, key, key, key)
+        _, mixed = display.capture_rgb(read, contains)
+        self.assertEqual(mixed[-24:-12], RGB565[0x1800] + RGB565[0x00f8] +
+                         uyvy_rgb_software(inputs[rear], 4, 2, 10)[6:9] + RGB565[0x001f])
         display.write(DISPC + 0x15c, 4, 0)
-        self.assertIs(display.capture_rgb(read, contains)[1], video)
+        self.assertIs(display.capture_rgb(read, contains)[1], mixed)
         display.write(DISPC + CONTROL, 4, 0x21)
         self.assertNotIn('uyvy_planes', display.capture_rgb(read, contains)[0])
 

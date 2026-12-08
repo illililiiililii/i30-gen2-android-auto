@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+PC용 순정 DMB I2C1 검색, SPI3 DMA 모델과 순정 ARM TS 파서를 분리 검증했다. D3D11VA는 WinCE VID1과 순정 ARM DMB 영상 계약에서 확인했고, 호스트 LCD의 불투명 키 합성을 개선했다. 가상 라디오와 GNB 기동·GPS1 펄스를 뷰어에서 제어할 수 있다. [관측 범위](testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
+
 가상 WinCE VID1 호출 두 세션에서 D3D11VA 출력 40프레임과 최종 LCD 갱신을 확인했다. 순정 CCDC 버퍼와 DISPC를 거친 후방 카운트다운, COM4 기동 및 MICOM 버튼음 요청도 확인했다. 실기 설치 HOLD를 유지한다. [PC 안정화 시험](testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
 
 PC 뷰어의 VID2 합성과 실험 DirectDraw 공급자의 순정 GFX 키 페인트를 고쳤다. 최종 LCD, GDI 폴백, NEON과 실험 DSP의 소프트웨어 복귀를 검증했다. 가상 I2C2 시계의 순정 읽기가 성공했고 호스트 WGL·D3D11VA·DXVA2 선택 경로를 확인했다. [검증과 경계](testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)

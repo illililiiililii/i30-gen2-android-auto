@@ -14,6 +14,7 @@ from verify_gd13my_accel import ROOT, build, rom_exports
 STOCK_FILES = {
     '/avnrecovery.exe': '3da922bf687d5574f1890bbbc05e41192b06d964a0f0bf45e25b5dbd90e4f770',
     '/install.exe': 'cfe2ea0e84f2bc4fce518315e7e432a89321e2935bc413b0bcaef6774735272a',
+    '/install.md5': '48af6031fe2eba6b3df4c9d58bbbab305244eff57b722788f98df1ecfef4108e',
     **{f'/gd13my/{name.casefold()}': digest for name, digest in zip(ARCHIVE_NAMES, ARCHIVE_HASHES, strict=True)},
 }
 PROBE_NAME = '/TFAT16.EXE'
@@ -95,10 +96,6 @@ def inventory(fs):
 
 
 def shell_probe_usb(source, compiler, work):
-    api = ('RegOpenKeyExW', 'RegQueryValueExW', 'RegSetValueExW', 'RegCloseKey',
-           'OutputDebugStringW', 'ExitThread', 'MessageBoxW')
-    probe, _ = build(compiler, work, work, rom_exports(), 'tfat16-profile', api,
-                     (ROOT / 'src/ce/experiments/ce_tfat16_profile_probe.c',))
     source.seek(0)
     mbr = source.read(512)
     if len(mbr) != 512 or mbr[510:] != b'\x55\xaa':
@@ -110,8 +107,15 @@ def shell_probe_usb(source, compiler, work):
     offset = start * 512
     with PyFatBytesIOFS(UsbFixture(source), offset=offset) as fs:
         original = inventory(fs)
-    if any(original.get(path) != digest for path, digest in STOCK_FILES.items()) or PROBE_NAME.casefold() in original:
-        raise ValueError('Expected the stock GD13MY recovery executables and APP')
+    mismatched = [path for path, digest in STOCK_FILES.items() if original.get(path) != digest]
+    if mismatched:
+        raise ValueError('Missing or changed GD13MY OEM recovery payload: ' + ', '.join(mismatched))
+    if PROBE_NAME.casefold() in original:
+        raise ValueError('The recovery media already has a TFAT16 probe')
+    api = ('RegOpenKeyExW', 'RegQueryValueExW', 'RegSetValueExW', 'RegCloseKey',
+           'OutputDebugStringW', 'ExitThread', 'MessageBoxW')
+    probe, _ = build(compiler, work, work, rom_exports(), 'tfat16-profile', api,
+                     (ROOT / 'src/ce/experiments/ce_tfat16_profile_probe.c',))
     fixture.allow_write = True
     with PyFatBytesIOFS(fixture, offset=offset, preserve_case=True) as fs:
         fs.writebytes(PROBE_NAME, probe.read_bytes())
