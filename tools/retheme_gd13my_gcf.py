@@ -22,6 +22,7 @@ AV = '/Application/Av/RBMedia_lit.gcf'
 PHONE = '/Application/BT/DHABIGGUI_lit.gcf'
 NAV_BACKDROP = 973
 PAGE_BACKDROPS = {NAV: {973, 974}, AV: {601}}
+NAV_HEADER_TILES = {810: 81, 975: 73}
 NAV_WARNING = 1412
 NAV_BUTTONS = {
     186: ('normal', 'cancel'), 187: ('pressed', 'cancel'),
@@ -171,7 +172,7 @@ def paint_backdrop(image, w, h, stride, number):
     for row in range(h):
         start = (h - row - 1) * stride
         if row < 72:
-            color = mix((22, 42, 67), (13, 27, 46), row / 72)
+            color = (17, 33, 51)
         elif row == 72:
             color = (46, 68, 93)
         else:
@@ -195,10 +196,10 @@ def paint_warning(image, w, h, stride):
 
 def paint_main(image, width, height, stride, number):
     state, icon = NAV_BUTTONS[number]
-    fill, bottom, edge, mark, ink = {
-        'normal': ((28, 51, 76), (20, 37, 58), (52, 79, 105), (38, 73, 107), (198, 229, 248)),
-        'pressed': ((32, 87, 132), (23, 65, 106), (105, 185, 230), (43, 110, 161), (236, 249, 255)),
-        'disabled': ((19, 34, 52), (17, 30, 45), (34, 54, 72), (25, 44, 63), (103, 126, 144)),
+    fill, edge, mark, ink = {
+        'normal': ((24, 44, 67), (52, 79, 105), (38, 73, 107), (198, 229, 248)),
+        'pressed': ((31, 82, 125), (105, 185, 230), (43, 110, 161), (236, 249, 255)),
+        'disabled': ((17, 32, 49), (34, 54, 72), (25, 44, 63), (103, 126, 144)),
     }[state]
     for y in range(height):
         for x in range(width):
@@ -206,8 +207,7 @@ def paint_main(image, width, height, stride, number):
             distance = rounded_distance(x, y, 3, 9, 243, 96, 15)
             color = CANVAS
             if distance <= 0:
-                bed = mix(fill, bottom, min(1, max(0, (y - 12) / 80)))
-                color = mix(edge, bed, min(1, -distance))
+                color = mix(edge, fill, min(1, -distance))
                 if rounded_distance(x, y, 17, 29, 63, 75, 11) <= 0:
                     color = mix(mark, ink, glyph_ink(icon, x - 40, y - 52))
                 if state != 'disabled' and 219 <= x <= 231 and 43 <= y <= 61:
@@ -296,6 +296,14 @@ def theme_gcf(data, path):
         if number in PAGE_BACKDROPS.get(path, ()):
             dest = source[:]
             paint_backdrop(dest, width, height, stride, number)
+        elif path == NAV and number in NAV_HEADER_TILES:
+            if (width, height) != (10, NAV_HEADER_TILES[number]):
+                raise ValueError('Unexpected OEM header tile geometry')
+            dest = source[:]
+            header = array('H', [rgb565(17, 33, 51)]) * width
+            rule = array('H', [rgb565(46, 68, 93)]) * width
+            for row in range(height):
+                dest[row * stride:row * stride + width] = rule if not row else header
         elif path == NAV and number == NAV_WARNING:
             dest = source[:]
             paint_warning(dest, width, height, stride)
