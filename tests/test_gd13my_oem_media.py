@@ -13,7 +13,7 @@ from view_gd13my import DISK_START_LBA, NAVIGATION_MENU_ACK, WindowedRun
 if find_spec('pyfatfs') is not None:
     from stage_gd13my_media import inventory, verify_copy
     from verify_gd13my_oem_media import (AppSnapshots, OemMediaRun, installer_stage_passed, read_partition_journal,
-                                        read_recovery_journal, read_update_journal)
+                                        read_recovery_journal, read_recovery_series, read_update_journal)
 else:
     OemMediaRun = None
 
@@ -177,6 +177,26 @@ class OemMediaRunTests(unittest.TestCase):
             path.write_bytes(mbr + relocated + boot)
             with self.assertRaisesRegex(ValueError, 'overlaps'):
                 read_recovery_journal(path, original, 526356)
+
+    def test_recovery_series_checks_the_latest_partition_boundary(self):
+        def table(length):
+            mbr = bytearray(512)
+            mbr[510:] = b'\x55\xaa'
+            pack_into('<II', mbr, 454, 8, length)
+            pack_into('<II', mbr, 470, 30, 20)
+            return mbr
+
+        with TemporaryDirectory() as folder:
+            first, second = [Path(folder) / name for name in ('first.bin', 'second.bin')]
+            mbr_lba = pack('<I', DISK_START_LBA)
+            data_lba = pack('<I', DISK_START_LBA + 8)
+            first.write_bytes(mbr_lba + table(19) + data_lba + b'a' * 512)
+            second.write_bytes(mbr_lba + table(18) + data_lba + b'b' * 512)
+            sectors, final = read_recovery_series([first, second], table(20), 50)
+            self.assertEqual(final, table(18))
+            self.assertEqual(sectors[DISK_START_LBA + 8], b'b' * 512)
+            with self.assertRaisesRegex(ValueError, 'outside the original partition'):
+                read_recovery_series([second, first], table(20), 50)
 
     def test_menu_event_without_menu_pixels_does_not_finish(self):
         run = OemMediaRun.__new__(OemMediaRun)

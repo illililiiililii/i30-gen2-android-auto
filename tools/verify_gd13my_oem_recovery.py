@@ -232,6 +232,36 @@ def run_case(base, work, image, scenario):
     return calls
 
 
+def trace_stock_startup(run):
+    """Observe the ROM startup API edges without changing guest state."""
+    from gd13my_arm import translate, word
+    from gd13my_trace import guest_wide_string
+
+    sites = {0x11d10: 'recovery_input_return', 0x11de8: 'recovery_shell_open',
+             0x11dec: 'recovery_shell_return',
+             0x11ee8: 'loader_create', 0x11eec: 'loader_create_return',
+             0x11f60: 'fallback_shell_open', 0x11f64: 'fallback_shell_return'}
+    events = {}
+
+    def capture(cpu, pc, _size, name):
+        mapping = translate(cpu, pc)
+        if not mapping or mapping.physical != 0x80D47000 + pc - 0x11000:
+            return
+        r0 = cpu.reg_read(UC_ARM_REG_R0)
+        event = {'ticks': run.clock_ticks(), 'r0': r0}
+        if name.endswith('_shell_open'):
+            field = translate(cpu, r0 + 0x10)
+            if field and field.physical is not None:
+                event['path'] = guest_wide_string(cpu, word(cpu, field.physical), run.contains_ram)
+        elif name == 'loader_create':
+            event['path'] = guest_wide_string(cpu, r0, run.contains_ram)
+        events[name] = event
+
+    for pc, name in sites.items():
+        run.cpu.hook_add(UC_HOOK_CODE, capture, name, begin=pc, end=pc)
+    return events
+
+
 def wince_missing_loader(disk, media, rom_path):
     from emulate_gd13my import KernelRun
     from gd13my_arm import translate, word

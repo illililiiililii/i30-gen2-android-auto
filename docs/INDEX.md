@@ -6,6 +6,8 @@
 
 ## 먼저 읽을 문서
 
+- [GD13MY .061 최종 설치 안전성과 실기 벤치](testing/GD13MY_FINAL_INSTALL_SAFETY.md)
+
 - [GD13MY .061 배포 후보와 독립 복구](testing/GD13MY_DEPLOYMENT_RECOVERY_AND_VID1.md)
 
 - [GD13MY AA 재연결과 오디오 안정화](testing/GD13MY_SECOND_SESSION_AUDIO.md)

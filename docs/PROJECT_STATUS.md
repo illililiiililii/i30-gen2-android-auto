@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+최신 APP 125개를 새 OEM 업데이트 세션으로 적용한 뒤 USB 없는 순정 메뉴를 재현했다. 정상적으로 생성된 뒤 멈춘 로더의 PC 사본은 강제 부팅과 USB 후삽입으로 공식 119개를 복구했다. 실제 부품의 서비스 진입과 전원·하네스 근거가 남아 설치는 **HOLD**다. [최종 설치 안전성](testing/GD13MY_FINAL_INSTALL_SAFETY.md)
+
 .061 일반 OEM 설치와 독립 TFAT16 복구를 별도의 로컬 USB 파일 세트로 검증했다. 설치 중단 사본에서 외부 USB의 순정 비상 복구, 공식 119개, USB 없는 가상 콜드 부팅의 순정 메뉴를 확인했다. 새 배포용 ARM DLL의 VID1 표시 실패와 핸들 종료 실패를 시험했다. 승인된 실기 독립 복구가 아직 입증되지 않아 설치는 **HOLD**다. [매체와 검증 범위](testing/GD13MY_DEPLOYMENT_RECOVERY_AND_VID1.md)
 
 가상폰의 두 번째 USB 세션과 수동 재실행에서 영상과 비무음 PCM을 확인했다. DirectDraw는 후진 상태에서 USB를 분리·재연결한 뒤 영상과 McBSP PCM을 복원했다. PC 뷰어의 DMA 취소와 가상 MICOM 효과음 회귀를 확인했다. [AA 재연결과 오디오 안정화](testing/GD13MY_SECOND_SESSION_AUDIO.md)

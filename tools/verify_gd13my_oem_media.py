@@ -381,6 +381,16 @@ def read_recovery_journal(path, mbr, media_sectors):
     return dict(iter_recovery_journal(path, mbr, media_sectors))
 
 
+def read_recovery_series(paths, mbr, media_sectors):
+    """Validate each emergency result against the preceding partition table."""
+    combined = {}
+    for path in paths:
+        records = read_recovery_journal(path, mbr, media_sectors)
+        mbr = records[DISK_START_LBA]
+        combined.update(records)
+    return combined, mbr
+
+
 def iter_recovery_journal(path, mbr, media_sectors):
     if len(mbr) != 512 or mbr[510:] != b'\x55\xaa':
         raise ValueError('Invalid recovery source MBR')
@@ -451,8 +461,8 @@ def main():
     parser.add_argument('--seconds', default=140, type=int, metavar='1..3600')
     parser.add_argument('--settings-journal', type=Path,
                         help='Seed DiskA3 sectors from a prior boot without copying the internal media')
-    parser.add_argument('--recovery-journal', type=Path,
-                        help='Replay the MBR and DiskA writes from recovery on the same full media')
+    parser.add_argument('--recovery-journal', type=Path, action='append', default=[],
+                        help='Replay an MBR and DiskA recovery journal in chronological order')
     parser.add_argument('--update-journal', type=Path, action='append', default=[],
                         help='Seed an OEM update RAM journal on the input DiskA, in chronological order')
     parser.add_argument('--ram-journal', type=Path,
@@ -465,6 +475,7 @@ def main():
     parser.add_argument('--frame', type=Path, help='Save the final guest LCD frame to a new PNG')
     parser.add_argument('--trace-installer', type=Path, help='Trace selected native instructions using the original install.exe')
     parser.add_argument('--trace-ucomh', action='store_true', help='Observe stock system manager update and registration')
+    parser.add_argument('--trace-autostartup', action='store_true', help='Observe the ROM loader and ShellExecute edges')
     parser.add_argument('--calibrate', action='store_true', help='Replay stock touchscreen calibration through virtual input')
     panel_arg = parser.add_mutually_exclusive_group()
     panel_arg.add_argument('--ui-control', type=Path,
@@ -521,7 +532,7 @@ def main():
         parser.error('--without-usb requires a stock calibrated cold boot with the stock GLES model')
     if args.disk is None and (not args.stock_launcher or args.trace_ucomh):
         parser.error('--disk is required without a full-media stock boot or with compact DiskA tracing')
-    if args.recovery_journal and (not (args.stock_launcher and args.calibrate) or args.settings_journal):
+    if args.recovery_journal and not (args.stock_launcher and args.calibrate):
         parser.error('--recovery-journal requires a calibrated stock boot with the original recovery backing')
     if args.recovery_journal and args.without_usb and (args.ui_control or args.ui_replay):
         parser.error('The recovery cold boot automatically verifies the stock menu')
@@ -571,10 +582,9 @@ def main():
             recovery_seed = {}
             if args.recovery_journal:
                 try:
-                    recovery_seed = read_recovery_journal(args.recovery_journal, mbr, end - DISK_START_LBA)
+                    recovery_seed, mbr = read_recovery_series(args.recovery_journal, mbr, end - DISK_START_LBA)
                 except (OSError, ValueError) as error:
                     parser.error(str(error))
-                mbr = recovery_seed[DISK_START_LBA]
             partitions = disk_partition_ranges(mbr)
             backing = AppPartitionOverlay(media, app) if app is not None else media
             writes = (0, end) if args.volatile_writes else None
@@ -591,9 +601,8 @@ def main():
                     parser.error('The settings journal requires a valid DiskA3 partition')
                 card.initial_sectors = read_partition_journal(args.settings_journal, *settings['lba'])
             recovery_seed_count = len(recovery_seed)
-            if recovery_seed:
-                card.initial_sectors = recovery_seed
-            settings_seed_count = len(card.initial_sectors) - recovery_seed_count
+            settings_seed_count = len(card.initial_sectors)
+            card.initial_sectors.update(recovery_seed)
             update_seed_count = 0
             try:
                 for journal in args.update_journal:
@@ -633,6 +642,11 @@ def main():
                 usb.attach_on_stock_startup(run.cpu)
             installer_trace = trace_oem_installer(run, args.trace_installer) if args.trace_installer else None
             ucomh_trace = trace_oem_ucomh(run, args.disk) if args.trace_ucomh else None
+            startup_trace = None
+            if args.trace_autostartup:
+                from verify_gd13my_oem_recovery import trace_stock_startup
+
+                startup_trace = trace_stock_startup(run)
             renderer = None
             if args.software_gl_app:
                 from gd13my_software_gl import GuestGL
@@ -671,6 +685,8 @@ def main():
                 report['app_snapshots'] = run.app_snapshots.reports
             if ucomh_trace is not None:
                 report['native_ucomh'] = ucomh_trace
+            if startup_trace is not None:
+                report['native_autostartup'] = startup_trace
             if navi_trace is not None:
                 report['native_navigation'] = navi_trace
             if shell_probe is not None:

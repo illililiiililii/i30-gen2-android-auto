@@ -1,5 +1,7 @@
 # GD13MY Android Auto 에이전트 인계
 
+최신 125개 APP의 새 OEM 설치를 순정 업데이트 승인부터 진행해 전체 CRC, APP 헤더 MD5, MICOM 인계, APP 적용과 USB 없는 순정 메뉴를 확인했다. 정상 PE 상태에서 멈춘 로더의 PC 사본은 미디어 없이 가상 강제 부팅하면 순정 Explorer에 진입했고, 뒤늦게 연결한 TFAT16 USB로 공식 119개와 순정 메뉴를 복원했다. 실기 설치는 **HOLD**다. [최종 설치 안전성과 실기 벤치](docs/testing/GD13MY_FINAL_INSTALL_SAFETY.md)
+
 .061 배포용 APP 125개에서 `i30usb.dll`만 갱신했다. VID1 표시 단계에서 실패하면 H.264 기록을 소프트웨어 디코더에 전달하고, 핸들을 반환하지 못한 세션은 새 VID1 접근을 차단한다. OEM 설치 USB 44개와 순정 TFAT16 복구 USB 57개의 파일 읽기 검사를 마쳤다. 중단된 가상 DiskA에서 순정 비상 설치, 두 FAT의 공식 APP 119개, USB 없는 콜드 부팅의 순정 메뉴 픽셀을 확인했다. 실기 설치는 **HOLD**다. [배포 매체, 독립 복구와 VID1 검증](docs/testing/GD13MY_DEPLOYMENT_RECOVERY_AND_VID1.md)
 
 두 번째 AA 세션의 오디오 실패는 후방카메라 선점이 가상폰의 PCM 재시작 시험을 중단하면서 발생했다. PCM과 STOP을 확인한 뒤 화면 소유권을 바꾸고, 재연결과 수동 재실행의 개별 시험음을 호스트 WAV로 검증한다. PC 뷰어에 DMA 취소 시 포트별 큐 초기화와 명시적인 가상 버튼음을 적용했다. [재연결과 오디오 안정화](docs/testing/GD13MY_SECOND_SESSION_AUDIO.md) · 실기 설치 **HOLD**

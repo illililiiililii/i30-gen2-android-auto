@@ -11,7 +11,7 @@ from pyfatfs.PyFatFS import PyFatBytesIOFS
 
 from build_gd13my_app_archive import ARCHIVE_NAMES, stock_members
 from verify_gd13my_oem_media import (AppPartitionOverlay, DISK_START_LBA, disk_partition_ranges, installer_stage_passed,
-                                     iter_recovery_journal, read_recovery_journal, read_update_journal)
+                                     iter_recovery_journal, read_recovery_series, read_update_journal)
 
 
 def audit_geometry(source, journals):
@@ -62,14 +62,15 @@ def audit_geometry(source, journals):
             'total_partition_bytes_lost': sum(item['partition_bytes_lost'] for item in stages)}
 
 
-def audit(source, journal_path, stock, updates=(), disk=None):
+def audit(source, journal_path, stock, updates=(), disk=None, *, prior_recoveries=()):
     expected = {key.casefold(): value for key, value in stock_members(*(
         (stock / name).read_bytes() for name in ARCHIVE_NAMES)).items()}
     app_source = disk.open('rb') if disk else nullcontext()
     with source.open('rb') as stream, app_source as app:
         source_mbr = stream.read(512)
-        records = read_recovery_journal(journal_path, source_mbr, source.stat().st_size // 512)
-        recovered = records.pop(DISK_START_LBA)
+        records, recovered = read_recovery_series((*prior_recoveries, journal_path), source_mbr,
+                                                  source.stat().st_size // 512)
+        del records[DISK_START_LBA]
         partitions = disk_partition_ranges(recovered)
         for update in updates:
             records.update(read_update_journal(update, partitions))

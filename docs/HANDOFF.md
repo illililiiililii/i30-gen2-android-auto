@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+최신 후보의 새 준비·적용 기록, 설치 중단 상태의 섹터 저널, 프로세스 생성 후 대기 중인 로더의 복구 증거는 이 채팅 로컬 `work/gd13my-final-install-6424de7/`에 있다. [최종 설치 안전성](testing/GD13MY_FINAL_INSTALL_SAFETY.md)에 매체 해시와 실기 전제 조건을 기록했다.
+
 `build/gd13my-deployment-hold-818d/`에 일반 OEM 설치 패키지와 ARM 검사 결과를 보관했다. 독립 TFAT16 USB의 로컬 위치, 파일별 읽기 검사, 실기 서비스 진입점과 VID1의 남은 검증은 [배포 후보와 독립 복구](testing/GD13MY_DEPLOYMENT_RECOVERY_AND_VID1.md)에서 재개한다.
 
 두 번째 USB 세션의 오디오 회귀 재현과 WAV는 `build/gd13my-autonomous-stability/second-aa-session/`에 보관했다. 가상폰 시험기의 후방 타이밍, 포트별 큐 초기화, 효과음 경계는 [AA 재연결과 오디오 안정화](testing/GD13MY_SECOND_SESSION_AUDIO.md)에 기록했다.
