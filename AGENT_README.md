@@ -4,7 +4,7 @@
 
 순정 COM4의 UART 레지스터와 GPIO28 인터럽트, GPIO92 리셋을 모델링했다. .061 WinCE에서 기동 알림 아홉 바이트를 읽고 Bluetooth 정상 기동 분기에 들어갔으며 폰 메뉴 초기화 완료는 계속 조사한다. 가상 MICOM의 `D0 59` 상태 응답으로 순정 버튼음 설정과 `D0 E1 01` 요청을 확인했다. 가상 WinCE VID1의 D3D11VA 디코드 40프레임과 최종 LCD 출력, 순정 카메라의 CCDC·IRQ24와 주차선이 겹친 카운트다운을 확인했다. 저장된 TFAT16 저널 두 개에서 각 512바이트의 파티션 감소를 재검사했다. 실기 설치는 HOLD다. [근거, 한계와 재현](docs/testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
 
-Windows 로컬 Bluetooth 라디오와 COM4 상태를 뷰어에 추가했다. 가상 FM/AM은 순정 MICOM 상태 교환을 구현한다. .061 DMB ARM 표면과 VID1 경계에 시험 MPEG-TS를 공급해 D3D11VA 300/300프레임을 확인했다. 순정 튜너 스캔과 DMB 최종 LCD는 검증 대기다. [DMB·라디오 상세](docs/testing/GD13MY_AUTONOMOUS_STABILIZATION.md#dmb-영상과-가상-라디오)
+Windows 로컬 Bluetooth 라디오와 COM4 상태를 뷰어에 추가했다. 가상 FM/AM은 순정 MICOM 상태 교환을 구현한다. .061 DMB ARM 표면과 VID1 경계에 시험 MPEG-TS를 공급해 D3D11VA 300/300프레임을 확인했다. 가상 I2C1 튜너에서는 순정 ARM 검색이 181.280 MHz의 시험 영상 채널을 찾았다. 전체 WinCE DMB 표시와 SPI3 영상 경로는 확인 중이다. [DMB·라디오 상세](docs/testing/GD13MY_AUTONOMOUS_STABILIZATION.md#dmb-영상과-가상-라디오)
 
 ## 2026-12-08 PC 하드웨어·순정 오디오 후속
 

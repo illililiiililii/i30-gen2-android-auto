@@ -45,13 +45,16 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 
 ## DMB 영상과 가상 라디오
 
-**VERIFIED · 순정 ARM 디코더 호출과 호스트 D3D11VA.** `tools/gd13my_countdown.py --dmb-ts-only`로 30초, 352×240, 10 FPS의 H.264 MPEG-TS를 생성했다. 호스트에서 역다중화한 액세스 유닛을 .061 `GDDTDMB.exe`의 ARM 경로에 넣어 표면 `Lock → VID1 IOCTL → Unlock`을 실행했다. D3D11VA가 300/300 프레임을 디코딩했고 Unlock에서 번호를 검사했다. UYVY 50,688,000바이트, 디코드 총 0.287초, 변환과 게스트 복사 0.085초를 기록했다. `dmb.dll`의 순정 튜너 검색은 I2C1 `0x40`의 레지스터 `0x560e`에서 `0xffff`를 읽는 단계가 남아 있다. 이 ARM 시험은 DMB 앱의 네이티브 역다중화, 채널 진입 또는 최종 LCD까지 포함하지 않는다.
+**VERIFIED · 순정 ARM 디코더 호출과 호스트 D3D11VA.** `tools/gd13my_countdown.py --dmb-ts-only`로 30초, 352×240, 10 FPS의 H.264 MPEG-TS를 생성했다. 호스트에서 역다중화한 액세스 유닛을 .061 `GDDTDMB.exe`의 ARM 경로에 넣어 표면 `Lock → VID1 IOCTL → Unlock`을 실행했다. D3D11VA가 300/300 프레임을 디코딩했고 Unlock에서 번호를 검사했다. UYVY 50,688,000바이트, 디코드 총 0.287초, 변환과 게스트 복사 0.085초를 기록했다. 이 ARM 시험은 DMB 앱의 네이티브 역다중화, 채널 진입 또는 최종 LCD까지 포함하지 않는다.
+
+**VERIFIED · 순정 ARM 튜너 검색.** I2C1 `0x40`의 연결 확인 레지스터는 논리 주소 `0x0e56`이다. 16비트 서브 주소가 WinCE 순서로 치환되어 I2C 데이터 바이트 `0e 56`으로 전송된다. .061 `dmb.dll`의 RF 행 3에서 181.280 MHz를 구별하고 16비트 레지스터, 초기화, PHY 동기화, 384바이트 FIC 및 CRC를 구현했다. 원본 ARM 코드 `0x10005c30`은 183.008 MHz에서 실패하고 181.280 MHz에서 `GD13MY PC / PC COUNTDOWN`을 영상 서비스 테이블에 한 건 등록했다. 튜너 분리 뒤 순정 읽기는 `0xffff`다. 이 시험은 Windows CE의 CEDDK I2C 호출과 시간 함수를 대역 처리한다. 전체 WinCE UI에서의 스캔과 SPI3 영상 전송은 별도다. [INC 계열 레지스터와 FIC 흐름](https://github.com/LineageOS/android_kernel_samsung_smdk4412/blob/lineage-17.0/drivers/media/tdmb/t3900/INC_PROCESS.c)
 
 ```powershell
 $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 & $py tools/gd13my_countdown.py --dmb-ts-only build/dmb-transport
 & $py tools/verify_ce_dsp_frame_lease.py --dmb-video-ts build/dmb-transport/gd13my-dmb-reference.ts `
   --dmb-host-backend d3d11va --compiler $ceCompiler --stock-disk $stockDisk --output build/dmb-arm-host
+& $py tools/verify_gd13my_dmb_tuner.py $extractedDmbDriver
 ```
 
 **VERIFIED · 장치 단위 시험.** `--virtual-radio`는 순정 `LibRadio.dll`의 `49` 요청에 V850 형식의 `59` 상태를 보낸다. 뷰어에서 FM1, FM2, AM을 선택하고 시험 방송국을 탐색할 수 있으며, 주파수는 대역별로 유지된다. 신호 강도는 시험 프로필이며 RF 및 라디오 PCM은 미구현이다.

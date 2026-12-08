@@ -214,12 +214,14 @@ class WindowedRun(KernelRun):
     rear_camera = None
     vehicle_sensors = None
     radio = None
+    dmb = None
 
     def __init__(self, image, card, messages, pointer, menu_button, closing, output, *, omap_public_rom=None,
                  display_mode=3, assist_navi_start=False, assist_touch_calibration=False, phone_port=None,
                  controls=None, projection=None, auto_calibrate=False, boot_trace=False, usb_clock_units=None,
                  live_png=False, musb=None, micom_version=None, rtc=None, virtual_gps=False,
-                 virtual_bluetooth=False, virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False):
+                 virtual_bluetooth=False, virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False,
+                 virtual_dmb=False):
         self.touch = TouchController()
         self.gps_uart = None
         if virtual_gps:
@@ -242,11 +244,16 @@ class WindowedRun(KernelRun):
 
             self.radio = VirtualRadio()
             self.radio_ui_revision = -1
+        if virtual_dmb:
+            from gd13my_dmb_tuner import IncDmbTuner
+
+            self.dmb = {0x40: IncDmbTuner(), 0x41: IncDmbTuner(primary=False)}
+            self.dmb_ui_state = None
         super().__init__(image, 'gd13my', 'boot', guest_exceptions=True, virtual_timer=True,
                          card=card, display=True, timer_irq=True, boot_trace=boot_trace, touch=self.touch,
                          omap_public_rom=omap_public_rom, musb=phone_port.controller if phone_port else musb,
                          rtc=rtc, uart2=self.gps_uart, bluetooth=self.bluetooth, camera=self.rear_camera,
-                         vehicle_sensors=self.vehicle_sensors)
+                         vehicle_sensors=self.vehicle_sensors, dmb=self.dmb)
         self.phone_port = phone_port
         self.usb_clock_units = usb_clock_units
         self.projection = projection
@@ -334,6 +341,9 @@ class WindowedRun(KernelRun):
                 self.micom.set_beep_enabled(pressed)
             elif name == 'camera-input' and self.rear_camera is not None:
                 self.rear_camera.decoder.signal = pressed
+            elif name == 'dmb-input' and self.dmb is not None:
+                for tuner in self.dmb.values():
+                    tuner.configure(pressed)
             elif name == 'radio-band' and self.radio is not None:
                 self.radio.select(pressed)
                 self.micom.panel_source('radio', True)
@@ -534,6 +544,14 @@ class WindowedRun(KernelRun):
         if self.radio is not None and self.radio_ui_revision != self.radio.revision:
             self.radio_ui_revision = self.radio.revision
             self.messages.put(('radio', self.radio.report()))
+        if self.dmb is not None:
+            for tuner in self.dmb.values():
+                tuner.service(ticks, TIMER_HZ)
+            primary = self.dmb[0x40]
+            state = primary.present, primary.locked
+            if state != self.dmb_ui_state:
+                self.dmb_ui_state = state
+                self.messages.put(('dmb', state))
         if self.touch.pending is None and ticks >= self.next_touch_tick:
             try:
                 sample = self.pointer.get_nowait()
@@ -716,7 +734,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
          boot_trace=False, show_map_preview=False, host_utc_offset=None, boot_clock_units=None, usb_clock_units=None,
          live_png=False, sample_performance=False, guest_audio_settings=None, host_filetime=False,
          host_gl_backend=None, guest_rtc=False, virtual_gps=False, virtual_bluetooth=False, vid1_host_backend=None,
-         virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False):
+         virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False, virtual_dmb=False):
     phone_port = None
     try:
         if boot_clock_units is not None:
@@ -775,7 +793,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                                   boot_trace=boot_trace, usb_clock_units=usb_clock_units, live_png=live_png,
                                   rtc=rtc, virtual_gps=virtual_gps, virtual_bluetooth=virtual_bluetooth,
                                   virtual_camera=virtual_camera, gps_pulses_per_km=gps_pulses_per_km,
-                                  virtual_radio=virtual_radio)
+                                  virtual_radio=virtual_radio, virtual_dmb=virtual_dmb)
                 if host_filetime:
                     from gd13my_guest_clock import install_test_filetime
 
@@ -865,6 +883,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                     report['virtual_camera'] = run.rear_camera.report()
                 if run.radio is not None:
                     report['virtual_radio'] = run.radio.report()
+                if run.dmb is not None:
+                    report['virtual_dmb'] = {hex(address): tuner.status() for address, tuner in run.dmb.items()}
                 report['media']['overlay_sectors'] = len(card.overlay)
                 if restored is not None:
                     report['media']['restored_diska_sectors'] = restored
@@ -905,6 +925,7 @@ def main():
                         help='Supply a virtual countdown source to the stock rear-camera driver')
     parser.add_argument('--virtual-radio', action='store_true',
                         help='Attach a virtual FM/AM tuner with MICOM status and tuning')
+    parser.add_argument('--virtual-dmb', action='store_true', help='Attach the synthetic INC T-DMB ensemble')
     parser.add_argument('--save-state', type=Path, help='Keep guest DiskA and DiskA3 writes in a separate state database')
     parser.add_argument('--live-png', action='store_true', help='Write each changed LCD frame as a diagnostic PNG')
     parser.add_argument('--usb-port', metavar='BUS-PORT|auto',
@@ -1139,7 +1160,7 @@ def main():
                     'host_gl_backend': host_gl_backend, 'guest_rtc': args.guest_rtc, 'virtual_gps': args.virtual_gps,
                     'virtual_bluetooth': args.virtual_bluetooth, 'vid1_host_backend': vid1_backend,
                     'virtual_camera': args.virtual_camera, 'gps_pulses_per_km': args.gps_pulses_per_km,
-                    'virtual_radio': args.virtual_radio},
+                    'virtual_radio': args.virtual_radio, 'virtual_dmb': args.virtual_dmb},
             daemon=True,
         )
         ignition_on.configure(state='disabled')
@@ -1153,6 +1174,8 @@ def main():
             bluetooth_host.set('Windows 어댑터 확인 중')
         if args.virtual_camera:
             camera_input.set(True)
+        if args.virtual_dmb:
+            dmb_input.set(True)
         worker.start()
 
     def power_off():
@@ -1235,6 +1258,10 @@ def main():
                 frequency = payload['frequency_khz']
                 units = f'{frequency} kHz' if payload['band'] == 'AM' else f'{frequency / 1000:.1f} MHz'
                 radio_status.set(f"{payload['band']} {units} · 모의 신호 {payload['virtual_signal']}%")
+            elif kind == 'dmb':
+                present, locked = payload
+                dmb_status.set('181.280 MHz · 시험 채널 동기화' if locked else
+                               '가상 DMB · 채널 검색 대기' if present else '가상 DMB · 분리됨')
             elif kind == 'idle':
                 idle = True
             elif kind == 'resumed':
@@ -1452,6 +1479,14 @@ def main():
         for direction, label in ((-1, '이전 방송국'), (1, '다음 방송국')):
             tk.Button(radio_bar, text=label,
                       command=lambda step=direction: queue_panel(('radio-seek', step))).pack(side='left', padx=2)
+    if args.virtual_dmb:
+        dmb_input = tk.BooleanVar(value=True)
+        dmb_status = tk.StringVar(value='가상 DMB · 초기화 대기')
+        dmb_bar = tk.Frame(root)
+        dmb_bar.pack(fill='x', padx=8)
+        tk.Checkbutton(dmb_bar, variable=dmb_input, text='DMB 시험 튜너',
+                       command=lambda: queue_panel(('dmb-input', dmb_input.get()))).pack(side='left')
+        tk.Label(dmb_bar, textvariable=dmb_status).pack(side='left')
 
     menu_control = tk.Button(controls, text='내비 메뉴 (F2)', command=open_navigation_menu)
     menu_control.pack(side='right', padx=8)

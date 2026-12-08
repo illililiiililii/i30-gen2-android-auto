@@ -653,9 +653,13 @@ class I2cBus(EmptyI2c):
     STAT, COUNT, DATA, CONTROL, ADDRESS, FIFO = 8, 0x18, 0x1c, 0x24, 0x2c, 0x40
     READY, RX, TX, BUSY = 4, 8, 16, 1 << 12
 
-    def __init__(self, devices):
+    def __init__(self, devices, *, address_bytes=1, register_bytes=1, max_transfer=32):
         super().__init__()
         self.devices = dict(devices)
+        self.address_bytes = address_bytes
+        self.register_bytes = register_bytes
+        self.register_space = (1 << (8 * address_bytes)) * register_bytes
+        self.max_transfer = max_transfer
         self.address = None
         self.remaining = 0
         self.transmit = self.stop = False
@@ -667,11 +671,11 @@ class I2cBus(EmptyI2c):
         self.remaining -= 1
         RegisterBank.write(self, self.COUNT, 2, self.remaining)
         if not self.remaining:
-            if self.transmit and self.writes:
-                pointer = self.writes[0]
-                for value in self.writes[1:]:
+            if self.transmit and len(self.writes) >= self.address_bytes:
+                pointer = int.from_bytes(self.writes[:self.address_bytes], 'big') * self.register_bytes
+                for value in self.writes[self.address_bytes:]:
                     self.devices[self.address].write(pointer, value)
-                    pointer = (pointer + 1) & 255
+                    pointer = (pointer + 1) % self.register_space
                 self.pointers[self.address] = pointer
             self.busy = not self.stop
             RegisterBank.write(self, self.STAT, 2, self.READY)
@@ -687,7 +691,7 @@ class I2cBus(EmptyI2c):
         if offset == self.DATA and self.remaining and not self.transmit:
             pointer = self.pointers[self.address]
             value = self.devices[self.address].read(pointer)
-            self.pointers[self.address] = (pointer + 1) & 255
+            self.pointers[self.address] = (pointer + 1) % self.register_space
             self.step()
             return value
         return super().read(offset, size)
@@ -701,7 +705,8 @@ class I2cBus(EmptyI2c):
             self.busy = False
             count = super().read(self.COUNT, 2)
             self.address = super().read(self.ADDRESS, 2)
-            if self.address in self.devices and 0 < count <= 32:
+            device = self.devices.get(self.address)
+            if device is not None and getattr(device, 'present', True) and 0 < count <= self.max_transfer:
                 self.transmit = bool(value & (1 << 9))
                 self.stop = bool(value & 2)
                 if self.transmit or self.address in self.pointers:
@@ -1227,7 +1232,7 @@ class SyncTimer(RegisterBank):
 
 def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, timer_irq=False,
                  touch=None, dma=None, musb=None, rtc=None, uart2=None, bluetooth=None, camera=None,
-                 vehicle_sensors=None):
+                 vehicle_sensors=None, dmb=None):
     timer = GpTimer(timer_clock)
     i2c = {irq: EmptyI2c() for irq in (56, 57, 61)}
     i2c2 = {}
@@ -1237,6 +1242,8 @@ def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, 
         i2c2[0x21] = camera.decoder
     if i2c2:
         i2c[57] = I2cBus(i2c2)
+    if dmb is not None:
+        i2c[56] = I2cBus(dmb, address_bytes=2, register_bytes=2, max_transfer=4096)
     spi = EmptyMcSpi(touch)
     spi2 = EmptyMcSpi()
     uart1 = OmapUart()
