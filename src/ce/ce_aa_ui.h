@@ -19,10 +19,10 @@ uint32_t SetTextColor(CE_HANDLE, uint32_t);
 #endif
 
 enum {
-    I30_UI_BACKGROUND = 0x221a13, I30_UI_PANEL = 0x32271c,
-    I30_UI_CONTROL = 0x473526, I30_UI_BORDER = 0x75573d,
-    I30_UI_ACTIVE = 0x5f5730, I30_UI_PRESSED = 0x7b663e, I30_UI_ACCENT = 0xcdd27e,
-    I30_UI_TEXT = 0xf6f2ea, I30_UI_MUTED = 0xc4bcb0, I30_UI_WARNING = 0x8ac8ff,
+    I30_UI_BACKGROUND = 0x251b16, I30_UI_HEADER = 0x352921, I30_UI_RULE = 0x53463d,
+    I30_UI_CONTROL = 0x4a413b, I30_UI_BORDER = 0x71655e,
+    I30_UI_ACTIVE = 0x7c6653, I30_UI_PRESSED = 0x2b2420, I30_UI_FOCUS = 0xc4b4a3,
+    I30_UI_TEXT = 0xf6f3ee, I30_UI_MUTED = 0xc8bfb7, I30_UI_WARNING = 0xa5d0ff,
     I30_UI_CENTER = 1, I30_UI_SINGLE_LINE = 0x24
 };
 
@@ -33,8 +33,8 @@ static inline CE_HANDLE i30_ui_font(int heading)
         uint8_t charset_flags[8];
         CE_WCHAR face[32];
     } fonts[] = {
-        {-23, 0, 0, 0, 400, {0, 0, 0, 129}, {0}},
-        {-34, 0, 0, 0, 700, {0, 0, 0, 129}, {0}}
+        {-22, 0, 0, 0, 400, {0, 0, 0, 129}, {0}},
+        {-29, 0, 0, 0, 700, {0, 0, 0, 129}, {0}}
     };
     return CreateFontIndirectW(&fonts[!!heading]);
 }
@@ -63,8 +63,8 @@ static inline int i30_ui_text(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *text
 static inline void i30_ui_control(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *label,
                                   CeRect rect, int selected, int pressed, int focused)
 {
-    i30_ui_fill(dc, rect, selected || focused ? I30_UI_ACCENT : I30_UI_BORDER);
-    CeRect face = {rect.left + 2, rect.top + 2, rect.right - 2, rect.bottom - 2};
+    i30_ui_fill(dc, rect, selected || focused ? I30_UI_FOCUS : I30_UI_BORDER);
+    CeRect face = {rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1};
     i30_ui_fill(dc, face, pressed ? I30_UI_PRESSED : selected ? I30_UI_ACTIVE : I30_UI_CONTROL);
     i30_ui_text(dc, font, label, face, I30_UI_TEXT, I30_UI_CENTER);
 }

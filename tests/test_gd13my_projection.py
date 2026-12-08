@@ -222,11 +222,16 @@ class Gd13myProjectionTests(unittest.TestCase):
         peer.pcm_start_tick = 0
         peer.pcm_last_ack_tick = None
         peer.pcm_stopped = False
-        peer.start_playback(36)
+        with patch('verify_gd13my_virtual_phone.monotonic', return_value=100):
+            peer.start_playback(36)
         self.assertTrue(peer.awaiting_pcm())
         first = peer.pcm_payload[8:]
-        peer.pcm_due = 0
-        peer.pump_playback()
+        peer.pcm_due = 100.35
+        with patch('verify_gd13my_virtual_phone.monotonic', return_value=100.34):
+            peer.pump_playback()
+        self.assertEqual(peer.pcm_session, 36)
+        with patch('verify_gd13my_virtual_phone.monotonic', return_value=100.35):
+            peer.pump_playback()
         restarted = peer.pcm_payload[8:]
         self.assertEqual(restarted, capture_tone(550)[8:])
         with TemporaryDirectory() as directory:

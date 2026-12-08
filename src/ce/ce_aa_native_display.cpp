@@ -538,11 +538,12 @@ void paint_status(CE_HANDLE window, Projection *state)
             paint_guide(dc, state);
         } else {
             const auto copy = status_text(state->displayed, state->aare);
-            draw_text(dc, state->heading, L"Android Auto", {30, 35, 770, 106});
-            i30_ui_fill(dc, {52, 125, 748, 307}, I30_UI_PANEL);
-            i30_ui_fill(dc, {52, 125, 748, 129}, copy.warning ? I30_UI_WARNING : I30_UI_ACCENT);
-            painted = draw_text(dc, state->heading, copy.title, {66, 160, 734, 223});
-            i30_ui_text(dc, state->body, copy.detail, {65, 225, 735, 279}, I30_UI_MUTED, I30_UI_CENTER);
+            i30_ui_fill(dc, {0, 0, 800, 73}, I30_UI_HEADER);
+            i30_ui_fill(dc, {0, 72, 800, 73}, I30_UI_RULE);
+            i30_ui_text(dc, state->heading, L"Android Auto", {36, 0, 764, 72}, I30_UI_TEXT, 0);
+            painted = i30_ui_text(dc, state->heading, copy.title, {48, 159, 752, 216},
+                                  copy.warning ? I30_UI_WARNING : I30_UI_TEXT, I30_UI_CENTER);
+            i30_ui_text(dc, state->body, copy.detail, {45, 220, 755, 275}, I30_UI_MUTED, I30_UI_CENTER);
             if (state->aare) {
                 paint_button(dc, state, L"돌아가기", cancel_button, Button::Cancel);
                 paint_button(dc, state, L"AARE 사용법", help_button, Button::Help);

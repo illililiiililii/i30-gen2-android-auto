@@ -469,7 +469,7 @@ class GearheadStartupPhone(StreamingPhone):
             self.pcm_payload = capture_tone(self.pcm_hz + (50 if session == 37 else 0))
         self.pcm_remaining = self.pcm_burst
         self.send(0x8001, bytes((8, session, 16, 0)), channel=self.AUDIO)
-        self.pcm_due = self.clock()
+        self.pcm_due = monotonic()
         self.pump_playback()
 
     def awaiting_pcm(self):
@@ -483,7 +483,8 @@ class GearheadStartupPhone(StreamingPhone):
                 and now - self.pcm_start_tick < 60 * GUEST_TICKS_PER_SECOND)
 
     def pump_playback(self):
-        if self.pcm_due is None or self.quiescing or self.clock() < self.pcm_due:
+        # The phone keeps time while the guest CPU sleeps waiting on USB.
+        if self.pcm_due is None or self.quiescing or monotonic() < self.pcm_due:
             return
         self.pcm_due = None
         if self.pcm_remaining:
@@ -600,7 +601,7 @@ class GearheadStartupPhone(StreamingPhone):
             # DMA legitimately returns the tail after the transport ACK. Keep
             # the channel open long enough to capture it before WaveOut resets.
             delay_ms = (20 if self.pcm_remaining else 350) if self.pcm_burst > 1 else 0
-            self.pcm_due = self.clock() + GUEST_TICKS_PER_SECOND * delay_ms // 1000
+            self.pcm_due = monotonic() + delay_ms / 1000
             self.pump_playback()
         elif (channel, code) == (self.MIC, self.CONFIG):
             assert data == self.SETUP_READY

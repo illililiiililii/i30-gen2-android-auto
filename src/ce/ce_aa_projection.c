@@ -368,7 +368,8 @@ static int present_ddraw(void *context, const I30VideoGeometry *geometry, const 
 {
     Projection *video = context;
 #ifdef I30_RUNTIME_ACCELERATION
-    if (video->acceleration != I30_ACCEL_DDRAW)
+    if (video->acceleration != I30_ACCEL_DDRAW &&
+        !(video->acceleration == I30_ACCEL_DSP && tag == I30_DDRAW_UYVY_TAG))
         return 0;
 #endif
     const CE_HANDLE window = video->window;

@@ -33,7 +33,7 @@ WAVE_CAPTURE_API = ('waveInOpen', 'waveInPrepareHeader', 'waveInAddBuffer', 'wav
                     'waveInReset', 'waveInUnprepareHeader', 'waveInClose')
 SESSION_API = ('GetFileAttributesW', 'RegCreateKeyExW', 'RegSetValueExW', 'RegCloseKey', 'RegDeleteKeyW',
                'CreateEventW', 'GetLastError', 'EventModify', 'CloseHandle', 'WaitForSingleObject',
-               'WaitForMultipleObjects', 'OutputDebugStringW')
+               'WaitForMultipleObjects', 'OutputDebugStringW', 'Sleep')
 UI_API = ('CreateSolidBrush', 'CreateFontIndirectW', 'SelectObject', 'DeleteObject', 'FillRect',
           'DrawTextW', 'SetBkMode', 'SetTextColor')
 SETTINGS_API = (*UI_API, 'GetFileAttributesW', 'RegCreateKeyExW', 'RegSetValueExW', 'RegCloseKey', 'RegDeleteKeyW',

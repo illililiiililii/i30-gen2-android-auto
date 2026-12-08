@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+`build/gd13my-product-final-hold/`의 OEM USB와 `build/gd13my-launcher-assets/product-efa20d46/`의 런처 사본은 [매니페스트 해시](testing/GD13MY_PRODUCT_AND_LAUNCHER.md#최신-app의-가속과-12프레임-회귀)로 식별한다. Windows 바탕화면의 GD13MY WinCE 런처는 로컬 승인 프로필을 확인한다. 이 채팅의 `work/gd13my-product-3072108/`에 엄격 TLS 실폰 로그, 가상폰 PCM·LCD 기록과 신설 OEM 시험 저널이 있다. [차량 FMEA](safety/GD13MY_PRODUCT_FMEA.md)
+
 AA 화면, ARM 빌드, 후보 APP과 WinCE 검증 기록은 이 채팅의 로컬 `work/gd13my-native-ui/`에 있다. 후보와 이전 125개 사이의 변경 범위, 해시와 복구 GPIO 근거는 [AA 화면과 복구 신호](testing/GD13MY_NATIVE_AA_POLISH.md)에 기록했다.
 
 최신 후보의 새 준비·적용 기록, 설치 중단 상태의 섹터 저널, 프로세스 생성 후 대기 중인 로더의 복구 증거는 이 채팅 로컬 `work/gd13my-final-install-6424de7/`에 있다. [최종 설치 안전성](testing/GD13MY_FINAL_INSTALL_SAFETY.md)에 매체 해시와 실기 전제 조건을 기록했다.

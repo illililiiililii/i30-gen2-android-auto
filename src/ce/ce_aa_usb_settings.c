@@ -40,18 +40,18 @@ enum { SAVE = 1, CANCEL = 2, AUTO_CHECK = 1003, BOOT_CHECK, STOCK_AUDIO, USB_AUD
        ACCEL_SOFTWARE, ACCEL_NEON, ACCEL_DDRAW, ACCEL_DSP };
 /* Keep this title in sync with the stock menu's foreground-existing lookup. */
 #define SETTINGS_TITLE L"Android Auto"
-#define STARTUP_LABEL L"USB 연결 시 자동 실행"
-#define BOOT_LABEL L"부팅 시 자동 실행"
+#define STARTUP_LABEL L"USB 연결 시"
+#define BOOT_LABEL L"부팅 시"
 #define STOCK_AUDIO_LABEL L"순정 블루투스 우선"
-#define USB_AUDIO_LABEL L"Android Auto USB 오디오"
+#define USB_AUDIO_LABEL L"USB 오디오"
 #ifdef I30_RUNTIME_ACCELERATION
 static const enum I30Acceleration acceleration_choices[] = {
     I30_ACCEL_SOFTWARE, I30_ACCEL_NEON, I30_ACCEL_DDRAW, I30_ACCEL_DSP
 };
-#define SOFTWARE_LABEL L"소프트웨어"
-#define NEON_LABEL L"NEON"
-#define DDRAW_LABEL L"DirectDraw"
-#define DSP_LABEL L"DSP (실험용)"
+#define SOFTWARE_LABEL L"기본"
+#define NEON_LABEL L"CPU 가속"
+#define DDRAW_LABEL L"표시 가속"
+#define DSP_LABEL L"영상 가속 (시험)"
 #endif
 /* WinCE lays out the template in dialog units. Move the buttons to the same
  * 800×480 pixel grid used by the projection window before the first paint. */
@@ -106,15 +106,15 @@ static const struct {
     const CE_WCHAR *caption;
     CeRect rect;
 } controls[] = {
-    {AUTO_CHECK, STARTUP_LABEL, {36, 123, 390, 180}},
-    {BOOT_CHECK, BOOT_LABEL, {410, 123, 764, 180}},
-    {STOCK_AUDIO, STOCK_AUDIO_LABEL, {36, 226, 390, 283}},
-    {USB_AUDIO, USB_AUDIO_LABEL, {410, 226, 764, 283}},
+    {AUTO_CHECK, STARTUP_LABEL, {215, 106, 483, 162}},
+    {BOOT_CHECK, BOOT_LABEL, {493, 106, 761, 162}},
+    {STOCK_AUDIO, STOCK_AUDIO_LABEL, {215, 201, 483, 257}},
+    {USB_AUDIO, USB_AUDIO_LABEL, {493, 201, 761, 257}},
 #ifdef I30_RUNTIME_ACCELERATION
-    {ACCEL_SOFTWARE, SOFTWARE_LABEL, {36, 329, 208, 386}},
-    {ACCEL_NEON, NEON_LABEL, {221, 329, 393, 386}},
-    {ACCEL_DDRAW, DDRAW_LABEL, {406, 329, 578, 386}},
-    {ACCEL_DSP, DSP_LABEL, {591, 329, 764, 386}},
+    {ACCEL_SOFTWARE, SOFTWARE_LABEL, {215, 296, 327, 352}},
+    {ACCEL_NEON, NEON_LABEL, {337, 296, 458, 352}},
+    {ACCEL_DDRAW, DDRAW_LABEL, {468, 296, 589, 352}},
+    {ACCEL_DSP, DSP_LABEL, {599, 296, 761, 352}},
 #endif
     {CANCEL, L"닫기", {529, 411, 642, 469}},
     {SAVE, L"저장", {652, 411, 764, 469}},
@@ -271,15 +271,19 @@ typedef struct {
 static void paint_settings(CE_HANDLE dc, const SettingsView *view)
 {
     i30_ui_fill(dc, (CeRect){0, 0, 800, 480}, I30_UI_BACKGROUND);
-    i30_ui_fill(dc, (CeRect){36, 79, 764, 82}, I30_UI_ACCENT);
-    i30_ui_text(dc, view->heading, L"Android Auto 설정", (CeRect){36, 13, 764, 73}, I30_UI_TEXT, 0);
-    i30_ui_text(dc, view->body, L"자동 실행", (CeRect){36, 88, 764, 120}, I30_UI_MUTED, 0);
-    i30_ui_text(dc, view->body, L"오디오", (CeRect){36, 191, 764, 223}, I30_UI_MUTED, 0);
+    i30_ui_fill(dc, (CeRect){0, 0, 800, 73}, I30_UI_HEADER);
+    i30_ui_fill(dc, (CeRect){0, 72, 800, 73}, I30_UI_RULE);
+    i30_ui_fill(dc, (CeRect){36, 181, 764, 182}, I30_UI_RULE);
+    i30_ui_fill(dc, (CeRect){36, 276, 764, 277}, I30_UI_RULE);
+    i30_ui_fill(dc, (CeRect){36, 371, 764, 372}, I30_UI_RULE);
+    i30_ui_text(dc, view->heading, L"Android Auto 설정", (CeRect){36, 0, 764, 72}, I30_UI_TEXT, 0);
+    i30_ui_text(dc, view->body, L"자동 실행", (CeRect){36, 106, 202, 162}, I30_UI_TEXT, 0);
+    i30_ui_text(dc, view->body, L"소리 출력", (CeRect){36, 201, 202, 257}, I30_UI_TEXT, 0);
 #ifdef I30_RUNTIME_ACCELERATION
-    i30_ui_text(dc, view->body, L"영상 처리 · 기본값은 소프트웨어", (CeRect){36, 294, 764, 326}, I30_UI_MUTED, 0);
+    i30_ui_text(dc, view->body, L"영상 설정", (CeRect){36, 296, 202, 352}, I30_UI_TEXT, 0);
 #endif
-    i30_ui_text(dc, view->body, view->save_failed ? L"설정을 저장할 수 없습니다. 다시 시도해 주세요." :
-                L"오디오와 영상 설정은 다시 연결하면 적용됩니다.",
+    i30_ui_text(dc, view->body, view->save_failed ? L"설정을 저장하지 못했습니다." :
+                L"다시 연결하면 새 설정이 적용됩니다.",
                 (CeRect){36, 413, 521, 466}, view->save_failed ? I30_UI_WARNING : I30_UI_MUTED, 0);
 }
 
@@ -334,9 +338,9 @@ static int settings_dialog(CE_HANDLE window, uint32_t msg, uint32_t command, int
 #endif
             const CE_WCHAR *caption = controls[i].caption;
             if (id == AUTO_CHECK)
-                caption = view->usb_auto ? L"USB 연결 시 자동 실행 켜짐" : L"USB 연결 시 자동 실행 꺼짐";
+                caption = view->usb_auto ? L"USB 연결 시 · 켜짐" : L"USB 연결 시 · 꺼짐";
             else if (id == BOOT_CHECK)
-                caption = view->boot_auto_enabled ? L"부팅 시 자동 실행 켜짐" : L"부팅 시 자동 실행 꺼짐";
+                caption = view->boot_auto_enabled ? L"부팅 시 · 켜짐" : L"부팅 시 · 꺼짐";
             i30_ui_control(item->dc, view->body, caption, item->rect, selected,
                            item->state & 1U, item->state & 16U);
             return 1;

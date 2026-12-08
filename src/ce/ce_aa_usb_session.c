@@ -14,7 +14,8 @@ uint32_t GetLastError(void);
 uint32_t GetFileAttributesW(const CE_WCHAR *);
 uint32_t WaitForMultipleObjects(uint32_t, const CE_HANDLE *, int, uint32_t);
 
-enum { WIN_ALREADY_EXISTS = 183, WIN_WAIT_TIMEOUT = 258, REG_CREATED_NEW_KEY = 1, REG_SZ = 1 };
+enum { WIN_FILE_NOT_FOUND = 2, WIN_PATH_NOT_FOUND = 3, WIN_ACCESS_DENIED = 5,
+       WIN_ALREADY_EXISTS = 183, WIN_WAIT_TIMEOUT = 258, REG_CREATED_NEW_KEY = 1, REG_SZ = 1 };
 #define HKLM ((CE_HANDLE)0x80000002U)
 
 static const CE_WCHAR autostart[] = WIDE_STRING(I30_USB_STARTUP_PREF);
@@ -65,6 +66,20 @@ static int register_clients(uint32_t *created)
             return 0;
     }
     return 1;
+}
+
+static int unregister_client(const CE_WCHAR *path)
+{
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        int32_t result = RegDeleteKeyW(HKLM, path);
+        if (!result || result == WIN_FILE_NOT_FOUND || result == WIN_PATH_NOT_FOUND)
+            return 1;
+        if (result != WIN_ACCESS_DENIED || attempt == 3)
+            return 0;
+        /* A client that is detaching can briefly retain the temporary key. */
+        Sleep(50);
+    }
+    return 0;
 }
 
 enum { PROJECTION_CANCEL, PROJECTION_SWITCH, PROJECTION_VERSION, PROJECTION_MEDIA,
@@ -173,7 +188,7 @@ static const CE_WCHAR *listen(enum I30UsbListenMode mode, CE_HANDLE cancel,
     for (unsigned i = sizeof(client_keys) / sizeof(client_keys[0]); i; ) {
         --i;
         if (created & (1U << i))
-            clean = (RegDeleteKeyW(HKLM, client_keys[i]) == 0) && clean;
+            clean = unregister_client(client_keys[i]) && clean;
     }
     if (!clean)
         message = L"USB test ended, but the temporary driver registration could not be removed.";
