@@ -975,6 +975,14 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 not self.closing.is_set() and monotonic() >= self.next_frame_time):
             self.inspect_projection()
 
+    def service_panel(self):
+        activity = super().service_panel()
+        if not self.idle_blocked:
+            return activity
+        stage = self.stage
+        self.service_usb_test()
+        return activity or self.stage != stage
+
     def log_touch(self, event):
         with self.output.with_suffix('.touch.jsonl').open('a', encoding='utf-8') as log:
             print(json.dumps({'session': len(self.completed) + 1, **event}), file=log)
@@ -1115,7 +1123,9 @@ class NativeIntegrationRun(NativeMenuVideoRun):
 
     def detach_finished(self):
         serial = self.uart.output[self.detached_at:]
-        return DISPLAY_RELEASED in serial and b'USB Driver STATUS Detach!!!' in serial
+        detached = (b'USB Driver STATUS Detach!!!' in serial or
+                    b'EXT_USB_PortChange(No MassStroage)' in serial and b'SetWaitingStatus g_bAttach' in serial)
+        return not self.phone_port.controller.connected and DISPLAY_RELEASED in serial and detached
 
     def inspect_projection(self):
         now = monotonic()
@@ -1240,6 +1250,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 return
             if camera_cycle and self.green:
                 self.camera_touch_suppressed = False
+                self.camera_focus_tick = None
+                self.camera_clear_tick = None
                 self.camera_resumed_tick = None
                 self.camera_projection_tick = None
                 self.camera_sent_tick = ticks

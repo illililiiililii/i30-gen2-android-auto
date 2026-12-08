@@ -61,7 +61,9 @@ DISPC의 불투명 UYVY 키 합성은 RGB565의 두 바이트를 같은 픽셀�
 
 COM2의 NMEA 수신을 끈 경우에도 차량 속도 입력은 계속 발생한다. 뷰어의 GPS1 표시는 생성 펄스와 GPIO 상태를 실제로 지운 횟수를 함께 기록한다. 순정 `DrFish.exe`의 GNB 입력은 `#` 또는 `$` 헤더, 공백 구분 필드, `&`와 8비트 덧셈 체크섬을 사용한다. `GPRMC` 문자열은 `0x475b8`에서 생성하는 NMEA 출력이다. 이 경계에서는 COM2에 진단용 NMEA를 써도 실제 GNSS fix가 생성되지 않는다.
 
-**VERIFIED · 순정 ARM 메시지 파서.** `--virtual-gps --gps-protocol gnb`는 `DrFish.exe`가 제어하는 GPIO1의 활성 낮음 리셋 뒤 COM2로 `#STAT 0 506 &67`을 보낸다. 순정 수신기 파서 `0x4a72c`와 처리기 `0x4b5ac`는 이 메시지의 ROM 버전을 506으로 읽었다. 마지막 공백을 빼면 같은 체크섬으로도 순정 토크나이저에서 버전 필드를 잃는다. 이후 순정 펌웨어 패치 단계와 GNSS 위치는 검증 대기다.
+**VERIFIED · 순정 ARM 메시지 파서.** `--virtual-gps --gps-protocol gnb`는 `DrFish.exe`가 제어하는 GPIO1 리셋 해제 뒤 COM2로 `#STAT 0 506 &67`을 보낸다. 순정 수신기 파서 `0x4a72c`와 처리기 `0x4b5ac`는 이 메시지의 ROM 버전을 506으로 읽었다. 마지막 공백을 빼면 같은 체크섬으로도 순정 토크나이저에서 버전 필드를 잃는다. 첫 전체 WinCE 회차에서 낮음을 리셋으로 처리한 모델은 기동 메시지를 한 건도 보내지 못했다. 순정 앱이 GPIO1을 높인 뒤 100 ms를 기다리고 내려서 다시 200 ms를 기다리는 순서를 반영했다. 이후 순정 펌웨어 패치 단계와 GNSS 위치는 검증 대기다.
+
+**VERIFIED · 가상 WinCE.** 뷰어에서 36 km/h를 설정하고 0으로 되돌렸다. 순정 GPS1 쪽 GPIO가 생성한 27,189펄스를 모두 확인했다. 지도에 새 위치와 속도 표시가 반영되는 단계는 확보하지 못했다.
 
 ## DMB 영상과 가상 라디오
 
@@ -83,6 +85,8 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 
 **VERIFIED · 장치 단위 시험.** `--virtual-radio`는 순정 `LibRadio.dll`의 `49` 요청에 V850 형식의 `59` 상태를 보낸다. 뷰어에서 FM1, FM2, AM을 선택하고 시험 방송국을 탐색할 수 있으며, 주파수는 대역별로 유지된다. 선택형 `시험 방송 오디오`는 맞춘 가상 방송국의 구분용 PCM을 호스트 오디오 믹서로 보낸다. 미디어나 DMB를 선택하면 라디오 스트림을 지우고, 실제 게스트 미디어가 도착하면 시험 방송을 양보하며, 안내가 들어오면 시험 방송을 감쇠한다. 이 PCM은 외부 튜너를 대신하는 시험 신호다. 실제 RF·순정 SAF7730 방송 수신은 미구현이다.
 
+**VERIFIED · 가상 WinCE UI.** 순정 라디오 화면이 FM2의 101.1 → 107.7 MHz 전환을 표시했다. 순정 DMB TV 화면에도 진입했다. 이 WinCE 회차에서는 DMB 주소 `0x40`이 초기화 레지스터를 접근했으나 채널 잠금 요청이 0회였다. 별도 `0x41` TPEG 튜너는 잠금을 393회 요청했고 DMB 채널과 SPI3 스트림은 시작하지 않았다. 채널 등록과 영상은 위 ARM 및 장치 단위 시험 범위다.
+
 **VERIFIED · Windows 로컬 어댑터.** `--virtual-bluetooth`는 COM4 가상 상태와 Windows Classic Bluetooth 라디오 상태를 각각 표시한다. 호스트에서 연결 허용 상태의 라디오 한 개를 확인했다. Windows의 시스템 A2DP 수신 API는 별도 승인된 연결이 필요하다. 순정 COM4와의 오디오·제어 브리지와 순정 폰 메뉴 활성화는 검증 대기다. [로컬 라디오 API](https://learn.microsoft.com/en-us/windows/win32/api/bluetoothapis/nf-bluetoothapis-bluetoothfindfirstradio) · [시스템 A2DP 수신 API](https://learn.microsoft.com/en-us/uwp/api/windows.media.audio.audioplaybackconnection)
 
 **VERIFIED · 장치 단위 시험.** 가상 COM4는 순정 `TIMBRE_PARAM.dat`에 있는 숫자 인자 15종의 아날로그 오디오 설정을 받아 UART로 응답한다. 잘못된 인자는 승인하지 않으며, `AT*POFF` 뒤 다음 기동에는 GPIO 리셋이 필요하다. 가상 값으로만 동작하며 Windows 페어링이나 외부 오디오 라우팅에는 연결되지 않는다. [Parrot 전원 종료 시퀀스](https://fccid.io/m/0d176fd7eb69dd729c2babc684937124cf32d28fa6244616bf273b6f23f50643.pdf#page=20)
@@ -92,3 +96,7 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 `-CaptureGuestPcm wave` 또는 `dma`는 가상폰에서 400 Hz 시험 PCM을 보내고, 순정 버퍼 승인 또는 McBSP DMA가 받은 비무음 PCM을 WAV로 확인한다. 같은 호스트 믹서 블록에서 순정 안내와 미디어가 함께 활성인 경우를 별도 집계한다. 이 선택은 가상 마이크 경로를 열지 않으며 PC 스피커를 사용하지 않는다.
 
 기존 프로토콜 시험은 PCM 한 블록의 ACK 직후 STOP을 보냈다. 게스트 DMA 완료를 조사하는 캡처 모드에서는 20 ms 블록 24개를 ACK에 맞춰 보내고 마지막 ACK 뒤 게스트 시간 350 ms를 둔다. 그 뒤 STOP과 같은 미디어 채널의 재시작을 각각 확인한다. 기본 프로토콜 시험의 단일 블록 동작은 유지한다.
+
+최신 DSP와 PCM을 함께 확인한 첫 회차는 두 영상 세션 뒤 순정 USB가 `EXT_USB_PortChange(No MassStroage)`와 `SetWaitingStatus g_bAttach`를 기록했지만 기존 시험이 요구하는 폴링 문자열이 없어 대기했다. 이 회차의 휘발성 시험 사본을 종료하고 로그를 보존했다. 시험기는 이후 가상 케이블이 실제 분리됐고 순정 표시 해제와 해당 두 알림을 받으면 진행하며, 게스트가 idle이어도 시험 수명주기 검사를 계속한다.
+
+후속 WaveOut 캡처 회차 124.385초에서 가상 WinCE의 D3D11VA가 48/48프레임을 디코딩해 36,864,000바이트를 기록했고, 두 슬롯을 반환했다. 순정 메뉴로 복귀했다. CLEANUP 한 건은 이미 매핑되지 않은 게스트 범위로 실패했다. WaveOut 승인 버퍼는 20,480바이트였고 48 kHz 스테레오 WAV 5,760프레임은 전부 무음이었다. 두 번째 세션의 카메라 포커스와 PCM 재시작 조건도 이 회차에서 통과하지 못했다. 오디오 동시 출력과 최신 DSP 경로의 카메라 전환은 후속 검증으로 둔다. 순정 안내의 비무음 McBSP 캡처는 별도로 보존한다. [순정 안내 PCM](GD13MY_EMULATOR_HARDWARE_FIDELITY.md#순정-안내-pcm)

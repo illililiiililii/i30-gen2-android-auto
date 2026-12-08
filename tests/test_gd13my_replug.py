@@ -36,6 +36,17 @@ class ReplugTests(unittest.TestCase):
         self.run.camera = False
         self.run.min_free_bytes = 0
 
+    def test_stock_usb_port_close_can_confirm_detach_without_the_poll_message(self):
+        controller = SimpleNamespace(connected=False)
+        self.run.phone_port = SimpleNamespace(controller=controller)
+        self.run.detached_at = 0
+        self.run.uart.output = DISPLAY_RELEASED + b'\nEXT_USB_PortChange(No MassStroage)\n'
+        self.assertFalse(self.run.detach_finished())
+        self.run.uart.output += b'SetWaitingStatus g_bAttach\n'
+        self.assertTrue(self.run.detach_finished())
+        controller.connected = True
+        self.assertFalse(self.run.detach_finished())
+
     def test_accepts_only_matching_candidate_hashes_and_rom_imports(self):
         names = ('i30aa.exe', 'i30nav.dll', 'i30usb.dll')
         imports = [{'ordinal': 1, 'name': 'Example'}]
@@ -150,6 +161,7 @@ class ReplugTests(unittest.TestCase):
 
     def test_detach_waits_for_stock_usb_teardown_after_current_disconnect(self):
         marker = b'USB Driver STATUS Detach!!!'
+        self.run.phone_port = SimpleNamespace(controller=SimpleNamespace(connected=False))
         self.run.detached_at = len(marker)
         self.run.uart.output = marker + DISPLAY_RELEASED
         self.assertFalse(self.run.detach_finished())

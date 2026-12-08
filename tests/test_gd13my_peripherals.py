@@ -320,8 +320,10 @@ class Gd13myPeripheralTests(unittest.TestCase):
         uart = OmapUart()
         gpio = boot_devices(DebugUart(), uart2=uart, gnb=gnb)[0x48310000][1]
         uart.write(4, 1, 1)
-        gpio.write(0x90, 4, gnb.RESET_PIN)
         gpio.write(0x94, 4, gnb.RESET_PIN)
+        gnb.service(uart, 0, 1000)
+        self.assertEqual(gnb.state, 'reset asserted')
+        gpio.write(0x90, 4, gnb.RESET_PIN)
         gnb.service(uart, 100, 1000)
         gnb.service(uart, 219, 1000)
         self.assertFalse(uart.irq_pending())

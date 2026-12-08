@@ -93,7 +93,7 @@ class VirtualGnb(VirtualGnss):
 
     def connect_board(self, uart, gpio):
         self.uart = uart
-        gpio.write(0x3c, 4, gpio.read(0x3c, 4) | self.RESET_PIN)
+        gpio.write(0x3c, 4, gpio.read(0x3c, 4) & ~self.RESET_PIN)
         gpio.output_changed = self.reset_output
 
     def update(self, uart, enabled, fix):
@@ -105,7 +105,8 @@ class VirtualGnb(VirtualGnss):
     def reset_output(self, changed, value):
         if not changed & self.RESET_PIN:
             return
-        if not value & self.RESET_PIN:
+        # DrFish drives GPIO1 high during its reset delay, then clears it.
+        if value & self.RESET_PIN:
             self.state = 'reset asserted'
             self.ready_at = None
             self.uart.input.clear()

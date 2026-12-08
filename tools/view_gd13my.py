@@ -323,6 +323,7 @@ class WindowedRun(KernelRun):
             self.menu_button.clear()
             self.menu_sent = (now, len(self.uart.output))
             self.menu_slow = False
+            self.micom.request_display('navigation')
             self.micom.reply(NAVIGATION_MENU_PACKET)
             self.messages.put(('menu', 'F2 전송 완료 · 순정 내비 응답 확인 중'))
 
@@ -376,6 +377,7 @@ class WindowedRun(KernelRun):
             self.messages.put(('menu', f'내비 볼륨 {level}/18 · MICOM 입력 전송'))
         elif button in NAVIGATION_KEYS:
             packet, name = NAVIGATION_KEYS[button]
+            self.micom.request_display('navigation')
             self.micom.reply(packet)
             self.messages.put(('menu', f'{name} · MICOM 입력 전송'))
         return True
@@ -583,6 +585,8 @@ class WindowedRun(KernelRun):
             self.next_serial_time = now + 1
             if self.vehicle_sensors is not None:
                 self.messages.put(('vehicle_sensors', self.vehicle_sensors.report()))
+                if self.gps_protocol == 'gnb':
+                    self.messages.put(('gnb_status', self.gnss.transmitted))
             if self.dmb is not None:
                 tuner = self.dmb[0x40]
                 transfers = self.dma.dmb_transfers if self.dma is not None else 0
@@ -1340,6 +1344,8 @@ def main():
                                '가상 DMB · 채널 검색 대기' if present else '가상 DMB · 분리됨')
             elif kind == 'vehicle_sensors':
                 vehicle_status.set(f"GPS1 속도 펄스 확인 {payload['acknowledged']:,}/{payload['emitted']:,}")
+            elif kind == 'gnb_status':
+                gps_label.set(f'GNB 기동 {payload:,}회')
             elif kind == 'idle':
                 idle = True
             elif kind == 'resumed':
