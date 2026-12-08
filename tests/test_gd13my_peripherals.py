@@ -504,6 +504,9 @@ class Gd13myPeripheralTests(unittest.TestCase):
         for value in bytes.fromhex('16 02 d0 02 e1 01 30'):
             micom.receive(value)
         self.assertEqual(micom.beep_requests, 1)
+        for value in bytes.fromhex('16 03 d0 02 e1 82 b2 16 04 d0 02 e1 03 34'):
+            micom.receive(value)
+        self.assertEqual(micom.beep_commands, {'01': 1, '82': 1})
         micom.set_beep_enabled(False)
         self.assertFalse(micom.beep_enabled)
 

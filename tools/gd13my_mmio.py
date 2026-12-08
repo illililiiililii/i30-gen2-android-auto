@@ -162,6 +162,7 @@ class MicomCdp:
         self.uart = uart
         self.beep_enabled = True
         self.beep_requests = 0
+        self.beep_commands = Counter()
         self.display_mode = display_mode
         self.version = version
         self.buffer = bytearray()
@@ -254,8 +255,10 @@ class MicomCdp:
             self.reply(bytes((0xd0, 2, 0xd2, self.navigation_volume)))
         elif request == b'\xd0\x01\x49':
             self.set_beep_enabled(self.beep_enabled)
-        elif request == b'\xd0\x02\xe1\x01':
+        elif len(request) == 4 and request[:3] == b'\xd0\x02\xe1' and request[3] in (1, 2, 0x81, 0x82):
+            # V850 .061 dispatches these four types to the external audio DSP.
             self.beep_requests += 1
+            self.beep_commands[f'{request[3]:02x}'] += 1
         elif len(request) == 5 and request[:3] == b'\xd0\x03\xc1' and request[4] == 1:
             self.set_navigation_volume(request[3])
         elif self.radio is not None:

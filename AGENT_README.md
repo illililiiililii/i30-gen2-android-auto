@@ -10,6 +10,8 @@ Windows 로컬 Bluetooth 라디오와 COM4 상태를 뷰어에 추가했다. 가
 
 VID1의 UYVY 변환기를 재사용하고 게스트 메모리에 쓸 중간 Python 복사를 없앴다. 800×480 D3D11VA 변환·복사 중앙값은 0.609 → 0.487 ms였고 비교 픽셀 해시와 피치 패딩을 보존했다. 뷰어의 선택형 가상 라디오 시험 PCM도 미디어 및 안내 우선순위에 연결했다. 순정 비프 요청은 별도 MICOM 오디오 DSP로 전달되는 것을 V850에서 확인했다. [영상과 오디오 경로](docs/testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
 
+800×480의 불투명 VID2 키 합성 중앙값은 93.388 → 10.561 ms로 줄었고 비교 픽셀이 일치했다. 뷰어는 LCD 캡처부터 Tk 제출까지의 지연과 같은 프로세스의 최대 GPU 엔진 사용률을 표시한다. TFAT16 PC 복구 USB의 파일 56개와 순정 설치기 체크섬을 보존했으며 확인한 두 TFAT16 사본의 데이터 클러스터는 모두 32,747개였다. [계측과 복구 검사](docs/testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
+
 ## 2026-12-08 PC 하드웨어·순정 오디오 후속
 
 .061 `SAFPlayer.exe`가 순정 안내 ADPCM을 PCM으로 만든 뒤 WaveOut에서 승인하는 것을 추적했다. 안내는 McBSP2 `0x49022008`, 기존 AA/미디어는 McBSP1 `0x48074008`을 사용한다. 두 전송을 독립 진행하도록 수정하고 순정 가상주행에서 DMA 완료 355회, 호스트 비무음 PCM 블록 813개와 WAV를 확인했다. I2C2 Epson RTC의 순정 읽기, Intel UHD WGL과 호스트 투사의 D3D11VA·DXVA2도 확인했다. 가상 COM2 NMEA는 유효한 순정 GPS fix까지 확인되지 않았다. 실기 설치는 HOLD다. [시험 결과와 재현 조건](docs/testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)

@@ -47,6 +47,8 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 
 DISPC의 불투명 UYVY 키 합성은 RGB565의 두 바이트를 같은 픽셀에서 비교해 한 행의 RGB를 선택한다. 800×480 호스트 합성 시험에서 픽셀 SHA-256이 일치했고, 드문 컨트롤을 포함한 영상의 중앙값은 93.388 → 10.561 ms, 교차 패턴은 115.191 → 14.255 ms였다. 반투명 레이어는 기존 산술을 사용한다. 이 수치는 WinCE 전체 프레임률과 별개인 호스트 합성 시험이다.
 
+뷰어는 프로세스 CPU, 화면 변경률, Tk 제출 시간 및 게스트 LCD 스냅샷부터 Tk 제출까지 걸린 시간을 표시한다. GPU 수치는 Windows PDH가 반환한 뷰어 프로세스의 엔진별 사용률 중 최대다. 실제 D3D11VA 연속 디코드 검사에서 29.0%, 29.4%를 읽었고 PDH 조회는 각각 2.35, 1.36 ms였다. 카운터 또는 프로세스 인스턴스가 없으면 뷰어에 수치가 표시되지 않는다. [Windows PDH 배열 조회](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhgetformattedcounterarrayw)
+
 ## 후방 영상 및 GPS1 입력
 
 **VERIFIED · 가상 WinCE.** `camera.dll`의 ADV7180 I2C2 주소 `0x21`, ISP `0x480bc000` 및 CCDC `0x480bc600`을 대조했다. 순정 드라이버가 NTSC 상태를 읽고 물리 `0x84177000`을 지정했다. 데스크톱 시험에서 캡처 버퍼 쓰기 167회와 순정 IST의 IRQ24 확인 167회를 얻었다. 이어진 가상폰 시험에서 720×576 UYVY 캡처 버퍼를 읽는 순정 DISPC VID2의 700×476 입력과 800×480 출력을 확인했다. 첫 시험 영상의 27초 표시와 순정 주차선이 최종 LCD 픽셀에 함께 나타났다. 후진 해제 뒤 AA 영상이 복귀했다. [ADV7180 상태 레지스터](https://www.analog.com/media/en/technical-documentation/data-sheets/adv7180.pdf#page=24) · [OMAP3 CCDC 레지스터](https://sources.debian.org/src/linux/6.1.4-1/drivers/media/platform/ti/omap3isp/ispreg.h)

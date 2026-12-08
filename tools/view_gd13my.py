@@ -739,7 +739,7 @@ class WindowedRun(KernelRun):
         self.last_frame = frame
         self.last_frame_size = report['width'], report['height']
         stats['frames'] += 1
-        self.messages.put(('frame', frame))
+        self.messages.put(('frame', (frame, started)))
         if self.live_png:
             self.save_lcd_snapshot()
 
@@ -885,7 +885,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                     report['stock_map'] = renderer.map_report()
                 report['virtual_micom_requests'] = list(run.micom.exchanges)
                 report['virtual_micom_beep'] = {'enabled': run.micom.beep_enabled,
-                                               'requests': run.micom.beep_requests}
+                                               'requests': run.micom.beep_requests,
+                                               'commands': dict(run.micom.beep_commands)}
                 if rtc is not None:
                     report['guest_rtc'] = {'reads': rtc.read_count, 'writes': rtc.write_count, 'offset': rtc.offset}
                     if rtc_path is not None and report['stop'] != 'guest_error':
@@ -1118,6 +1119,18 @@ def main():
         tk.OptionMenu(gl_bar, gl_mode, 'auto', 'software').pack(side='right')
         tk.Label(gl_bar, text='호스트 OpenGL · 다음 시동에 적용').pack(side='right')
 
+    gpu_usage = None
+    if sys.platform == 'win32' and (args.vid1_host_backend or args.software_gl_app):
+        from gd13my_gpu_usage import GpuEngineUsage
+
+        gpu_status = tk.StringVar(value='GPU 엔진 최대 —')
+        try:
+            gpu_usage = GpuEngineUsage()
+        except (OSError, AttributeError):
+            gpu_status.set('GPU 엔진 계측 사용 불가')
+        gpu_bar = vid1_bar if args.vid1_host_backend else gl_bar
+        tk.Label(gpu_bar, textvariable=gpu_status).pack(side='left', padx=8)
+
     pointer = SimpleQueue()
     panel = SimpleQueue()
     menu_button = Event()
@@ -1136,6 +1149,7 @@ def main():
     presentation = {}
     perf_wall, perf_cpu = monotonic(), process_time()
     perf_frames, perf_submit_ms, perf_label = 0, 0.0, ''
+    scanout_to_tk_ms = None
     boot_output = None
     active_gps_protocol = args.gps_protocol
 
@@ -1149,7 +1163,7 @@ def main():
         nonlocal displayed_frame, picture, stock_frame, projected_frame, guest_visible, navigation_ready, pressed
         nonlocal idle, last_heartbeat, guest_seconds, touches, map_view, map_picture, power_error
         nonlocal perf_wall, perf_cpu, perf_frames, perf_submit_ms, perf_label
-        nonlocal active_gps_protocol
+        nonlocal active_gps_protocol, scanout_to_tk_ms
         if window_closing or power_stopping or (worker is not None and worker.is_alive()):
             return
         # The previous boot has released USB and committed its DiskA overlay before this starts.
@@ -1169,6 +1183,7 @@ def main():
         power_error = None
         perf_wall, perf_cpu = monotonic(), process_time()
         perf_frames, perf_submit_ms, perf_label = 0, 0.0, ''
+        scanout_to_tk_ms = None
         host_gl_backend = None
         if args.software_gl_app:
             mode = gl_mode.get()
@@ -1256,12 +1271,14 @@ def main():
         nonlocal displayed_frame, stock_frame, projected_frame
         nonlocal map_view, map_picture
         nonlocal power_stopping, power_error
-        nonlocal perf_wall, perf_cpu, perf_frames, perf_submit_ms, perf_label
+        nonlocal perf_wall, perf_cpu, perf_frames, perf_submit_ms, perf_label, scanout_to_tk_ms
         if window_closing:
             if worker.is_alive():
                 root.after(100, refresh)
             else:
                 save_presentation()
+                if gpu_usage is not None:
+                    gpu_usage.close()
                 root.destroy()
             return
         latest_frame = None
@@ -1338,7 +1355,7 @@ def main():
                 input_status.set('이 창에 마지막 게스트 화면이 남아 있습니다.')
                 menu_control.configure(state='disabled')
         if latest_frame is not None:
-            stock_frame = latest_frame
+            stock_frame, _ = latest_frame
             if not guest_visible:
                 guest_visible = True
                 root.title('GD13MY 순정 펌웨어 — 게스트 화면')
@@ -1373,13 +1390,25 @@ def main():
                 stats['frames'] += 1
                 stats['tk_seconds'] += monotonic() - started
                 stats['last_submit'] = started
+                if latest_frame is not None:
+                    scanout_to_tk_ms = (monotonic() - latest_frame[1]) * 1000
+                    stats['scanout_to_tk_samples'] = stats.get('scanout_to_tk_samples', 0) + 1
+                    stats['scanout_to_tk_total_ms'] = stats.get('scanout_to_tk_total_ms', 0) + scanout_to_tk_ms
+                    stats['scanout_to_tk_peak_ms'] = max(stats.get('scanout_to_tk_peak_ms', 0), scanout_to_tk_ms)
+                else:
+                    scanout_to_tk_ms = None
         if worker.is_alive() and not power_stopping:
             now = monotonic()
             elapsed = now - perf_wall
             if elapsed >= 1:
                 cpu = process_time()
+                if gpu_usage is not None:
+                    usage = gpu_usage.sample()
+                    gpu_status.set('GPU 엔진 최대 —' if usage is None else f'GPU 엔진 최대 {usage:.0f}%')
                 perf_label = (f' · CPU {(cpu - perf_cpu) / elapsed:.0%}'
-                              f' · LCD {perf_frames / elapsed:.1f}/s · Tk {perf_submit_ms:.1f}ms')
+                              f' · 갱신 {perf_frames / elapsed:.1f}/s · Tk {perf_submit_ms:.1f}ms')
+                if projected_frame is None and scanout_to_tk_ms is not None:
+                    perf_label += f' · LCD→Tk {scanout_to_tk_ms:.1f}ms'
                 perf_wall, perf_cpu, perf_frames = now, cpu, 0
             if idle:
                 activity = '게스트 대기 중'
@@ -1393,6 +1422,7 @@ def main():
     def close():
         nonlocal window_closing
         window_closing = True
+        root.after_cancel(topmost_timer)
         status.set('에뮬레이터 종료 중')
         if projection is not None:
             projection.stop.set()
@@ -1598,7 +1628,7 @@ def main():
     canvas.bind('<ButtonRelease-1>', lambda event: contact(event, False))
     root.protocol('WM_DELETE_WINDOW', close)
     root.attributes('-topmost', True)
-    root.after(1500, lambda: root.attributes('-topmost', False))
+    topmost_timer = root.after(1500, lambda: root.attributes('-topmost', False))
     root.after(100, refresh)
     power_on()
     root.mainloop()
