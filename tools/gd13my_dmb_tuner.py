@@ -66,6 +66,10 @@ class IncDmbTuner:
         return (self.present and self.acquisition_start is not None and
                 self.ticks - self.acquisition_start >= self.timer_hz // 10)
 
+    @property
+    def streaming(self):
+        return self.locked and self.transport_start == self.acquisition_start and self.transport_position > 0
+
     def configure(self, present):
         if self.present != present:
             self.present = present
@@ -143,6 +147,7 @@ class IncDmbTuner:
     def status(self):
         return {'present': self.present, 'phy_locked': self.locked,
                 'frequency_khz': self.FREQUENCY_KHZ if self.locked else None,
+                'streaming': self.streaming,
                 'lock_requests': self.lock_requests, 'fic_bytes': self.fic_reads,
                 'transport_bytes': self.transport_bytes,
                 'register_bytes': dict(self.last_accesses)}

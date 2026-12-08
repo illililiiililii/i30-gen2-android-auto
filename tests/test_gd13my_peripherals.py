@@ -830,6 +830,7 @@ class Gd13myPeripheralTests(unittest.TestCase):
         self.assertEqual(writes, [])
         tuner.service(100, 1000)
         dma.service_dmb()
+        self.assertTrue(tuner.streaming)
         self.assertEqual(writes, [(destination, first_packet * 8)])
         self.assertTrue(SdMaIrq(dma, 0).irq_pending())
         self.assertTrue(dma.read(second, 4) & dma.ENABLE)
@@ -844,6 +845,10 @@ class Gd13myPeripheralTests(unittest.TestCase):
         tuner.service(210, 1000)
         dma.service_dmb()
         self.assertEqual(dma.dmb_transfers, 2)
+        tuner.write(2 * 0x53a + 1, 1)
+        tuner.service(310, 1000)
+        self.assertTrue(tuner.locked)
+        self.assertFalse(tuner.streaming)
 
     def test_guidance_and_media_mcbsp_finish_and_present_independent_pcm(self):
         source = 0x81770000

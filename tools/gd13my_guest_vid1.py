@@ -134,6 +134,7 @@ class GuestVid1:
         self.slots = {}
         self.counts = Counter()
         self.errors = Counter()
+        self.last_failure = None
         self.decode_seconds = self.copy_seconds = 0.0
         self.hooks = []
         self.physical = None
@@ -236,6 +237,7 @@ class GuestVid1:
             self.reply(cpu, True)
         except (OSError, RuntimeError, ValueError, UcError, self.av.FFmpegError) as error:
             self.errors[type(error).__name__] += 1
+            self.last_failure = {'ioctl': hex(command), 'message': str(error)[:160]}
             if command == DECODE and key in self.slots:
                 self.release(key)
             self.reply(cpu, False)
@@ -259,7 +261,8 @@ class GuestVid1:
     def report(self):
         return {'backend': self.backend, 'driver_entry': hex(self.address) if self.address else None,
                 'scans': self.scans, 'active_slots': len(self.slots), 'calls': dict(self.counts),
-                'errors': dict(self.errors), 'decode_seconds': round(self.decode_seconds, 6),
+                'errors': dict(self.errors), 'last_failure': self.last_failure,
+                'decode_seconds': round(self.decode_seconds, 6),
                 'convert_and_copy_seconds': round(self.copy_seconds, 6)}
 
     def close(self):

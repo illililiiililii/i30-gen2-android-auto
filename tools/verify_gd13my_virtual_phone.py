@@ -1520,7 +1520,7 @@ def verify(args):
         if args.capture_guest_pcm:
             tone = (round(4000 * sin(tau * 400 * frame / MUSIC.rate))
                     for frame in range(MUSIC.block_bytes() // MUSIC.frame_bytes))
-            pcm_payload = bytes(8) + pcm_bytes(sample for value in tone for sample in (value, -value))
+            pcm_payload = bytes(8) + pcm_bytes(sample for value in tone for sample in (value, value))
         phone = (GearheadStartupPhone(ctx, args.stream_frames, args.fps, args.gearhead_startup,
                                       args.gearhead_av, args.audio_route, pcm_payload)
                  if args.gearhead_startup else StreamingPhone(ctx, args.stream_frames, args.fps) if args.stream_frames else

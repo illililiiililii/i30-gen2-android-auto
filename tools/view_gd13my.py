@@ -253,7 +253,6 @@ class WindowedRun(KernelRun):
             from gd13my_dmb_tuner import IncDmbTuner
 
             self.dmb = {0x40: IncDmbTuner(transport=dmb_transport), 0x41: IncDmbTuner(primary=False)}
-            self.dmb_ui_state = None
         super().__init__(image, 'gd13my', 'boot', guest_exceptions=True, virtual_timer=True,
                          card=card, display=True, timer_irq=True, boot_trace=boot_trace, touch=self.touch,
                          omap_public_rom=omap_public_rom, musb=phone_port.controller if phone_port else musb,
@@ -558,11 +557,6 @@ class WindowedRun(KernelRun):
                 tuner.service(ticks, TIMER_HZ)
             if self.dma is not None:
                 self.dma.service_dmb()
-            primary = self.dmb[0x40]
-            state = primary.present, primary.locked, primary.transport_position > 0
-            if state != self.dmb_ui_state:
-                self.dmb_ui_state = state
-                self.messages.put(('dmb', state))
         if self.touch.pending is None and ticks >= self.next_touch_tick:
             try:
                 sample = self.pointer.get_nowait()
@@ -589,6 +583,10 @@ class WindowedRun(KernelRun):
             self.next_serial_time = now + 1
             if self.vehicle_sensors is not None:
                 self.messages.put(('vehicle_sensors', self.vehicle_sensors.report()))
+            if self.dmb is not None:
+                tuner = self.dmb[0x40]
+                transfers = self.dma.dmb_transfers if self.dma is not None else 0
+                self.messages.put(('dmb', (tuner.present, tuner.locked, tuner.streaming, transfers)))
             self.service_usb_test()
             self.correct_touch_coordinates()
             self.start_navigation()
@@ -1336,8 +1334,8 @@ def main():
                 units = f'{frequency} kHz' if payload['band'] == 'AM' else f'{frequency / 1000:.1f} MHz'
                 radio_status.set(f"{payload['band']} {units} · 모의 신호 {payload['virtual_signal']}%")
             elif kind == 'dmb':
-                present, locked, streaming = payload
-                dmb_status.set('181.280 MHz · SPI3 시험 스트림' if locked and streaming else
+                present, locked, streaming, transfers = payload
+                dmb_status.set(f'181.280 MHz · SPI3 DMA {transfers:,}회' if streaming else
                                '181.280 MHz · 시험 채널 동기화' if locked else
                                '가상 DMB · 채널 검색 대기' if present else '가상 DMB · 분리됨')
             elif kind == 'vehicle_sensors':
