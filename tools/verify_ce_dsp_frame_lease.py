@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import sys
 from tempfile import TemporaryDirectory
 
 import pefile
@@ -147,7 +148,7 @@ def maf_stop_case(pe, reload_requested, display_active):
     return trace
 
 
-def frame_case(pe, reply):
+def frame_case(pe, reply, *, video=None, packets=None):
     cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     base = pe.OPTIONAL_HEADER.ImageBase
     image = pe.get_memory_mapped_image()
@@ -155,6 +156,14 @@ def frame_case(pe, reply):
     cpu.mem_write(base, image)
     cpu.mem_map(SCRATCH, 0x6000)
     trace = []
+    input_address, surface_address, input_length = INPUT, PIXELS, INPUT_BYTES
+    displayed = []
+    if video is not None:
+        from gd13my_vid1 import MAX_ACCESS_UNIT
+
+        input_address, surface_address = 0x02100000, 0x02300000
+        cpu.mem_map(input_address, MAX_ACCESS_UNIT)
+        cpu.mem_map(surface_address, (video.layout.span_bytes + 4095) & ~4095)
 
     def word(addr):
         return struct.unpack('<I', cpu.mem_read(addr, 4))[0]
@@ -167,15 +176,11 @@ def frame_case(pe, reply):
     put(VTABLE + 0x68, UNLOCK)
     put(0x00B12010, SURFACE)
     put(0x00272710, 6)
-    put(FRAME - 0xF8, INPUT)
-    put(FRAME - 0xF0, INPUT_BYTES)
+    put(FRAME - 0xF8, input_address)
+    put(FRAME - 0xF0, input_length)
     put(FRAME - 0x10C, ERROR_STATE)
     put(0x0010158C, RECOVERY_QUEUE)
     cpu.mem_write(0x000E7348, struct.pack('<B3xH', 61, 6))
-    for reg, value in ((UC_ARM_REG_R5, SCRATCH + 0x10), (UC_ARM_REG_R7, SURFACE_DESC),
-                       (UC_ARM_REG_FP, FRAME), (UC_ARM_REG_SP, FRAME - 0x200)):
-        cpu.reg_write(reg, value)
-
     def hook(machine, address, size, _):
         r0, r1, r2, r3 = (machine.reg_read(reg) for reg in (
             UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3
@@ -187,20 +192,26 @@ def frame_case(pe, reply):
             assert (r0, r1, r2, r3) == (SURFACE, 0, SURFACE_DESC, 8)
             assert word(SURFACE_DESC) == 0x6C
             put(r2 + 0x10, 704)
-            put(r2 + 0x20, PIXELS)
+            put(r2 + 0x20, surface_address)
             trace.append('lock')
         elif address in (0x46230, 0x46220):
             trace.append('enter' if address == 0x46230 else 'leave')
         elif address == 0x46150:
             assert (r1, r2, r3) == (0x22080C, REQUEST, 556)
             assert [word(r2 + x) for x in (0x1C, 0x20, 0x28, 0x2C)] == [
-                704, INPUT, INPUT_BYTES, PIXELS
+                704, input_address, input_length, surface_address
             ]
             status = word(machine.reg_read(UC_ARM_REG_SP))
             if reply == E_FAIL:
                 assert word(status) == E_FAIL
                 trace.append('decode_transport_failure')
             else:
+                if video is not None:
+                    encoded = bytes(machine.mem_read(word(r2 + 0x20), word(r2 + 0x28)))
+                    consumed = video.decode(encoded, lambda offset, pixels: machine.mem_write(
+                        surface_address + offset, bytes(pixels)))
+                    put(r2 + 4, 0x65)
+                    put(r2 + 0x38, consumed)
                 put(status, reply)
                 trace.append('decode_call_return')
             machine.reg_write(UC_ARM_REG_R0, int(reply != E_FAIL))
@@ -208,6 +219,13 @@ def frame_case(pe, reply):
             return
         elif address == UNLOCK:
             assert (r0, r1) == (SURFACE, 0)
+            if video is not None:
+                from gd13my_countdown import marker
+
+                layout = video.layout
+                pixels = machine.mem_read(surface_address, layout.span_bytes)
+                displayed.append(marker(layout.width, layout.height,
+                                        lambda x, y: pixels[y * layout.pitch + x * 2 + 1]))
             trace.append('unlock')
         elif address == 0x46200:
             assert (r0, r2, r3) == (RECOVERY_QUEUE, 8, 0xFFFFFFFF)
@@ -225,16 +243,27 @@ def frame_case(pe, reply):
         machine.reg_write(UC_ARM_REG_R0, 0)
         machine.reg_write(UC_ARM_REG_PC, machine.reg_read(UC_ARM_REG_LR))
 
-    cpu.hook_add(UC_HOOK_CODE, hook)
-    cpu.emu_start(0x5B8B8, 0, count=1000)
     if reply == E_FAIL:
         expected = ['lock', 'enter', 'decode_transport_failure', 'enter', 'leave', 'leave']
     else:
         expected = ['lock', 'enter', 'decode_call_return', 'leave']
     expected += (['enter', 'leave', 'recovery_message', 'error_tail'] if reply
                  else ['unlock', 'normal_tail'])
-    assert trace == expected, trace
-    return trace
+    cpu.hook_add(UC_HOOK_CODE, hook)
+    for packet in packets if packets is not None else (None,):
+        if packet is not None:
+            input_length = len(packet)
+            if not 0 < input_length <= MAX_ACCESS_UNIT:
+                raise ValueError('Unexpected DMB access unit length')
+            cpu.mem_write(input_address, packet)
+            put(FRAME - 0xF0, input_length)
+        for reg, value in ((UC_ARM_REG_R5, SCRATCH + 0x10), (UC_ARM_REG_R7, SURFACE_DESC),
+                           (UC_ARM_REG_FP, FRAME), (UC_ARM_REG_SP, FRAME - 0x200)):
+            cpu.reg_write(reg, value)
+        trace.clear()
+        cpu.emu_start(0x5B8B8, 0, count=1000)
+        assert trace == expected, trace
+    return displayed if video is not None else trace
 
 
 def bridge_timeout_case(pe):
@@ -391,6 +420,8 @@ def main():
     parser.add_argument('--stock-disk', type=Path, required=True)
     parser.add_argument('--stock-bridge', type=Path, help='Optional extracted .061 dsp_bridge.dll')
     parser.add_argument('--stock-kernel-text', type=Path, help='Optional .061 kernel.dll RVA 0x1000 section')
+    parser.add_argument('--dmb-video-ts', type=Path, help='Use the generated DMB countdown video in the ARM frame path')
+    parser.add_argument('--dmb-host-backend', choices=('software', 'd3d11va', 'dxva2'), default='software')
     parser.add_argument('--output', type=Path, required=True, help='New build directory')
     args = parser.parse_args()
     with PyFatFS(str(args.stock_disk), offset=PARTITION_OFFSET, read_only=True) as fs:
@@ -405,6 +436,26 @@ def main():
         f'reload_{reload}_display_{display}': maf_stop_case(pe, reload, display)
         for reload, display in ((0, 0), (1, 0), (0, 1), (1, 1))
     }
+    if args.dmb_video_ts:
+        import av
+        from gd13my_countdown import DURATION, FPS, SIZE
+        sys.path.insert(0, str(ROOT / 'src'))
+        from gd13my_vid1 import HostVid1Decoder, Vid1Layout
+
+        decoder = HostVid1Decoder(av, args.dmb_host_backend, Vid1Layout(*SIZE, 2 * SIZE[0]))
+        try:
+            with av.open(str(args.dmb_video_ts), format='mpegts') as transport:
+                packets = (bytes(packet) for packet in transport.demux(video=0) if packet.size)
+                frame_ids = frame_case(pe, 0, video=decoder, packets=packets)
+            if frame_ids != list(range(DURATION * FPS)):
+                raise ValueError('Stock DMB unlock path lost or reordered countdown frame IDs')
+            report['dmb_host_video'] = {'backend': args.dmb_host_backend, 'unlocked_frames': len(frame_ids),
+                                      'hardware_frames': decoder.hardware_frames,
+                                      'decoded_pixels_bytes': decoder.pixel_bytes,
+                                      'decode_seconds': round(decoder.decode_seconds, 6),
+                                      'convert_and_copy_seconds': round(decoder.copy_seconds, 6)}
+        finally:
+            decoder.close()
     if args.stock_kernel_text:
         section = args.stock_kernel_text.read_bytes()
         if hashlib.sha256(section).hexdigest() != KERNEL_TEXT_SHA256:

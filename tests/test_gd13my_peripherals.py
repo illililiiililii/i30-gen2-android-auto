@@ -20,6 +20,7 @@ from gd13my_gnss import GnssFix, VehiclePulseInput, VirtualGnss, nmea
 from gd13my_mmio import (ClockManager, DebugUart, EmptyI2c, GpTimer, MicomCdp, OmapIntc, OmapSdMa, OmapUart, QuartUart,
                          I2cBus, PowerRegisters, ReadOnlyHsMmc, SdMaIrq, SyncTimer, TouchController, boot_devices)
 from gd13my_musb import HostMusb, UsbTransferError, UsbTransferPending
+from gd13my_radio import VirtualRadio
 from gd13my_rtc import EpsonRtc
 
 
@@ -313,6 +314,19 @@ class HostMusbTests(unittest.TestCase):
 
 
 class Gd13myPeripheralTests(unittest.TestCase):
+    def test_virtual_radio_reports_stock_tuning_indexes_and_keeps_band_settings(self):
+        radio = VirtualRadio()
+        self.assertEqual(radio.receive(bytes.fromhex('81 02 49 81'))[:6], bytes.fromhex('81 10 59 81 46 10'))
+        self.assertEqual(radio.receive(bytes.fromhex('81 02 24 00'))[4], 71)
+        self.assertEqual(radio.receive(bytes.fromhex('81 01 27'))[4], 136)
+        self.assertEqual(radio.report()['virtual_signal'], 100)
+        self.assertEqual(radio.receive(bytes.fromhex('71 01 01'))[4], 52)
+        self.assertEqual(radio.report()['frequency_khz'], 999)
+        self.assertEqual(radio.receive(bytes.fromhex('81 02 49 81'))[4], 136)
+        self.assertEqual(radio.report()['band'], 'AM')
+        self.assertIsNone(radio.receive(bytes.fromhex('81 02 49')))
+        self.assertIsNone(radio.receive(bytes.fromhex('ff 00')))
+
     def test_gps1_vehicle_pulses_raise_gpio2_irq_and_preserve_reverse_input(self):
         sensors = VehiclePulseInput(3600)
         board = boot_devices(DebugUart(), timer_irq=True, vehicle_sensors=sensors)

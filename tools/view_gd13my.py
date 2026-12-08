@@ -213,12 +213,13 @@ class WindowedRun(KernelRun):
     guest_vid1 = None
     rear_camera = None
     vehicle_sensors = None
+    radio = None
 
     def __init__(self, image, card, messages, pointer, menu_button, closing, output, *, omap_public_rom=None,
                  display_mode=3, assist_navi_start=False, assist_touch_calibration=False, phone_port=None,
                  controls=None, projection=None, auto_calibrate=False, boot_trace=False, usb_clock_units=None,
                  live_png=False, musb=None, micom_version=None, rtc=None, virtual_gps=False,
-                 virtual_bluetooth=False, virtual_camera=False, gps_pulses_per_km=4000):
+                 virtual_bluetooth=False, virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False):
         self.touch = TouchController()
         self.gps_uart = None
         if virtual_gps:
@@ -236,6 +237,11 @@ class WindowedRun(KernelRun):
             from gd13my_camera import CameraIsp
 
             self.rear_camera = CameraIsp()
+        if virtual_radio:
+            from gd13my_radio import VirtualRadio
+
+            self.radio = VirtualRadio()
+            self.radio_ui_revision = -1
         super().__init__(image, 'gd13my', 'boot', guest_exceptions=True, virtual_timer=True,
                          card=card, display=True, timer_irq=True, boot_trace=boot_trace, touch=self.touch,
                          omap_public_rom=omap_public_rom, musb=phone_port.controller if phone_port else musb,
@@ -246,7 +252,7 @@ class WindowedRun(KernelRun):
         self.projection = projection
         self.controls = controls
         uart1 = self.irq_controller.sources[72]
-        self.micom = MicomCdp(uart1, display_mode=display_mode, version=micom_version)
+        self.micom = MicomCdp(uart1, display_mode=display_mode, version=micom_version, radio=self.radio)
         uart1.peer = self.micom.receive
         self.messages = messages
         self.frame_poll_interval = 0.15 if isinstance(messages, IgnoreViewerMessages) else 1 / 30
@@ -328,6 +334,14 @@ class WindowedRun(KernelRun):
                 self.micom.set_beep_enabled(pressed)
             elif name == 'camera-input' and self.rear_camera is not None:
                 self.rear_camera.decoder.signal = pressed
+            elif name == 'radio-band' and self.radio is not None:
+                self.radio.select(pressed)
+                self.micom.panel_source('radio', True)
+                self.micom.panel_source('radio', False)
+                self.micom.reply(self.radio.status_packet())
+            elif name == 'radio-seek' and self.radio is not None:
+                self.radio.tune(pressed, seek=True)
+                self.micom.reply(self.radio.status_packet())
             elif name == 'reverse':
                 self.micom.report_rear_view(pressed)
                 if self.vehicle_sensors is not None:
@@ -517,6 +531,9 @@ class WindowedRun(KernelRun):
                 self.messages.put(('bluetooth', self.bluetooth.state))
         if self.rear_camera is not None:
             self.rear_camera.service(self.contains_ram, cpu.mem_write)
+        if self.radio is not None and self.radio_ui_revision != self.radio.revision:
+            self.radio_ui_revision = self.radio.revision
+            self.messages.put(('radio', self.radio.report()))
         if self.touch.pending is None and ticks >= self.next_touch_tick:
             try:
                 sample = self.pointer.get_nowait()
@@ -699,7 +716,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
          boot_trace=False, show_map_preview=False, host_utc_offset=None, boot_clock_units=None, usb_clock_units=None,
          live_png=False, sample_performance=False, guest_audio_settings=None, host_filetime=False,
          host_gl_backend=None, guest_rtc=False, virtual_gps=False, virtual_bluetooth=False, vid1_host_backend=None,
-         virtual_camera=False, gps_pulses_per_km=4000):
+         virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False):
     phone_port = None
     try:
         if boot_clock_units is not None:
@@ -721,6 +738,16 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                 if usb_port != 'auto':
                     raise
                 usb_status(f'USB 자동 연결 사용 불가 · {error}')
+        bluetooth_radios = None
+        if virtual_bluetooth:
+            from gd13my_bluetooth import host_radio_status
+
+            try:
+                bluetooth_radios = host_radio_status()
+                if bluetooth_radios is not None:
+                    messages.put(('bluetooth_host', f'Windows 어댑터 {len(bluetooth_radios)}개 · PC 연결 대기'))
+            except OSError as error:
+                messages.put(('bluetooth_host', f'Windows 어댑터 조회 오류 {error.winerror}'))
         with disk.open('rb') as media, (app_volume.open('rb') if app_volume else nullcontext()) as app:
             end = DISK_START_LBA + fstat(media.fileno()).st_size // ReadOnlyHsMmc.SECTOR
             backing = AppPartitionOverlay(media, app) if app is not None else media
@@ -747,7 +774,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                                   controls=panel, projection=projection, auto_calibrate=auto_calibrate,
                                   boot_trace=boot_trace, usb_clock_units=usb_clock_units, live_png=live_png,
                                   rtc=rtc, virtual_gps=virtual_gps, virtual_bluetooth=virtual_bluetooth,
-                                  virtual_camera=virtual_camera, gps_pulses_per_km=gps_pulses_per_km)
+                                  virtual_camera=virtual_camera, gps_pulses_per_km=gps_pulses_per_km,
+                                  virtual_radio=virtual_radio)
                 if host_filetime:
                     from gd13my_guest_clock import install_test_filetime
 
@@ -829,10 +857,14 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                     report['vehicle_sensors'] = run.vehicle_sensors.report()
                 if run.bluetooth is not None:
                     report['virtual_bluetooth'] = run.bluetooth.status()
+                    if bluetooth_radios is not None:
+                        report['host_bluetooth_radios'] = bluetooth_radios
                 if run.guest_vid1 is not None:
                     report['guest_vid1'] = run.guest_vid1.report()
                 if run.rear_camera is not None:
                     report['virtual_camera'] = run.rear_camera.report()
+                if run.radio is not None:
+                    report['virtual_radio'] = run.radio.report()
                 report['media']['overlay_sectors'] = len(card.overlay)
                 if restored is not None:
                     report['media']['restored_diska_sectors'] = restored
@@ -871,6 +903,8 @@ def main():
                         help='Expose experimental host H.264 decoding at the emulator VID1 boundary')
     parser.add_argument('--virtual-camera', action='store_true',
                         help='Supply a virtual countdown source to the stock rear-camera driver')
+    parser.add_argument('--virtual-radio', action='store_true',
+                        help='Attach a virtual FM/AM tuner with MICOM status and tuning')
     parser.add_argument('--save-state', type=Path, help='Keep guest DiskA and DiskA3 writes in a separate state database')
     parser.add_argument('--live-png', action='store_true', help='Write each changed LCD frame as a diagnostic PNG')
     parser.add_argument('--usb-port', metavar='BUS-PORT|auto',
@@ -1104,7 +1138,8 @@ def main():
             kwargs={'guest_audio_settings': guest_audio_settings, 'host_filetime': args.host_filetime,
                     'host_gl_backend': host_gl_backend, 'guest_rtc': args.guest_rtc, 'virtual_gps': args.virtual_gps,
                     'virtual_bluetooth': args.virtual_bluetooth, 'vid1_host_backend': vid1_backend,
-                    'virtual_camera': args.virtual_camera, 'gps_pulses_per_km': args.gps_pulses_per_km},
+                    'virtual_camera': args.virtual_camera, 'gps_pulses_per_km': args.gps_pulses_per_km,
+                    'virtual_radio': args.virtual_radio},
             daemon=True,
         )
         ignition_on.configure(state='disabled')
@@ -1114,7 +1149,8 @@ def main():
             change_gps(during_boot=True)
         if args.virtual_bluetooth:
             bluetooth_connected.set(True)
-            bluetooth_status.set('순정 초기화 대기 · 호스트 연동 없음')
+            bluetooth_status.set('순정 초기화 대기')
+            bluetooth_host.set('Windows 어댑터 확인 중')
         if args.virtual_camera:
             camera_input.set(True)
         worker.start()
@@ -1190,9 +1226,15 @@ def main():
             elif kind == 'bluetooth':
                 labels = {'waiting for guest reset': '순정 초기화 대기', 'disconnected': '분리됨',
                           'UART ready': 'UART 기동 완료', 'startup overrun': 'UART 기동 오류'}
-                bluetooth_status.set(f'{labels.get(payload, payload)} · 호스트 연동 없음')
+                bluetooth_status.set(labels.get(payload, payload))
+            elif kind == 'bluetooth_host':
+                bluetooth_host.set(payload)
             elif kind == 'vid1':
                 vid1_status.set(payload)
+            elif kind == 'radio':
+                frequency = payload['frequency_khz']
+                units = f'{frequency} kHz' if payload['band'] == 'AM' else f'{frequency / 1000:.1f} MHz'
+                radio_status.set(f"{payload['band']} {units} · 모의 신호 {payload['virtual_signal']}%")
             elif kind == 'idle':
                 idle = True
             elif kind == 'resumed':
@@ -1303,9 +1345,11 @@ def main():
         bluetooth_bar.pack(fill='x', padx=8, pady=4)
         bluetooth_connected = tk.BooleanVar(value=True)
         bluetooth_status = tk.StringVar()
+        bluetooth_host = tk.StringVar()
         tk.Checkbutton(bluetooth_bar, text='가상 Bluetooth · COM4', variable=bluetooth_connected,
                        command=lambda: queue_panel(('bluetooth', bluetooth_connected.get()))).pack(side='left')
         tk.Label(bluetooth_bar, textvariable=bluetooth_status).pack(side='left', padx=8)
+        tk.Label(bluetooth_bar, textvariable=bluetooth_host).pack(side='right', padx=8)
 
     if args.virtual_gps:
         from gd13my_gnss import GnssFix
@@ -1395,6 +1439,19 @@ def main():
         camera_input = tk.BooleanVar(value=True)
         tk.Checkbutton(sources, text='가상 카메라 시험 영상', variable=camera_input,
                        command=lambda: queue_panel(('camera-input', camera_input.get()))).pack(side='left', padx=6)
+    if args.virtual_radio:
+        from gd13my_radio import VirtualRadio
+
+        radio_bar = tk.Frame(root)
+        radio_bar.pack(fill='x', padx=8, pady=4)
+        radio_status = tk.StringVar(value='가상 라디오 · 초기화 대기')
+        tk.Label(radio_bar, textvariable=radio_status).pack(side='left', padx=(0, 8))
+        for band, name in VirtualRadio.BANDS.items():
+            tk.Button(radio_bar, text=name,
+                      command=lambda selected=band: queue_panel(('radio-band', selected))).pack(side='left', padx=2)
+        for direction, label in ((-1, '이전 방송국'), (1, '다음 방송국')):
+            tk.Button(radio_bar, text=label,
+                      command=lambda step=direction: queue_panel(('radio-seek', step))).pack(side='left', padx=2)
 
     menu_control = tk.Button(controls, text='내비 메뉴 (F2)', command=open_navigation_menu)
     menu_control.pack(side='right', padx=8)

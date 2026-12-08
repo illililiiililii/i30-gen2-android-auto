@@ -78,11 +78,11 @@ def video_frames(width, height):
         yield picture
 
 
-def write_clip(path, size, *, annex_b=None):
+def write_clip(path, size, *, annex_b=None, format='mp4'):
     import av
 
     width, height = size
-    with av.open(str(path), mode='w', format='mp4') as container:
+    with av.open(str(path), mode='w', format=format) as container:
         stream = container.add_stream('libx264', rate=FPS)
         stream.width, stream.height, stream.pix_fmt = width, height, 'yuv420p'
         stream.options = {'preset': 'veryfast', 'tune': 'zerolatency', 'profile': 'baseline',
@@ -196,8 +196,17 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--paced-scanout', action='store_true', help='Run the raw LCD reference at its 10 Hz cadence')
     parser.add_argument('--arm-build', type=Path, help='Check numbered frames through the linked ARM h264bsd path')
+    parser.add_argument('--dmb-ts-only', action='store_true',
+                        help='Generate the numbered H.264 MPEG transport-stream input for a DMB bench')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
+    if args.dmb_ts_only:
+        target = args.output / 'gd13my-dmb-reference.ts'
+        if target.exists():
+            raise FileExistsError(target)
+        write_clip(target, SIZE, format='mpegts')
+        print(json.dumps({target.name: check_clip(target)}, indent=2))
+        return
     dmb = args.output / 'gd13my-dmb-reference.mp4'
     elementary = args.output / 'gd13my-dmb-reference.h264'
     rear = args.output / 'gd13my-rear-display-preview.mp4'

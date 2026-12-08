@@ -42,3 +42,18 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 **VERIFIED · 가상 WinCE.** `camera.dll`의 ADV7180 I2C2 주소 `0x21`, ISP `0x480bc000` 및 CCDC `0x480bc600`을 대조했다. 순정 드라이버가 NTSC 상태를 읽고 물리 `0x84177000`을 지정했다. 데스크톱 시험에서 캡처 버퍼 쓰기 167회와 순정 IST의 IRQ24 확인 167회를 얻었다. 이어진 가상폰 시험에서 720×576 UYVY 캡처 버퍼를 읽는 순정 DISPC VID2의 700×476 입력과 800×480 출력을 확인했다. 첫 시험 영상의 27초 표시와 순정 주차선이 최종 LCD 픽셀에 함께 나타났다. 후진 해제 뒤 AA 영상이 복귀했다. [ADV7180 상태 레지스터](https://www.analog.com/media/en/technical-documentation/data-sheets/adv7180.pdf#page=24) · [OMAP3 CCDC 레지스터](https://sources.debian.org/src/linux/6.1.4-1/drivers/media/platform/ti/omap3isp/ispreg.h)
 
 **VERIFIED · 정적·장치 단위 시험.** 순정 `GPS1:` 속도 스레드가 기다리는 이벤트는 GPIO57의 시스템 인터럽트에 연결된다. 순정 IOCTL은 GPIO93을 후진 입력으로 읽는다. COM2 시험 GPS의 속도 제어를 GPIO57에, 뷰어의 후진 상태를 GPIO93에 연결했다. 4,000펄스/km는 시험 프로필이며 실제 차량 보정값은 확인되지 않았다. 순정 Trimble/GNB fix와 지도 위치 적용은 미검증이다.
+
+## DMB 영상과 가상 라디오
+
+**VERIFIED · 순정 ARM 디코더 호출과 호스트 D3D11VA.** `tools/gd13my_countdown.py --dmb-ts-only`로 30초, 352×240, 10 FPS의 H.264 MPEG-TS를 생성했다. 호스트에서 역다중화한 액세스 유닛을 .061 `GDDTDMB.exe`의 ARM 경로에 넣어 표면 `Lock → VID1 IOCTL → Unlock`을 실행했다. D3D11VA가 300/300 프레임을 디코딩했고 Unlock에서 번호를 검사했다. UYVY 50,688,000바이트, 디코드 총 0.287초, 변환과 게스트 복사 0.085초를 기록했다. `dmb.dll`의 순정 튜너 검색은 I2C1 `0x40`의 레지스터 `0x560e`에서 `0xffff`를 읽는 단계가 남아 있다. 이 ARM 시험은 DMB 앱의 네이티브 역다중화, 채널 진입 또는 최종 LCD까지 포함하지 않는다.
+
+```powershell
+$py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
+& $py tools/gd13my_countdown.py --dmb-ts-only build/dmb-transport
+& $py tools/verify_ce_dsp_frame_lease.py --dmb-video-ts build/dmb-transport/gd13my-dmb-reference.ts `
+  --dmb-host-backend d3d11va --compiler $ceCompiler --stock-disk $stockDisk --output build/dmb-arm-host
+```
+
+**VERIFIED · 장치 단위 시험.** `--virtual-radio`는 순정 `LibRadio.dll`의 `49` 요청에 V850 형식의 `59` 상태를 보낸다. 뷰어에서 FM1, FM2, AM을 선택하고 시험 방송국을 탐색할 수 있으며, 주파수는 대역별로 유지된다. 신호 강도는 시험 프로필이며 RF 및 라디오 PCM은 미구현이다.
+
+**VERIFIED · Windows 로컬 어댑터.** `--virtual-bluetooth`는 COM4 가상 상태와 Windows Classic Bluetooth 라디오 상태를 각각 표시한다. 호스트에서 연결 허용 상태의 라디오 한 개를 확인했다. Windows의 시스템 A2DP 수신 API는 별도 승인된 연결이 필요하다. 순정 COM4와의 오디오·제어 브리지와 순정 폰 메뉴 활성화는 검증 대기다. [로컬 라디오 API](https://learn.microsoft.com/en-us/windows/win32/api/bluetoothapis/nf-bluetoothapis-bluetoothfindfirstradio) · [시스템 A2DP 수신 API](https://learn.microsoft.com/en-us/uwp/api/windows.media.audio.audioplaybackconnection)

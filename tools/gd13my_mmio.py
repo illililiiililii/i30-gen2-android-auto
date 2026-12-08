@@ -156,7 +156,7 @@ class MicomCdp:
     # .061 LibSystem 0x10323c -> 0x103188 selects Radio, iPod, and TDMB.
     AV_SOURCES = {'radio': 0x71, 'media': 0xa5, 'dmb': 0xb8}
 
-    def __init__(self, uart, *, display_mode=3, version=None):
+    def __init__(self, uart, *, display_mode=3, version=None, radio=None):
         if version is not None and len(version) != 32:
             raise ValueError('CDP MICOM version field must contain 32 bytes')
         self.uart = uart
@@ -170,6 +170,7 @@ class MicomCdp:
         self.exchanges = deque(maxlen=32)
         self.navigation_volume = 8
         self.held_sources = set()
+        self.radio = radio
 
     def reply(self, payload):
         body = bytes((self.sequence,)) + payload
@@ -197,7 +198,8 @@ class MicomCdp:
         if name == 'phone':
             payloads = (bytes((0xe0, 2, 0x1b, self.DISPLAY_REQUESTS[name])),)
         else:
-            payloads = (bytes((0xe0, 2, 0x14, self.AV_SOURCES[name])),
+            source = self.radio.band if name == 'radio' and self.radio is not None else self.AV_SOURCES[name]
+            payloads = (bytes((0xe0, 2, 0x14, source)),
                         bytes((0xe0, 2, 0x1b, self.DISPLAY_REQUESTS['av'])))
         for payload in payloads:
             self.reply(payload)
@@ -254,6 +256,10 @@ class MicomCdp:
             self.beep_requests += 1
         elif len(request) == 5 and request[:3] == b'\xd0\x03\xc1' and request[4] == 1:
             self.set_navigation_volume(request[3])
+        elif self.radio is not None:
+            response = self.radio.receive(request)
+            if response is not None:
+                self.reply(response)
 
 
 class ExternalUart(DebugUart):
