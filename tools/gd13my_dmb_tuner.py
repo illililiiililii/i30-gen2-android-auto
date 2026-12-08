@@ -104,8 +104,13 @@ class IncDmbTuner:
             return int(0x200 in self.registers)  # PLL status after configuration.
         if register == 0x700:
             return (self.registers.get(register, 0) & ~0x4000) | (0x4000 if self.locked else 0)
+        if register in (0x707, 0x708):
+            # A decode interval with low noise and one counter window on the calibrated test channel.
+            return int(self.locked)
         if register == 0x709:
             return len(self.ensemble) - 1 if self.locked else 0
+        if register == 0xb03:
+            return 0 if self.locked else 0x100  # Uncorrectable RS blocks when the fixture is out of tune.
         return self.registers.get(register, 0)
 
     def read(self, byte_address):

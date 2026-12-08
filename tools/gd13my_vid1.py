@@ -48,7 +48,8 @@ class HostVid1Decoder:
     def decode(self, access_unit, write):
         if self.closed:
             raise ValueError('The VID1 decoder has been released')
-        if not 0 < len(access_unit) <= MAX_ACCESS_UNIT or not access_unit.startswith((b'\0\0\1', b'\0\0\0\1')):
+        prefix = access_unit.find(b'\0\0\1', 0, 64)
+        if not 0 < len(access_unit) <= MAX_ACCESS_UNIT or prefix < 0 or any(access_unit[:prefix]):
             raise ValueError('Invalid VID1 Annex B input')
         # Only a complete, single access unit is admitted. first_mb_in_slice=0
         # starts with the one-bit Exp-Golomb code. Fail closed on data partitioning.

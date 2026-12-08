@@ -51,6 +51,8 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 
 **VERIFIED · 장치 단위 시험.** `--virtual-dmb --dmb-ts <경로>`는 256 kbit/s 시험 MPEG-TS를 McSPI3 RX0 `0x480b803c`에서 SDMA로 전달한다. 원본 `dmb.dll`의 188바이트 패킷 여덟 개, 4×376 요소 및 두 RX 디스크립터를 기준으로 게스트 버퍼 쓰기, 완료 IRQ, 링크 전환과 중지 후 전송 중단을 검증했다. 파일을 끝까지 보내면 null TS 패킷을 보낸다. 순정 앱의 실제 SPI3 IRQ 수신 및 LCD 갱신은 전체 WinCE에서 따로 확인한다. [DMA4 레지스터 비교](https://git.zx2c4.com/qemu/tree/hw/omap_dma.c?id=317b7e67dbeaf8e59c5ed45fa37a9fe0c3d1d6b0)
 
+**VERIFIED · 순정 ARM MPEG-TS 역다중화와 재생 조건.** `GDDTDMB.exe`의 `0x4fc88`이 원래 PAT·PMT를 읽고 H.264를 선택했다. H.264 구분자가 포함된 기존 시험 TS에서는 `0x7f104`의 비트 버퍼가 직전 NAL의 상태를 남겨 352×240을 128×480으로 해석했다. 새 시험 TS는 PES 길이와 클록을 유지하며 구분자만 Annex B 선행 제로 바이트로 대체한다. 같은 ARM 호출이 TS 35,532바이트를 읽고 352×240을 확인했고 D3D11VA도 카운트다운 300/300 프레임을 처리했다. `DMB1:`의 `0x220850`에 연결되는 순정 계산에는 신호 지표 20과 VBER 품질 100이 나왔다. 두 값은 가상 단일 채널에만 적용했으며, 순정 영상 코드의 재생 조건은 각각 3 초과 및 30 이상이다.
+
 ```powershell
 $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 & $py tools/gd13my_countdown.py --dmb-ts-only build/dmb-transport

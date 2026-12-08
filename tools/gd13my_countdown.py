@@ -100,6 +100,30 @@ def write_clip(path, size, *, annex_b=None, format='mp4'):
                 container.mux(packet)
 
 
+def remove_dmb_access_unit_delimiters(path):
+    # The .061 SPS reader keeps the previous bit buffer when skipping another
+    # NAL. FFmpeg inserts an AUD before each picture when muxing MPEG-TS.
+    # Keep the PES size and transport timing by writing legal Annex B padding.
+    data = bytearray(path.read_bytes())
+    aud = b'\0\0\0\1\x09\xf0'
+    removed = 0
+    for start in range(0, len(data), 188):
+        flags = data[start + 3]
+        if not (data[start + 1] & 0x40 and flags & 0x10):
+            continue
+        end = start + 188
+        pes = start + (5 + data[start + 4] if flags & 0x20 else 4)
+        if pes + 9 > end or data[pes:pes + 4] != b'\0\0\1\xe0':
+            continue
+        first_nal = pes + 9 + data[pes + 8]
+        if first_nal + len(aud) <= end and data[first_nal:first_nal + len(aud)] == aud:
+            data[first_nal:first_nal + len(aud)] = bytes(len(aud))
+            removed += 1
+    if removed != FPS * DURATION:
+        raise ValueError(f'Expected one access-unit delimiter per DMB frame, found {removed}')
+    path.write_bytes(data)
+
+
 def rgb565_frame(index, width, height):
     # The PC LCD model consumes little-endian RGB565 without a decoder.
     luma = countdown_luma(index, width, height)
@@ -206,6 +230,7 @@ def main():
         if target.exists():
             raise FileExistsError(target)
         write_clip(target, SIZE, format='mpegts')
+        remove_dmb_access_unit_delimiters(target)
         print(json.dumps({target.name: check_clip(target)}, indent=2))
         return
     dmb = args.output / 'gd13my-dmb-reference.mp4'

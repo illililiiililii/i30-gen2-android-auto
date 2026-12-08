@@ -39,6 +39,55 @@ RECOVERY_QUEUE = SCRATCH + 0x44
 E_FAIL = 0x80004005
 
 
+def stock_transport_case(pe, transport, size):
+    """Run the OEM PAT/PMT and SPS parser using bytes read from the TS fixture."""
+    base = pe.OPTIONAL_HEADER.ImageBase
+    cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+    cpu.mem_map(base, (pe.OPTIONAL_HEADER.SizeOfImage + 4095) & ~4095)
+    cpu.mem_write(base, pe.get_memory_mapped_image())
+    cpu.mem_map(SCRATCH, 0x400000)
+    cpu.mem_map(0x80000000, 0x8000)  # CE ordinal thunks used by the stock image.
+    heap, ret = SCRATCH + 0x10000, SCRATCH + 0x1000
+    byte_index = 0
+
+    def external(machine, address, _size, _data):
+        nonlocal byte_index
+        if address not in (0x43dc0, 0x45fa0, 0x460d0, 0x46180, 0x469c0, 0x469d0, 0x46a40, 0x46a50,
+                           0x800007d8):
+            return
+        a, b, c = (machine.reg_read(reg) for reg in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2))
+        result = 0
+        if address == 0x43dc0:  # The app's TS reader normally consumes the DMB DMA ring.
+            chunk = transport[byte_index:byte_index + b]
+            machine.mem_write(a, chunk)
+            byte_index += len(chunk)
+            result = len(chunk)
+        elif address == 0x469c0:
+            machine.mem_write(a, bytes((b & 255,)) * c)
+            result = a
+        elif address == 0x469d0:
+            machine.mem_write(a, bytes(machine.mem_read(b, c)))
+            result = a
+        elif address == 0x46a40 and a <= 0x310000:
+            result = heap
+        elif address == 0x800007d8:
+            result = b // a
+        machine.reg_write(UC_ARM_REG_R0, result)
+        machine.reg_write(UC_ARM_REG_PC, machine.reg_read(UC_ARM_REG_LR))
+
+    cpu.hook_add(UC_HOOK_CODE, external)
+    for register, value in ((UC_ARM_REG_R0, 0), (UC_ARM_REG_R1, SCRATCH + 0x5000),
+                            (UC_ARM_REG_SP, SCRATCH + 0x8000), (UC_ARM_REG_LR, ret)):
+        cpu.reg_write(register, value)
+    cpu.emu_start(0x4fc88, ret, count=8_000_000)
+    video = struct.unpack('<3I', cpu.mem_read(0x272714, 12))
+    if (cpu.reg_read(UC_ARM_REG_PC) != ret or cpu.reg_read(UC_ARM_REG_R0) != heap or
+            video != (6, *size)):
+        raise RuntimeError(f'The stock DMB parser reported {video}, expected H.264 at {size}')
+    return {'stock_demux_entry': '0x4fc88', 'codec': 'H.264', 'width': video[1], 'height': video[2],
+            'mpeg_ts_bytes_read': byte_index}
+
+
 def kernel_dispatch_case(kernel_text):
     base = 0x8401C000
     cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
@@ -442,6 +491,7 @@ def main():
         sys.path.insert(0, str(ROOT / 'src'))
         from gd13my_vid1 import HostVid1Decoder, Vid1Layout
 
+        report['stock_dmb_transport'] = stock_transport_case(pe, args.dmb_video_ts.read_bytes(), SIZE)
         decoder = HostVid1Decoder(av, args.dmb_host_backend, Vid1Layout(*SIZE, 2 * SIZE[0]))
         try:
             with av.open(str(args.dmb_video_ts), format='mpegts') as transport:

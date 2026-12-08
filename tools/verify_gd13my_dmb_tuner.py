@@ -41,14 +41,19 @@ class StockScan:
         self.calls = {0x1000bf90: self.set_address, 0x1000bf80: self.noop, 0x1000bf70: self.noop,
                       0x1000bf60: self.i2c_read, 0x1000bfa0: self.i2c_write, 0x1000c0a0: self.sleep,
                       0x1000c0c0: self.clock, 0x1000c090: self.noop, 0x1000c734: self.memset,
-                      0x1000c724: self.memcpy, 0x1000c784: self.divide}
+                      0x1000c724: self.memcpy, 0x1000c784: self.divide,
+                      0x1000c774: self.to_double, 0x1000c754: self.divide_double}
         self.cpu.hook_add(UC_HOOK_CODE, self.call_os)
 
     def call_os(self, cpu, address, _size, _data):
         handler = self.calls.get(address)
         if handler is not None:
             result = handler(*(cpu.reg_read(reg) for reg in ARGUMENTS))
-            cpu.reg_write(UC_ARM_REG_R0, result)
+            if isinstance(result, tuple):
+                cpu.reg_write(UC_ARM_REG_R0, result[0])
+                cpu.reg_write(UC_ARM_REG_R1, result[1])
+            else:
+                cpu.reg_write(UC_ARM_REG_R0, result)
             cpu.reg_write(UC_ARM_REG_PC, cpu.reg_read(UC_ARM_REG_LR))
 
     def call(self, entry, *arguments):
@@ -113,6 +118,15 @@ class StockScan:
     def divide(divisor, dividend, *_args):
         return dividend // divisor
 
+    @staticmethod
+    def to_double(number, *_args):
+        return struct.unpack('<2I', struct.pack('<d', float(number)))
+
+    @staticmethod
+    def divide_double(a_low, a_high, b_low, b_high):
+        numerator, denominator = struct.unpack('<2d', struct.pack('<4I', a_low, a_high, b_low, b_high))
+        return struct.unpack('<2I', struct.pack('<d', numerator / denominator))
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -122,6 +136,9 @@ def main():
     absent = scan.call(SCAN_CHANNEL, 0x40, 183008)
     found = scan.call(SCAN_CHANNEL, 0x40, IncDmbTuner.FREQUENCY_KHZ)
     video_table = scan.cpu.mem_read(0x100137b8, 72)
+    locked_snr = scan.call(0x10009ebc, 0x40)
+    scan.call(0x10009cd0, 0x40)
+    locked_vber_score = scan.call(0x10009c4c, 0x40)
     scan.tuner.configure(False)
     disconnected_id = scan.call(READ_REGISTER, 0x40, 0xe56)
     count = struct.unpack_from('<H', video_table, 6)[0]
@@ -129,9 +146,12 @@ def main():
     if (absent, found, disconnected_id, scan.tuner.fic_reads, station_found) != (0, 1, 0xffff, 384, True):
         raise RuntimeError(f'Unexpected stock scan results: {absent}, {found}, {disconnected_id:#x}, '
                            f'{scan.tuner.fic_reads} FIC bytes, {count} videos, table {video_table.hex()}')
+    if (locked_snr, locked_vber_score) != (20, 100):
+        raise RuntimeError(f'Stock DMB playback quality gate received {locked_snr}, {locked_vber_score}')
     print(json.dumps({'stock_scan_entry': hex(SCAN_CHANNEL), 'test_frequency_khz': IncDmbTuner.FREQUENCY_KHZ,
                       'negative_frequency_khz': 183008, 'station': 'PC COUNTDOWN', 'ensemble': 'GD13MY PC',
                       'fic_bytes': scan.tuner.fic_reads, 'duration_model_ms': scan.elapsed_ms,
+                      'stock_snr': locked_snr, 'stock_vber_score': locked_vber_score,
                       'disconnected_register': hex(disconnected_id)}, indent=2))
 
 
