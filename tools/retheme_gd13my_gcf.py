@@ -313,7 +313,10 @@ def layout_main_menu(result, shot):
             continue
         # These captions are stock resource IDs. The existing renderer and the
         # state-dependent normal/disabled colors still supply the actual text.
-        pack_into('<6I', result, shot_start + offset + 7, 10, 62, 237, 105, 0, 37)
+        # The registered-location caption is left-aligned by GDdNavi at runtime.
+        # Centre its text area using the measured 128-pixel WinCE caption.
+        left, right = (58, 192) if caption == '1625' else (10, 237)
+        pack_into('<6I', result, shot_start + offset + 7, left, 62, right, 105, 0, 37)
         captions.add(caption)
     if captions != MAIN_CAPTIONS:
         raise ValueError(f'Unexpected main menu caption set: {sorted(captions)}')
