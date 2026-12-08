@@ -25,12 +25,14 @@ PAGE_BACKDROPS = {NAV: {973, 974}, AV: {601}}
 NAV_HEADER_TILES = {810: 81, 975: 73}
 NAV_WARNING = 1412
 NAV_BUTTONS = {
+    184: ('normal', 'satellite'), 185: ('pressed', 'satellite'),
     186: ('normal', 'cancel'), 187: ('pressed', 'cancel'),
     188: ('normal', 'cancel'), 189: ('pressed', 'cancel'),
+    194: ('normal', 'firmware'), 195: ('pressed', 'firmware'),
     209: ('normal', 'settings'), 210: ('pressed', 'settings'),
     211: ('normal', 'system'), 212: ('pressed', 'system'),
-    882: ('disabled', 'cancel'), 883: ('disabled', 'cancel'),
-    889: ('disabled', 'settings'), 892: ('disabled', 'system'),
+    882: ('disabled', 'cancel'), 883: ('disabled', 'cancel'), 887: ('disabled', 'satellite'),
+    889: ('disabled', 'settings'), 891: ('disabled', 'firmware'), 892: ('disabled', 'system'),
     1270: ('pressed', 'route'), 1271: ('disabled', 'route'), 1272: ('normal', 'route'),
     1273: ('pressed', 'details'), 1274: ('disabled', 'details'), 1275: ('normal', 'details'),
     1276: ('pressed', 'flag'), 1277: ('disabled', 'flag'), 1278: ('normal', 'flag'),
@@ -83,7 +85,7 @@ def silver(r, g, b):
 
 
 def silver_button(image, w, h, stride):
-    if not (55 <= w <= 220 and 35 <= h <= 86):
+    if not (55 <= w <= 255 and 35 <= h <= 86):
         return False
     samples = [image[y * stride + x] for y in (h // 5, h // 2, h * 4 // 5)
                for x in (w // 7, w * 6 // 7)]
@@ -144,6 +146,12 @@ GLYPHS = {
     'system': ([(-10, -10, 10, -10), (10, -10, 10, 10), (10, 10, -10, 10),
                 (-10, 10, -10, -10), (0, -1, 0, 5), (-13, -5, -10, -5),
                 (-13, 5, -10, 5), (10, -5, 13, -5), (10, 5, 13, 5)], [(0, -5, 0.7)]),
+    'satellite': ([(-10, -5, 3, 8), (-10, -5, -9, 4), (-9, 4, -3, 10),
+                   (-3, 10, 3, 8), (-3, 10, -7, 13), (4, 1, 10, -5),
+                   (5, -7, 5, -11), (11, -2, 15, -2)], [(10, -7, 2)]),
+    'firmware': ([(-10, -12, 5, -12), (5, -12, 10, -7), (10, -7, 10, 12),
+                  (10, 12, -10, 12), (-10, 12, -10, -12), (-5, -2, 5, -2),
+                  (-5, 4, 5, 4)], []),
     'projection': ([(-11, 9, -3, -11), (-3, -11, 3, 2), (3, 2, 10, 8),
                     (10, 8, 0, 4), (0, 4, -11, 9)], []),
 }
@@ -196,6 +204,11 @@ def paint_warning(image, w, h, stride):
 
 def paint_main(image, width, height, stride, number):
     state, icon = NAV_BUTTONS[number]
+    info = icon in ('satellite', 'firmware')
+    if info and (width, height) != (298, 108):
+        raise ValueError('Unexpected system-information button geometry')
+    icon_x = {'satellite': 235, 'firmware': 55}.get(icon, 40)
+    right = width - 7 if info else 243
     fill, edge, mark, ink = {
         'normal': ((24, 44, 67), (52, 79, 105), (38, 73, 107), (198, 229, 248)),
         'pressed': ((31, 82, 125), (105, 185, 230), (43, 110, 161), (236, 249, 255)),
@@ -204,13 +217,13 @@ def paint_main(image, width, height, stride, number):
     for y in range(height):
         for x in range(width):
             pos = (height - y - 1) * stride + x
-            distance = rounded_distance(x, y, 3, 9, 243, 96, 15)
+            distance = rounded_distance(x, y, 3, 9, right, 96, 15)
             color = CANVAS
             if distance <= 0:
                 color = mix(edge, fill, min(1, -distance))
-                if rounded_distance(x, y, 17, 29, 63, 75, 11) <= 0:
-                    color = mix(mark, ink, glyph_ink(icon, x - 40, y - 52))
-                if state != 'disabled' and 219 <= x <= 231 and 43 <= y <= 61:
+                if rounded_distance(x, y, icon_x - 23, 29, icon_x + 23, 75, 11) <= 0:
+                    color = mix(mark, ink, glyph_ink(icon, x - icon_x, y - 52))
+                if not info and state != 'disabled' and 219 <= x <= 231 and 43 <= y <= 61:
                     arrow = min(stroke(x, y, (222, 46), (228, 52)),
                                 stroke(x, y, (228, 52), (222, 58)))
                     color = mix(color, ink, max(0, min(1, 1.35 - arrow)))
