@@ -10,10 +10,12 @@ import av
 from unicorn.arm_const import UC_ARM_REG_SP
 
 from emulate_ce_usb import Machine, RAM
+from gd13my_field_accel_log import summarize
 from verify_h264_neon_chroma import video_sample
 
 
 CLAIM, DEVICE, HEAP = 0x41, 0x42, 0x43
+FIELD_FILE = 0x45
 INPUT, OUTPUT, PACKET = 0x24000000, 0x24100000, 0x24200000
 ALLOC, FREE, INIT, DECODE, CLEANUP, DEINIT = (0x220800, 0x220804, 0x220808, 0x22080c, 0x220810, 0x22081c)
 
@@ -28,6 +30,10 @@ class Vid1(Machine):
         assert sha256(binary.read_bytes()).hexdigest() == manifest['sha256']
         super().__init__(binary, base=0x30000000)
         self.functions = manifest['video_function_rvas']
+        self.field_diag = RAM + 0x800 if manifest.get('field_accel_detail') and mode in (
+            'normal', 'second-decode-fails') else 0
+        self.field_log = bytearray()
+        self.field_ms = 0
         self.mode = mode
         self.width, self.height = width, height
         self.events = []
@@ -53,8 +59,13 @@ class Vid1(Machine):
     def open_decoder(self):
         if 'i30_video_open_selected' in self.functions:
             selection = {'software-selected': 'S', 'neon-unavailable': 'N'}.get(self.mode, 'X')
-            return self.call('i30_video_open_selected', ord(selection))
-        return self.call('i30_video_open')
+            decoder = self.call('i30_video_open_selected', ord(selection))
+        else:
+            decoder = self.call('i30_video_open')
+        if self.field_diag:
+            self.cpu.mem_write(self.field_diag, pack('<I', FIELD_FILE) + bytes(124))
+            self.call('i30_video_measure', decoder, self.field_diag)
+        return decoder
 
     def send(self, video, data, expected=None):
         self.expected = expected if expected is not None else data
@@ -82,6 +93,23 @@ class Vid1(Machine):
 
     def GetProcessHeap(self, *_):
         return HEAP
+
+    def WriteFile(self, handle, source, length, written, overlapped, *_):
+        assert handle == FIELD_FILE and not overlapped and length <= 2048
+        self.field_log.extend(self.cpu.mem_read(source, length))
+        self.put(written, length)
+        return 1
+
+    def GetIdleTime(self, *_):
+        return self.field_ms // 2
+
+    def GetTickCount(self, *_):
+        return self.field_ms
+
+    def GlobalMemoryStatus(self, destination, *_):
+        self.put(destination + 8, 128 * 1024 * 1024)
+        self.put(destination + 12, 64 * 1024 * 1024)
+        return 0
 
     def GetFileAttributesW(self, path, *_):
         assert self.text(path) == r'\DiskA3\i30-aa-neon-bgra.opt'
@@ -288,13 +316,27 @@ def verify(build, mode, width, height):
     retained_claim = retained_device or mode == 'claim-close-fails'
     retained = retained_claim, retained_device, retained_dma
     assert (test.claim_open, test.device_open, bool(test.buffers)) == retained
+    if test.field_diag:
+        test.field_ms = 5000
+        test.call('i30_field_sample', test.field_diag, len(packets), 1)
+        telemetry = summarize(test.field_log)['accelerated_counts_and_local_delay']
+        assert telemetry['vid_init_try_ok'] == [1, 1]
+        if mode == 'normal':
+            assert telemetry['vid_decode_try_ok'] == [3, 3]
+            assert telemetry['vid_fail_sw_pictures'] == [0, 0]
+            assert telemetry['vid_return_ok_unknown'] == [1, 0]
+        else:
+            assert telemetry['vid_decode_try_ok'] == [2, 1]
+            assert telemetry['vid_fail_sw_pictures'] == [1, 2]
+            assert telemetry['vid_return_ok_unknown'] == [0, 1]
     if retained_claim:
         retry = test.open_decoder()
         assert test.send(retry, packets[0]) == 1
         test.call('i30_video_close', retry)
         assert [entry for entry in test.events if isinstance(entry, int)] == commands
         assert (test.claim_open, test.device_open, bool(test.buffers)) == retained and not test.allocations
-    print(f'{width}x{height} {mode}: {len(commands)} VID1 calls, frame and ownership checks passed')
+    detail = ', including field counters' if test.field_diag else ''
+    print(f'{width}x{height} {mode}: {len(commands)} VID1 calls, frame and ownership checks passed{detail}')
 
 
 def verify_admission(build):

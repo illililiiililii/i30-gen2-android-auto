@@ -451,6 +451,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 report[target]['night_sensor'] = bool(night_sensor)
                 report[target]['audio_playback'] = bool(audio_playback)
                 report[target]['audio_capture'] = bool(audio_capture)
+                if field_accel_detail:
+                    report[target]['field_accel_detail'] = True
                 report[target]['h264_fast_copy'] = h264_fast_copy
                 report[target]['ui_config_experiment'] = bool(ui_config_experiment)
                 report[target]['ui_config_discovery'] = bool(ui_config_discovery)

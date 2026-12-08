@@ -1,6 +1,6 @@
 # 최신 인계 진입점
 
-읽기 전용 WinCE 사전 검사 EXE는 `build/gd13my-field-preflight-6aee-final/`에 있다. 영상 계측 전용 ARM 빌드는 `build/gd13my-6aee-field-diagnostic/`에 있으며 동결 배포본에 포함되지 않는다. 로컬 `work/gd13my-field-6aee/`에는 OEM 쓰기 관찰과 폐기용 공간 부족 시험이 있다. [용량·TLS·실기 게이트](testing/GD13MY_FIELD_INSTALL_PREFLIGHT.md)
+읽기 전용 WinCE 사전 검사 EXE는 `build/gd13my-field-preflight-6aee-final/`에 있다. 영상 계측 전용 ARM 빌드는 `build/gd13my-6aee-final-field-diagnostic/`에 있으며 동결 배포본과 별도로 보관했다. 로컬 `work/gd13my-field-6aee/`에는 OEM 쓰기 관찰과 폐기용 공간 부족 시험이 있다. [용량·TLS·실기 게이트](testing/GD13MY_FIELD_INSTALL_PREFLIGHT.md)
 
 `build/gd13my-product-final-hold/`의 OEM USB와 `build/gd13my-launcher-assets/product-efa20d46/`의 런처 사본은 [매니페스트 해시](testing/GD13MY_PRODUCT_AND_LAUNCHER.md#최신-app의-가속과-12프레임-회귀)로 식별한다. Windows 바탕화면의 GD13MY WinCE 런처는 로컬 승인 프로필을 확인한다. 이 채팅의 `work/gd13my-product-3072108/`에 엄격 TLS 실폰 로그, 가상폰 PCM·LCD 기록과 신설 OEM 시험 저널이 있다. [차량 FMEA](safety/GD13MY_PRODUCT_FMEA.md)
 
