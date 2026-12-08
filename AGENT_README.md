@@ -1,6 +1,6 @@
 # GD13MY Android Auto 에이전트 인계
 
-`experiment/native-ui-renewal`은 `10c4c38`에서 분기한 별도 PC 후보이다. ccNC의 기능 그리드와 One UI 6의 조작 그룹을 참고해 3열 순정 메뉴, 344×62 AA 진입 버튼, AA 설정·연결 화면을 구성했다. 내비·AV·전화 자원에 공통 팔레트를 적용하고 순정 이벤트와 안전 자원을 보존했다. 기존 승인 APP과 Windows 런처 프로필을 유지한다. 새 OEM USB 44개와 독립 복구 USB 57개를 해시 대조했다. 실기 설치는 **HOLD**다. [디자인 기준과 후보 검증](docs/testing/GD13MY_COCKPIT_UI.md)
+`experiment/native-ui-renewal`은 `10c4c38`에서 분기한 별도 PC 후보이다. ccNC의 기능 그리드와 One UI 6의 조작 그룹을 참고해 3열 순정 메뉴, 344×62 AA 진입 버튼, AA 설정·연결 화면을 구성했다. GCF에 맞춰 ARM 터치 처리기의 AA 영역을 갱신했다. 최종 해시로 가상폰 두 세션의 TLS·최종 LCD·PCM과 후진 선점·복귀, OEM APP 125개 설치·콜드 부팅 및 공식 APP 119개 복원·개조 파일 6개 제거를 확인했다. 새 OEM USB 44개와 독립 복구 USB 57개를 해시 대조했다. 기존 승인 APP과 Windows 기본 런처 프로필을 보존한다. 실폰 재검증과 독립 복구의 실기 진입은 남아 있으며 실제 설치는 **HOLD**다. [디자인 기준과 후보 검증](docs/testing/GD13MY_COCKPIT_UI.md)
 
 `6aee528` 배포 APP을 동결했다. 설치 후 파일은 순정 대비 390,409바이트 늘고 512바이트 클러스터 할당은 391,168바이트 늘었다. .061 WinCE에서 적용 중 DiskA 최대 167,013,888바이트와 준비 중 DiskA3 최대 266,752바이트를 계측했다. 256 KiB 여유에서 순정 설치기가 로더의 백업 이동을 오류 112로 중단했고 APP 119개와 설치 마커가 남았다. 별도 읽기 전용 사전 검사와 영상 계측을 추가했다. 배포 APP의 상대폰 CA·핀, 실제 본체의 UTC와 승인된 독립 복구는 설치 차단 조건이며 실기는 **HOLD**다. [실기 사전 검사와 계측](docs/testing/GD13MY_FIELD_INSTALL_PREFLIGHT.md)
 
