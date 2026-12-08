@@ -8,6 +8,8 @@ Windows 로컬 Bluetooth 라디오와 COM4 상태를 뷰어에 추가했다. 가
 
 .061 DMB의 순정 TS 파서가 카운트다운을 352×240으로 읽도록 시험 스트림을 맞췄다. 가상 GNB의 GPIO1 리셋과 COM2 기동 메시지에서 순정 ARM 파서가 ROM 버전 506을 읽었다. GPS1 속도 펄스는 수신기와 독립적으로 제어하며 게스트 확인 횟수를 표시한다. `-CaptureGuestPcm wave|dma`는 가상폰 PCM을 스피커 없이 캡처하는 도구다. 순정 지도 위치 적용과 실제 안내·AA 동시 출력은 추가 검증이 필요하다. [GPS와 PCM 검증 경계](docs/testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
 
+VID1의 UYVY 변환기를 재사용하고 게스트 메모리에 쓸 중간 Python 복사를 없앴다. 800×480 D3D11VA 변환·복사 중앙값은 0.609 → 0.487 ms였고 비교 픽셀 해시와 피치 패딩을 보존했다. 뷰어의 선택형 가상 라디오 시험 PCM도 미디어 및 안내 우선순위에 연결했다. 순정 비프 요청은 별도 MICOM 오디오 DSP로 전달되는 것을 V850에서 확인했다. [영상과 오디오 경로](docs/testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
+
 ## 2026-12-08 PC 하드웨어·순정 오디오 후속
 
 .061 `SAFPlayer.exe`가 순정 안내 ADPCM을 PCM으로 만든 뒤 WaveOut에서 승인하는 것을 추적했다. 안내는 McBSP2 `0x49022008`, 기존 AA/미디어는 McBSP1 `0x48074008`을 사용한다. 두 전송을 독립 진행하도록 수정하고 순정 가상주행에서 DMA 완료 355회, 호스트 비무음 PCM 블록 813개와 WAV를 확인했다. I2C2 Epson RTC의 순정 읽기, Intel UHD WGL과 호스트 투사의 D3D11VA·DXVA2도 확인했다. 가상 COM2 NMEA는 유효한 순정 GPS fix까지 확인되지 않았다. 실기 설치는 HOLD다. [시험 결과와 재현 조건](docs/testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)

@@ -35,7 +35,10 @@ class HostVid1Decoder:
     """One guest decoder slot. All pixel writes finish before decode returns."""
 
     def __init__(self, av, backend, layout):
+        from av.video.reformatter import VideoReformatter
+
         self.decoder = H264Decoder(av, backend)
+        self.reformatter = VideoReformatter()
         self.av = av
         self.layout = layout
         self.frames = 0
@@ -45,7 +48,7 @@ class HostVid1Decoder:
         self.hardware_frames = 0
         self.closed = False
 
-    def decode(self, access_unit, write):
+    def decode(self, access_unit, write, *, write_plane=None):
         if self.closed:
             raise ValueError('The VID1 decoder has been released')
         prefix = access_unit.find(b'\0\0\1', 0, 64)
@@ -72,14 +75,17 @@ class HostVid1Decoder:
             raise ValueError('VID1 picture does not match the locked surface')
 
         start = perf_counter()
-        packed = frame.reformat(format='uyvy422').planes[0]
-        pixels = memoryview(packed)
-        if packed.line_size == layout.row_bytes == layout.pitch:
-            write(0, pixels[:layout.span_bytes])
+        packed = self.reformatter.reformat(frame, format='uyvy422').planes[0]
+        if write_plane is not None:
+            write_plane(packed, layout)
         else:
-            for row in range(layout.height):
-                source = row * packed.line_size
-                write(row * layout.pitch, pixels[source:source + layout.row_bytes])
+            pixels = memoryview(packed)
+            if packed.line_size == layout.row_bytes == layout.pitch:
+                write(0, pixels[:layout.span_bytes])
+            else:
+                for row in range(layout.height):
+                    source = row * packed.line_size
+                    write(row * layout.pitch, pixels[source:source + layout.row_bytes])
         self.copy_seconds += perf_counter() - start
         self.frames += 1
         self.hardware_frames += int(self.decoder.codec.is_hwaccel)
@@ -88,4 +94,5 @@ class HostVid1Decoder:
 
     def close(self):
         self.decoder = None
+        self.reformatter = None
         self.closed = True

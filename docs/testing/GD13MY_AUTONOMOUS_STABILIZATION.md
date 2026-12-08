@@ -39,6 +39,8 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 
 기본 소프트웨어 경로를 유지했다. 선택형 호스트 가속은 `--vid1-host-backend d3d11va` 또는 `dxva2`로 설정한다. 하드웨어 디코드가 실패하면 기존 호스트 H.264 디코더의 소프트웨어 재개를 사용한다. 게스트가 지원 범위 밖 입력이나 표면을 제출하면 기존 AA 폴백을 사용한다.
 
+후속 변경은 한 VID1 슬롯에서 변환기를 재사용하고 PyAV UYVY 평면을 Unicorn RAM에 직접 복사한다. 게스트가 제출한 페이지와 쓰기 권한을 매번 확인하고 피치의 패딩은 보존한다. 800×480 입력 60프레임을 모드별로 두 번 비교했을 때 스팬 SHA-256은 동일했다. 연속 1600바이트 피치의 변환·복사 중앙값은 소프트웨어 0.530 → 0.379 ms, D3D11VA 0.609 → 0.487 ms, DXVA2 0.589 → 0.507 ms다. D3D11VA 전체 호출은 2.502 → 2.223 ms였다. GPU 디코더는 게스트 RAM에 쓸 프레임을 여전히 한 번 읽어 온다. 별도 단위 시험에서 분리된 게스트 페이지에 걸친 피치와 가드 영역을 확인했다.
+
 ## 후방 영상 및 GPS1 입력
 
 **VERIFIED · 가상 WinCE.** `camera.dll`의 ADV7180 I2C2 주소 `0x21`, ISP `0x480bc000` 및 CCDC `0x480bc600`을 대조했다. 순정 드라이버가 NTSC 상태를 읽고 물리 `0x84177000`을 지정했다. 데스크톱 시험에서 캡처 버퍼 쓰기 167회와 순정 IST의 IRQ24 확인 167회를 얻었다. 이어진 가상폰 시험에서 720×576 UYVY 캡처 버퍼를 읽는 순정 DISPC VID2의 700×476 입력과 800×480 출력을 확인했다. 첫 시험 영상의 27초 표시와 순정 주차선이 최종 LCD 픽셀에 함께 나타났다. 후진 해제 뒤 AA 영상이 복귀했다. [ADV7180 상태 레지스터](https://www.analog.com/media/en/technical-documentation/data-sheets/adv7180.pdf#page=24) · [OMAP3 CCDC 레지스터](https://sources.debian.org/src/linux/6.1.4-1/drivers/media/platform/ti/omap3isp/ispreg.h)
@@ -76,3 +78,5 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 ## 무음 호스트 PCM 시험
 
 `-CaptureGuestPcm wave` 또는 `dma`는 가상폰에서 400 Hz 시험 PCM을 보내고, 순정 버퍼 승인 또는 McBSP DMA가 받은 비무음 PCM을 WAV로 확인한다. 같은 호스트 믹서 블록에서 순정 안내와 미디어가 함께 활성인 경우를 별도 집계한다. 이 선택은 가상 마이크 경로를 열지 않으며 PC 스피커를 사용하지 않는다.
+
+기존 프로토콜 시험은 PCM 한 블록의 ACK 직후 STOP을 보냈다. 게스트 DMA 완료를 조사하는 캡처 모드에서는 20 ms 블록 24개를 ACK에 맞춰 보내고 마지막 ACK 뒤 게스트 시간 350 ms를 둔다. 그 뒤 STOP과 같은 미디어 채널의 재시작을 각각 확인한다. 기본 프로토콜 시험의 단일 블록 동작은 유지한다.

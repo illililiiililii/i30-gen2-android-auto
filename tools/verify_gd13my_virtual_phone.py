@@ -453,6 +453,29 @@ class GearheadStartupPhone(StreamingPhone):
         self.mic_closed = False
         self.mic_bytes = 0
         self.pcm_payload = bytes(8 + MUSIC.block_bytes()) if pcm_payload is None else pcm_payload
+        self.pcm_burst = 24 if pcm_payload is not None else 1
+        self.pcm_session = None
+        self.pcm_remaining = 0
+        self.pcm_due = None
+
+    def start_playback(self, session):
+        self.pcm_session = session
+        self.pcm_remaining = self.pcm_burst
+        self.send(0x8001, bytes((8, session, 16, 0)), channel=self.AUDIO)
+        self.pcm_due = self.clock()
+        self.pump_playback()
+
+    def pump_playback(self):
+        if self.pcm_due is None or self.quiescing or self.clock() < self.pcm_due:
+            return
+        self.pcm_due = None
+        if self.pcm_remaining:
+            self.pcm_remaining -= 1
+            self.send(0, self.pcm_payload, channel=self.AUDIO, fragment_size=1216)
+        else:
+            self.send(0x8002, channel=self.AUDIO)
+            if self.pcm_session == 36:
+                self.start_playback(37)
 
     def open_next(self):
         channel = next(self.opens, None)
@@ -472,6 +495,7 @@ class GearheadStartupPhone(StreamingPhone):
             self.send(0x8007, b'\x08\x00\x10\x01', channel=VIDEO_CHANNEL)
             self.steps.append('phone-video-focus-request')
         activity = super().poll() if self.video_started else False
+        self.pump_playback()
         if self.outgoing and self.controller.pending_reads:
             activity = self.controller.retry_bulk_reads() or activity
         return activity
@@ -547,16 +571,17 @@ class GearheadStartupPhone(StreamingPhone):
                 self.maybe_start_video()
             super().handle(message)
         elif (channel, code) == (self.AUDIO, 0x8004):
-            if not self.playback_ack:
-                assert data == b'\x08\x24\x10\x01'
-                self.playback_ack = True
-                self.send(0x8002, channel=self.AUDIO)
-                self.send(0x8001, b'\x08\x25\x10\x00', channel=self.AUDIO)
-                self.send(0, self.pcm_payload, channel=self.AUDIO, fragment_size=1216)
-            else:
-                assert data == b'\x08\x25\x10\x01'
-                self.playback_restart_ack = True
-                self.send(0x8002, channel=self.AUDIO)
+            assert data == bytes((8, self.pcm_session, 16, 1))
+            if not self.pcm_remaining:
+                if self.pcm_session == 36:
+                    self.playback_ack = True
+                else:
+                    self.playback_restart_ack = True
+            # DMA legitimately returns the tail after the transport ACK. Keep
+            # the channel open long enough to capture it before WaveOut resets.
+            delay_ms = (20 if self.pcm_remaining else 350) if self.pcm_burst > 1 else 0
+            self.pcm_due = self.clock() + GUEST_TICKS_PER_SECOND * delay_ms // 1000
+            self.pump_playback()
         elif (channel, code) == (self.MIC, self.CONFIG):
             assert data == self.SETUP_READY
             self.send(0x8005, b'\x08\x01\x20\x01', channel=self.MIC)
@@ -577,8 +602,7 @@ class GearheadStartupPhone(StreamingPhone):
         super().video_ack()
         if self.acks == 1:
             if self.av_mode in ('playback', 'both'):
-                self.send(0x8001, b'\x08\x24\x10\x00', channel=self.AUDIO)
-                self.send(0, self.pcm_payload, channel=self.AUDIO, fragment_size=1216)
+                self.start_playback(36)
             if self.av_mode in ('microphone', 'both'):
                 self.send(self.SETUP, b'\x08\x01', channel=self.MIC)
 
@@ -1077,7 +1101,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         old = self.phone_port
         if isinstance(old, GearheadStartupPhone):
             route = old.audio_route
-            phone = GearheadStartupPhone(old.context, 12, old.fps, old.startup, old.av_mode, route, old.pcm_payload)
+            tone = old.pcm_payload if old.pcm_burst > 1 else None
+            phone = GearheadStartupPhone(old.context, 12, old.fps, old.startup, old.av_mode, route, tone)
         else:
             phone = StreamingPhone(old.context, min(old.frames, 4), old.fps)
         phone.ui_config_experiment = old.ui_config_experiment
@@ -1705,7 +1730,8 @@ def verify(args):
         return False
     if args.vid1_host_backend and not status['guest_vid1']['calls'].get('decoded'):
         return False
-    if args.capture_guest_pcm and not status['guest_pcm'].get('media_blocks'):
+    if args.capture_guest_pcm and (not status['guest_pcm'].get('media_blocks') or
+                                   status['guest_pcm'].get('output_errors')):
         return False
     if args.client_identity and not args.startup_fault and not status['selected_client_verified']:
         return False

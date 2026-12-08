@@ -1,11 +1,13 @@
 """Optional emulator endpoint at the .061 VID1 stream driver's H.264 calls."""
 
 from collections import Counter
+from ctypes import c_char_p
 import struct
 
 from unicorn import UC_HOOK_CODE, UcError
 from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1,
                                UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_SP)
+from unicorn.unicorn_py3.unicorn import uclib
 
 from gd13my_arm import cp15, translate
 from gd13my_vid1 import HostVid1Decoder, MAX_ACCESS_UNIT, Vid1Layout
@@ -68,6 +70,25 @@ class GuestRam:
         for address, count in self.fragments(offset, len(data)):
             self.cpu.mem_write(address, bytes(data[position:position + count]))
             position += count
+
+    def write_plane(self, plane, layout):
+        """Copy the live PyAV plane into guest RAM without allocating Python bytes."""
+        row_bytes = layout.row_bytes
+        stride, pointer = plane.line_size, plane.buffer_ptr
+        required = (layout.height - 1) * stride + row_bytes
+        if not pointer or stride < row_bytes or required > plane.buffer_size:
+            raise ValueError('Invalid host VID1 pixel plane')
+        if stride == row_bytes == layout.pitch:
+            rows = ((0, 0, layout.span_bytes),)
+        else:
+            rows = ((row * layout.pitch, row * stride, row_bytes) for row in range(layout.height))
+        write = uclib.uc_mem_write
+        for target, source, length in rows:
+            for address, count in self.fragments(target, length):
+                status = write(self.cpu._uch, address, c_char_p(pointer + source), count)
+                if status:
+                    raise UcError(status, address, count)
+                source += count
 
     def overlaps(self, other):
         return any(a < b + b_size and b < a + a_size for a, a_size in self.fragments(0, self.size)
@@ -203,7 +224,7 @@ class GuestVid1:
                     raise ValueError('VID1 buffers overlap the output surface')
                 hardware_before = decoder.hardware_frames
                 decode_before, copy_before = decoder.decode_seconds, decoder.copy_seconds
-                consumed = decoder.decode(source.read(), surface.write)
+                consumed = decoder.decode(source.read(), surface.write, write_plane=surface.write_plane)
                 request.write(4, WORD.pack(0x65))
                 request.write(0x38, struct.pack('<II', consumed, 0))
                 status.write(0, WORD.pack(0))

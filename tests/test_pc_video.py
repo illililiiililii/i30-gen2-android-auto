@@ -4,11 +4,13 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from check_pc_video import inspect_clip
+from gd13my_guest_vid1 import GuestRam
 from gd13my_vid1 import HostVid1Decoder, Vid1Layout
 from i30_receiver.mock import synthetic_h264
 from i30_receiver.video import H264Decoder
@@ -21,6 +23,28 @@ except ImportError:
 
 @unittest.skipUnless(av is not None, "optional PyAV dependency is absent")
 class PcVideoTests(unittest.TestCase):
+    def test_vid1_plane_write_preserves_padding_across_nonadjacent_guest_pages(self):
+        from unicorn import UC_ARCH_ARM, UC_MODE_ARM, Uc
+
+        cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+        cpu.mem_map(0x10000, 0x4000)
+        cpu.mem_write(0x10000, b'\xa5' * 0x4000)
+        run = SimpleNamespace(cpu=cpu, contains_ram=lambda physical, size: 0x10000 <= physical <= 0x14000 - size)
+        layout = Vid1Layout(64, 3, 192)
+        pages = {0x80000000: 0x11000, 0x80001000: 0x13000}
+        with patch('gd13my_guest_vid1.translate',
+                   side_effect=lambda _cpu, va: SimpleNamespace(physical=pages[va], l1=0xc02, l2=None)):
+            surface = GuestRam(run, 0x80000fc0, layout.span_bytes, writable=True)
+        frame = av.VideoFrame(64, 3, 'uyvy422')
+        plane, = frame.planes
+        data = b''.join(bytes([40 + row]) * plane.line_size for row in range(3))
+        plane.update(data)
+        surface.write_plane(plane, layout)
+        expected = (b'\x28' * 128 + b'\xa5' * 64 + b'\x29' * 128 +
+                    b'\xa5' * 64 + b'\x2a' * 128)
+        self.assertEqual(surface.read(), expected)
+        self.assertEqual(cpu.mem_read(0x12000, 4096), b'\xa5' * 4096)
+
     def test_vid1_output_respects_surface_pitch_and_releases_decoder_slot(self):
         layout = Vid1Layout(800, 480, 1632)
         guard = b'\xa5' * 32
