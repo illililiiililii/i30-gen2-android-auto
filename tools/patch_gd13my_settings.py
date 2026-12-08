@@ -165,7 +165,7 @@ def patch_resources(stock):
     return prefix + appended_index + appended_shots + stock[consumed:] + appended_resources
 
 
-def patch_navigation(stock, compiler, *, native_projection=False):
+def patch_navigation(stock, compiler, *, native_projection=False, menu_rect=MENU_RECT):
     import pefile
     from elftools.elf.elffile import ELFFile
     from build_ce_minimal import align
@@ -213,7 +213,7 @@ def patch_navigation(stock, compiler, *, native_projection=False):
         elf = Path(directory) / 'menu.elf'
         linker = [f'--defsym={symbol}={address:#x}' for symbol, address in thunks.items()]
         defines = ['-DI30_NATIVE_PROJECTION'] if native_projection else []
-        defines.extend(f'-DI30_MENU_{name}={value}' for name, value in zip(('X', 'Y', 'W', 'H'), MENU_RECT))
+        defines.extend(f'-DI30_MENU_{name}={value}' for name, value in zip(('X', 'Y', 'W', 'H'), menu_rect, strict=True))
         subprocess.run([str(compiler), '-marm', '-march=armv4t', '-nostdlib',
                         *defines, '-Wl,' + ','.join([f'-Ttext={trampoline:#x}', *linker]), '-o', str(elf),
                         str(ROOT / 'src/ce/gd13my_aa_menu.S')], check=True, timeout=30)

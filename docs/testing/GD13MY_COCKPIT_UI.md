@@ -10,11 +10,13 @@
 
 ## 후보 생성
 
-WinCE ARM 빌드의 `i30aa.exe`와 `i30nav.dll`, 내비·AV·전화의 GCF 자원을 교체한다. 메인 메뉴에서 확인한 순정 컨트롤과 텍스트 레코드의 위치·크기를 갱신한다. 각 터치 영역이 화면 안에 있고 서로 겹치지 않는지 검사하며 기존 이벤트 ID, 앱 실행 로직, 영상 세션 코드와 인증 자료를 보존한다. Android Auto 버튼의 3개 비트맵을 344×62로 확장하고 기존 GCF 리소스 GUID를 유지한다. 순정 GCF의 후진·주차 관련 AV 자원과 부팅 경고의 그림·문구 영역을 바이트 단위로 대조한다.
+WinCE ARM 빌드의 `i30aa.exe`와 `i30nav.dll`, 내비·AV·전화의 GCF 자원을 교체한다. 메인 메뉴에서 확인한 순정 컨트롤과 텍스트 레코드의 위치·크기를 갱신한다. 각 터치 영역이 화면 안에 있고 서로 겹치지 않는지 검사하며 기존 이벤트 ID, 영상 세션 코드와 인증 자료를 보존한다. Android Auto 버튼의 3개 비트맵을 344×62로 확장하고 기존 GCF 리소스 GUID를 유지한다. 순정 GCF의 후진·주차 관련 AV 자원과 부팅 경고의 그림·문구 영역을 바이트 단위로 대조한다.
+
+메뉴의 기존 ARM 터치 처리기는 GCF와 별도로 AA 실행 좌표를 비교한다. GCF 버튼을 옮긴 첫 시험에서 새 위치의 탭이 투사를 시작하지 못했다. 원본 .061 실행 파일로 이전 ARM 패치를 재빌드해 동결 후보와 바이트 일치시킨 뒤, 같은 빌더로 새 위치를 적용했다. 화면의 GCF 컨트롤과 ARM 처리기가 하나의 영역을 공유한다. 가상폰이 새 버튼으로 실행되어 엄격한 TLS와 첫 화면까지 진행하는 결과를 확인했다.
 
 ```powershell
 $env:PYTHONPATH='tools;src'
-python tools/retheme_gd13my_gcf.py <동결-APP-폴더> <새-build-폴더> --aa-ui <검증용-CE-빌드>
+python tools/retheme_gd13my_gcf.py <동결-APP-폴더> <새-build-폴더> --aa-ui <검증용-CE-빌드> --stock-navi <순정-GDdNavi.exe> --compiler <ARM-GCC>
 python tools/gd13my_install_space.py archives D:/i30_2013/GD13MY <새-APP-폴더>
 ```
 
@@ -24,9 +26,9 @@ python tools/gd13my_install_space.py archives D:/i30_2013/GD13MY <새-APP-폴더
 | --- | --- |
 | APP 125개 설치 후 합계 | 165,497,351바이트. 이전 승인 후보보다 61,700바이트, 공식 APP 119개보다 452,109바이트 증가 |
 | APP 125개 파일 할당량 | 512바이트 클러스터 165,516,800바이트. 8 KiB 클러스터 166,117,376바이트 |
-| 압축 APP 볼륨 | 19,141,285바이트. 이전 승인 후보보다 3,136,415바이트 감소 |
-| APP.hdr SHA-256 | `a780d94175d658ce2d7afbbf8c7b5214193592da9b4edba4941c806d2277fc0f` |
-| APP.spd.000 SHA-256 | `d7b79a7406ccabadf7cce84a6860c1a58c0b4c3575a69b0bcc34a083c10073c6` |
+| 압축 APP 볼륨 | 19,141,277바이트. 이전 승인 후보보다 3,136,423바이트 감소 |
+| APP.hdr SHA-256 | `b3827c424bc67289ccd976c82fe4f5ef9573ecfb8a9159f26c112712033a6d5d` |
+| APP.spd.000 SHA-256 | `c5ba31229904b82a18e52252882fa14a765e381a27f9115e3800c19d71457467` |
 | 매체 | OEM USB 44개와 보존 복구 USB 57개를 매니페스트와 대조 |
 | 자동 회귀 | 263개 실행, 260개 통과, 환경 의존 항목 3개 건너뜀 |
 

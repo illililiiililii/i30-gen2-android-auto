@@ -16,8 +16,10 @@ from build_gd13my_diska import app_files
 from extract_spd import read_members
 from gd13my_menu_art import TRANSPARENT, stroke
 from gd13my_release_preflight import FROZEN_HEADER, FROZEN_VOLUME
+from patch_gd13my_settings import patch_navigation
 
 NAV = '/Application/NAVI/nfdNaviGui_lit.gcf'
+NAVI_EXE = '/Application/NAVI/GDdNavi.exe'
 AV = '/Application/Av/RBMedia_lit.gcf'
 PHONE = '/Application/BT/DHABIGGUI_lit.gcf'
 NAV_BACKDROP = 973
@@ -40,6 +42,7 @@ NAV_BUTTONS = {
 MAIN_SHOT = 45
 AA_WIDTH = 344
 AA_HEIGHT = 62
+AA_CONTROL = 0x2438
 # Verified control record offsets in the sealed NMN01 shot. The final field is
 # the original event ID. The first pair of left buttons are alternative states.
 MAIN_CONTROLS = {
@@ -50,7 +53,7 @@ MAIN_CONTROLS = {
     0x11b3: ((4, 206, 255, 124, 4), (276, 224, 247, 111)),
     0x12c7: ((514, 334, 247, 113, 5), (532, 99, 247, 111)),
     0x20fc: ((39, 330, 255, 124, 31), (532, 224, 247, 111)),
-    0x2438: ((295, 412, 210, 53, 32513), ((800 - AA_WIDTH) // 2, 369, AA_WIDTH, AA_HEIGHT)),
+    AA_CONTROL: ((295, 412, 210, 53, 32513), ((800 - AA_WIDTH) // 2, 369, AA_WIDTH, AA_HEIGHT)),
 }
 MAIN_CAPTIONS = {'1621', '1622', '1624', '1625', '1626', '1627', '5043'}
 NAV_SHOTS = set(range(5, 64)) | set(range(65, 118))
@@ -395,7 +398,7 @@ def repack(header, payload, replacements):
     for (path, original), (_, _, _, entry, chunks) in zip(
             inventory.items(), read_members(header, payload), strict=True):
         new = replacements.get(path)
-        if new is not None and path not in AA_UI and path != NAV and len(new) != len(original):
+        if new is not None and path not in AA_UI and path not in (NAV, NAVI_EXE) and len(new) != len(original):
             raise ValueError(f'Theme must preserve installed allocation: {path}')
         if new is not None:
             unpacked_delta += len(new) - len(original)
@@ -425,6 +428,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--stock-navi', type=Path, required=True, help='Original .061 GDdNavi.exe')
+    parser.add_argument('--compiler', type=Path, required=True, help='ARM compiler used for the checked .061 menu hook')
     parser.add_argument('--aa-ui', type=Path, help='Use only the settings EXE and native display DLL of this CE build')
     args = parser.parse_args()
     output = validate_output_scope(args.output)
@@ -433,6 +438,13 @@ def main():
         raise ValueError('Expected the sealed 10c4c38 APP baseline')
     members = dict(app_files(header, payload))
     patches, report = {}, {}
+    source = args.stock_navi.read_bytes()
+    compiler = args.compiler.resolve(strict=True)
+    original, _ = patch_navigation(source, compiler, native_projection=True)
+    if original != members[NAVI_EXE]:
+        raise ValueError('Rebuilt legacy ARM hit handler differs from the sealed candidate')
+    relocated, _ = patch_navigation(source, compiler, native_projection=True, menu_rect=MAIN_CONTROLS[AA_CONTROL][1])
+    patches[NAVI_EXE] = bytes(relocated)
     for path in (NAV, AV, PHONE):
         patches[path], report[path] = theme_gcf(members[path], path)
     if args.aa_ui:

@@ -120,7 +120,10 @@ menu_touch:
     cmp     ip, #I30_MENU_W
     bhs     clear_press
     ldrh    ip, [sb, #0xe]
-    sub     ip, ip, #I30_MENU_Y
+    sub     ip, ip, #(I30_MENU_Y & ~3)
+#if (I30_MENU_Y & 3)
+    sub     ip, ip, #(I30_MENU_Y & 3)
+#endif
     cmp     ip, #I30_MENU_H
     bhs     clear_press
     tst     r3, #1                   @ WM_LBUTTONDOWN inside the new item
@@ -171,7 +174,10 @@ legacy_touch:
     cmp     ip, #I30_MENU_W
     bhs     resume
     ldrh    ip, [sb, #0xe]
-    sub     ip, ip, #I30_MENU_Y
+    sub     ip, ip, #(I30_MENU_Y & ~3)
+#if (I30_MENU_Y & 3)
+    sub     ip, ip, #(I30_MENU_Y & 3)
+#endif
     cmp     ip, #I30_MENU_H
     bhs     resume
     tst     r3, #1
