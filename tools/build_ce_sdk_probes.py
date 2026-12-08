@@ -23,11 +23,13 @@ FIELD_PREFLIGHT = ('ce_field_preflight.cpp', {'coredll.dll': {
     'OutputDebugStringW', 'MessageBoxW',
 }})
 FIELD_PREFLIGHT_IMPORTS = FIELD_PREFLIGHT[1]['coredll.dll'] | {
-    'CloseHandle', 'CreateFileW', 'DeleteCriticalSection', 'FindClose',
+    'CloseHandle', 'CreateFileW', 'CreateWindowExW', 'DefWindowProcW', 'DeleteCriticalSection',
+    'DestroyWindow', 'DispatchMessageW', 'FindClose',
     'FindClosePartition', 'FindCloseStore', 'FindNextPartition', 'FindNextStore',
-    'GetLastError', 'GetModuleHandleW', 'GetProcAddressW', 'GetSystemInfo', 'GetSystemTime',
+    'GetLastError', 'GetMessageW', 'GetModuleHandleW', 'GetProcAddressW', 'GetSystemInfo', 'GetSystemTime',
     'InterlockedExchange', 'IsProcessorFeaturePresent', 'OpenStore', 'RegCloseKey',
-    'RegOpenKeyExW', 'RegQueryValueExW', 'SetFilePointer', 'TerminateProcess',
+    'PostQuitMessage', 'RegisterClassW', 'RegOpenKeyExW', 'RegQueryValueExW',
+    'SetFilePointer', 'ShowWindow', 'TerminateProcess', 'TranslateMessage',
     '_XcptFilter', '__C_specific_handler', '__security_gen_cookie2', 'free',
     'lstrcmpiW', 'memset', 'wsprintfW',
 }

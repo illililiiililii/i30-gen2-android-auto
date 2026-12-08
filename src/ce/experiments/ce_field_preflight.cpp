@@ -199,7 +199,54 @@ static void inspect_revision()
     log_status(L"HW revision", L"UNKNOWN");
 }
 
-int WINAPI WinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
+static LRESULT CALLBACK result_window(HWND window, UINT message, WPARAM param, LPARAM data)
+{
+    if (message == WM_COMMAND && LOWORD(param) == IDOK) {
+        DestroyWindow(window);
+        return 0;
+    }
+    if (message == WM_DESTROY) {
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(window, message, param, data);
+}
+
+static void show_result(HINSTANCE instance, const wchar_t *result)
+{
+    const wchar_t window_class[] = L"I30FieldPreflight";
+    const wchar_t title[] = L"GD13MY read-only preflight";
+    WNDCLASSW spec = {0};
+    spec.lpfnWndProc = result_window;
+    spec.hInstance = instance;
+    spec.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    spec.lpszClassName = window_class;
+    if (RegisterClassW(&spec)) {
+        /* Early service boots can report a desktop wider than the LCD. Keep the
+           result inside the upper-left 800x480 without relying on dialog centering. */
+        HWND window = CreateWindowExW(0, window_class, title, WS_CAPTION | WS_SYSMENU,
+                                      16, 16, 600, 328, 0, 0, instance, 0);
+        if (window) {
+            HWND label = CreateWindowExW(0, L"STATIC", result, WS_CHILD | WS_VISIBLE | SS_LEFT,
+                                          18, 14, 554, 245, window, 0, instance, 0);
+            HWND button = CreateWindowExW(0, L"BUTTON", L"OK", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+                                           470, 256, 100, 34, window, reinterpret_cast<HMENU>(IDOK), instance, 0);
+            if (label && button) {
+                ShowWindow(window, SW_SHOW);
+                MSG message;
+                while (GetMessageW(&message, 0, 0, 0) > 0) {
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+                return;
+            }
+            DestroyWindow(window);
+        }
+    }
+    MessageBoxW(0, result, title, MB_OK | MB_ICONINFORMATION);
+}
+
+int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int)
 {
     Volume volumes[] = {
         {L"DiskA", L"\\DiskA\\", app_reserve, 524288}, {L"DiskA2", L"\\DiskA2\\", 0, 7340032},
@@ -265,7 +312,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
     inspect_revision();
     log_status(L"physical recovery and TLS enrolment", L"UNKNOWN");
     const bool local = volumes_ok && model && cores_ok && clean && software_default && os && clock;
-    log_status(L"local preflight", local ? L"PASS; physical installation HOLD" : L"FAIL/UNKNOWN; physical installation HOLD");
+    log_status(L"local preflight", local ? L"PASS. Physical installation HOLD" : L"FAIL/UNKNOWN. Physical installation HOLD");
 
     wchar_t result[420];
     wsprintfW(result,
@@ -275,6 +322,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPWSTR, int)
               (DWORD)(volumes[0].free.QuadPart >> 20), app_reserve >> 20,
               (DWORD)(volumes[2].free.QuadPart >> 20), settings_reserve >> 20,
               memory.dwAvailPhys >> 20, model ? L"yes" : L"no/unknown", (DWORD)utc.wYear);
-    MessageBoxW(0, result, L"GD13MY read-only preflight", MB_OK | MB_ICONINFORMATION);
+    show_result(instance, result);
     return local ? 2 : 3;
 }
