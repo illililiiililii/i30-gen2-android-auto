@@ -101,7 +101,9 @@ class Gd13myWindowInputTests(unittest.TestCase):
         self.run.navigation_ready = True
         self.run.service_menu_button(2)
         self.assertFalse(self.run.menu_button.is_set())
-        self.assertEqual(bytes(self.run.micom.uart.input), bytes.fromhex('16 00 60 02 1e 01 7d'))
+        self.assertEqual(bytes(self.run.micom.uart.input), bytes.fromhex(
+            '16 00 e0 02 1b 02 fb 16 01 60 02 1e 01 7c'
+        ))
         self.run.service_menu_button(3)
         self.assertIsNotNone(self.run.menu_sent)
         self.run.service_menu_button(33)

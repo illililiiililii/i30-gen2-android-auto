@@ -63,7 +63,7 @@ COM2의 NMEA 수신을 끈 경우에도 차량 속도 입력은 계속 발생한
 
 **VERIFIED · 순정 ARM 메시지 파서.** `--virtual-gps --gps-protocol gnb`는 `DrFish.exe`가 제어하는 GPIO1 리셋 해제 뒤 COM2로 `#STAT 0 506 &67`을 보낸다. 순정 수신기 파서 `0x4a72c`와 처리기 `0x4b5ac`는 이 메시지의 ROM 버전을 506으로 읽었다. 마지막 공백을 빼면 같은 체크섬으로도 순정 토크나이저에서 버전 필드를 잃는다. 첫 전체 WinCE 회차에서 낮음을 리셋으로 처리한 모델은 기동 메시지를 한 건도 보내지 못했다. 순정 앱이 GPIO1을 높인 뒤 100 ms를 기다리고 내려서 다시 200 ms를 기다리는 순서를 반영했다. 이후 순정 펌웨어 패치 단계와 GNSS 위치는 검증 대기다.
 
-**VERIFIED · 가상 WinCE.** 뷰어에서 36 km/h를 설정하고 0으로 되돌렸다. 순정 GPS1 쪽 GPIO가 생성한 27,189펄스를 모두 확인했다. 지도에 새 위치와 속도 표시가 반영되는 단계는 확보하지 못했다.
+**VERIFIED · 가상 WinCE.** 뷰어에서 36 km/h를 설정하고 0으로 되돌렸다. 순정 GPS1 쪽 GPIO가 생성한 27,189펄스를 모두 확인했다. 리셋 극성을 반영한 최신 뷰어에서도 COM2의 GNB 메시지 송신은 아직 0회였다. 지도에 새 위치와 속도 표시가 반영되는 단계는 확보하지 못했다.
 
 ## DMB 영상과 가상 라디오
 
@@ -86,6 +86,10 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 **VERIFIED · 장치 단위 시험.** `--virtual-radio`는 순정 `LibRadio.dll`의 `49` 요청에 V850 형식의 `59` 상태를 보낸다. 뷰어에서 FM1, FM2, AM을 선택하고 시험 방송국을 탐색할 수 있으며, 주파수는 대역별로 유지된다. 선택형 `시험 방송 오디오`는 맞춘 가상 방송국의 구분용 PCM을 호스트 오디오 믹서로 보낸다. 미디어나 DMB를 선택하면 라디오 스트림을 지우고, 실제 게스트 미디어가 도착하면 시험 방송을 양보하며, 안내가 들어오면 시험 방송을 감쇠한다. 이 PCM은 외부 튜너를 대신하는 시험 신호다. 실제 RF·순정 SAF7730 방송 수신은 미구현이다.
 
 **VERIFIED · 가상 WinCE UI.** 순정 라디오 화면이 FM2의 101.1 → 107.7 MHz 전환을 표시했다. 순정 DMB TV 화면에도 진입했다. 이 WinCE 회차에서는 DMB 주소 `0x40`이 초기화 레지스터를 접근했으나 채널 잠금 요청이 0회였다. 별도 `0x41` TPEG 튜너는 잠금을 393회 요청했고 DMB 채널과 SPI3 스트림은 시작하지 않았다. 채널 등록과 영상은 위 ARM 및 장치 단위 시험 범위다.
+
+FM 화면에서 현위치 F3가 내비 입력만 보내던 동작을 수정했다. 이제 내비 F2·F3·F4는 먼저 순정 MICOM의 내비 표시 모드를 요청한다. 최신 뷰어에서 FM2 → F3 → `NAVI : Complete OK` → 실제 지도 픽셀을 확인했다.
+
+최종 데스크톱에서도 후진을 켜 순정 주차선이 카운트다운 24초와 프레임 번호 위에 합성된 것을 확인했다. 후진을 해제하고 순정 지도를 띄워 뒀다. 스피커 음량은 시작할 때 0으로 설정했다. 최종 Python 회귀는 235건 중 232건 통과, 3건 생략이다.
 
 **VERIFIED · Windows 로컬 어댑터.** `--virtual-bluetooth`는 COM4 가상 상태와 Windows Classic Bluetooth 라디오 상태를 각각 표시한다. 호스트에서 연결 허용 상태의 라디오 한 개를 확인했다. Windows의 시스템 A2DP 수신 API는 별도 승인된 연결이 필요하다. 순정 COM4와의 오디오·제어 브리지와 순정 폰 메뉴 활성화는 검증 대기다. [로컬 라디오 API](https://learn.microsoft.com/en-us/windows/win32/api/bluetoothapis/nf-bluetoothapis-bluetoothfindfirstradio) · [시스템 A2DP 수신 API](https://learn.microsoft.com/en-us/uwp/api/windows.media.audio.audioplaybackconnection)
 
