@@ -34,21 +34,23 @@ WAVE_CAPTURE_API = ('waveInOpen', 'waveInPrepareHeader', 'waveInAddBuffer', 'wav
 SESSION_API = ('GetFileAttributesW', 'RegCreateKeyExW', 'RegSetValueExW', 'RegCloseKey', 'RegDeleteKeyW',
                'CreateEventW', 'GetLastError', 'EventModify', 'CloseHandle', 'WaitForSingleObject',
                'WaitForMultipleObjects', 'OutputDebugStringW')
-SETTINGS_API = ('GetFileAttributesW', 'RegCreateKeyExW', 'RegSetValueExW', 'RegCloseKey', 'RegDeleteKeyW',
+UI_API = ('CreateSolidBrush', 'CreateFontIndirectW', 'SelectObject', 'DeleteObject', 'FillRect',
+          'DrawTextW', 'SetBkMode', 'SetTextColor')
+SETTINGS_API = (*UI_API, 'GetFileAttributesW', 'RegCreateKeyExW', 'RegSetValueExW', 'RegCloseKey', 'RegDeleteKeyW',
                 'CreateEventW', 'GetLastError', 'EventModify', 'CloseHandle', 'WaitForSingleObject',
                 'WaitForMultipleObjects', 'OutputDebugStringW', 'ExitThread', 'CreateFileW', 'ReadFile', 'DeleteFileW',
                 'GetModuleHandleW', 'GetDlgItem', 'SendMessageW', 'SetWindowPos', 'EndDialog',
-                'DialogBoxIndirectParamW', 'GetCommandLineW', 'SetDlgItemTextW', 'UpdateWindow', 'SetSystemTime',
+                'DialogBoxIndirectParamW', 'GetCommandLineW', 'SetSystemTime',
+                'InvalidateRect', 'ValidateRect', 'GetDCEx', 'ReleaseDC',
                 'GetForegroundWindow', 'FindWindowW', 'PostMessageW', 'GetWindowLongW', 'SetWindowLongW',
                 'SetTimer', 'CreateThread', 'GetTickCount', 'Sleep')
-NATIVE_API = (*SESSION_API, 'GetProcessHeap', 'HeapAlloc', 'HeapFree', 'CreateThread',
+NATIVE_API = (*SESSION_API, *UI_API, 'GetProcessHeap', 'HeapAlloc', 'HeapFree', 'CreateThread',
               'GetWindow', 'GetParent', 'IsWindow', 'IsWindowVisible', 'GetWindowLongW', 'SetWindowLongW',
               'GetClientRect', 'ClientToScreen', 'ScreenToClient', 'WindowFromPoint', 'GetWindowThreadProcessId', 'SetWindowPos',
               'RegisterClassW', 'GetClassInfoW', 'GetStockObject', 'DefWindowProcW', 'CreateWindowExW',
               'DestroyWindow', 'FindWindowW', 'SendMessageW', 'SetTimer', 'KillTimer',
               'InterlockedIncrement', 'InterlockedDecrement', 'InterlockedExchange', 'InterlockedCompareExchange',
-              'InvalidateRect', 'ValidateRect', 'GetDCEx', 'ReleaseDC', 'CreateFontIndirectW', 'SelectObject',
-              'DeleteObject', 'FillRect', 'DrawTextW', 'SetBkMode', 'SetTextColor', 'DeleteFileW', 'GetTickCount')
+              'InvalidateRect', 'ValidateRect', 'GetDCEx', 'ReleaseDC', 'DeleteFileW', 'GetTickCount')
 DRIVER = 'i30usb.dll'
 NAVIGATION_MODULE = 'i30nav.dll'
 

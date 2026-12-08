@@ -1,4 +1,5 @@
 #include "ce_aa_native_win.h"
+#include "ce_aa_ui.h"
 
 extern "C" {
 #include "ce_aa_usb.h"
@@ -31,12 +32,6 @@ struct WindowClass {
     const CE_WCHAR *menu, *name;
 };
 
-struct CeFont {
-    int32_t height, width, escapement, orientation, weight;
-    uint8_t italic, underline, strikeout, charset, output, clip, quality, pitch;
-    CE_WCHAR face[32];
-};
-
 extern "C" {
 uint16_t RegisterClassW(const WindowClass *);
 int GetClassInfoW(CE_HANDLE, const CE_WCHAR *, WindowClass *);
@@ -56,13 +51,6 @@ int InvalidateRect(CE_HANDLE, const CeRect *, int);
 int ValidateRect(CE_HANDLE, const CeRect *);
 CE_HANDLE GetDCEx(CE_HANDLE, CE_HANDLE, uint32_t);
 int ReleaseDC(CE_HANDLE, CE_HANDLE);
-CE_HANDLE CreateFontIndirectW(const CeFont *);
-CE_HANDLE SelectObject(CE_HANDLE, CE_HANDLE);
-int DeleteObject(CE_HANDLE);
-int FillRect(CE_HANDLE, const CeRect *, CE_HANDLE);
-int DrawTextW(CE_HANDLE, const CE_WCHAR *, int, CeRect *, uint32_t);
-int SetBkMode(CE_HANDLE, int);
-uint32_t SetTextColor(CE_HANDLE, uint32_t);
 int ScreenToClient(CE_HANDLE, CePoint *);
 CE_HANDLE WindowFromPoint(CePoint);
 int DeleteFileW(const CE_WCHAR *);
@@ -86,7 +74,7 @@ constexpr uint32_t wm_paint = 0xf, wm_erasebkgnd = 0x14, wm_lbuttondown = 0x201,
 constexpr uint32_t wm_mousemove = 0x200, wm_cancelmode = 0x1f, wm_capturechanged = 0x215;
 constexpr uint32_t wm_stock_display_changed = 0x8001;
 constexpr uintptr_t display_timer = 1;
-constexpr int white_brush = 0, black_brush = 4, dark_gray_brush = 3;
+constexpr int white_brush = 0, black_brush = 4;
 constexpr CeRect map_button{300, 324, 500, 370};
 constexpr CeRect cancel_button{150, 345, 390, 407}, help_button{410, 345, 650, 407};
 constexpr CeRect previous_button{72, 377, 252, 439}, next_button{310, 377, 490, 439};
@@ -138,7 +126,7 @@ struct Projection {
     uint32_t out_since, video_stopped_since;
     volatile int32_t references, status, picture_ready;
     int32_t displayed, painted;
-    bool closing, aare, automatic, out_waiting, video_stop_pending;
+    bool closing, aare, automatic, out_waiting, video_stop_pending, worker_exited;
     Button pressed;
     unsigned guide_page;
     bool touch_enabled, touch_pressed, touch_reset, failure_counted;
@@ -368,7 +356,10 @@ void report_status(void *argument, I30UsbProjectionStatus status)
 uint32_t run_usb(void *argument)
 {
     auto *state = static_cast<Projection *>(argument);
-    OutputDebugStringW(i30_usb_project(state->cancel, report_status, state));
+    if (i30_usb_file_exists(I30_AA_DRIVER_PATH))
+        OutputDebugStringW(i30_usb_project(state->cancel, report_status, state));
+    else
+        OutputDebugStringW(L"i30 Android Auto USB driver is missing.");
     OutputDebugStringW(L"\r\n");
     if (WaitForSingleObject(state->cancel, 0) != CE_WAIT_OBJECT_0)
         report_status(state, I30_USB_UNAVAILABLE);
@@ -385,40 +376,40 @@ bool hide(CE_HANDLE window)
            SetWindowPos(window, nullptr, 0, 0, 0, 0, visibility_flags | swp_hide);
 }
 
-const CE_WCHAR *status_text(int32_t status, bool aare)
+struct ConnectionCopy {
+    const CE_WCHAR *title;
+    const CE_WCHAR *detail;
+    bool warning;
+};
+
+ConnectionCopy status_text(int32_t status, bool aare)
 {
     switch (status) {
-    case I30_USB_WAITING: return L"스마트폰 연결 대기 중";
-    case I30_USB_CONNECTING: return L"Android Auto 연결 중";
-    case I30_USB_AUTHENTICATING: return L"인증 진행 중";
-    case I30_USB_AUTH_REQUIRED: return aare ? L"수신기 인증서를 설정한 뒤 다시 연결해 주세요." :
-                                              L"인증 설정 오류 · USB를 다시 연결해 주세요.";
-    case I30_USB_APPROVAL: return aare ? L"AARE에서 수신기 지문을 확인하고 USB를 다시 연결하세요." :
-                                         L"인증 실패 · 스마트폰을 확인한 뒤 USB를 다시 연결해 주세요.";
-    case I30_USB_AUTH_FAILED: return L"인증 실패 · USB를 다시 연결해 주세요.";
-    case I30_USB_MEDIA: return L"영상 연결 준비 중";
-    case I30_USB_MEDIA_FAILED: return L"영상 연결 실패 · USB를 다시 연결해 주세요.";
-    case I30_USB_VERSION_FAILED: return L"Android Auto 연결 실패 · USB를 다시 연결해 주세요.";
-    case I30_USB_RECONNECT: return L"연결이 해제됐습니다. USB를 다시 연결해 주세요.";
-    case I30_USB_UNAVAILABLE: return L"USB 연결을 시작할 수 없습니다. 지도에서 다시 열어 주세요.";
-    default: return L"스마트폰 연결 대기 중";
+    case I30_USB_CONNECTING: return {L"연결 중", L"스마트폰의 Android Auto가 시작되기를 기다리고 있습니다.", false};
+    case I30_USB_AUTHENTICATING: return {L"연결 확인 중", L"스마트폰에 표시되는 안내를 확인해 주세요.", false};
+    case I30_USB_AUTH_REQUIRED: return {L"연결 설정을 확인해 주세요",
+        aare ? L"AARE 사용법에서 수신기 인증서 설정을 확인해 주세요." : L"USB 케이블을 분리한 뒤 다시 연결해 주세요.", true};
+    case I30_USB_APPROVAL: return {L"스마트폰에서 연결을 확인해 주세요",
+        aare ? L"AARE에서 수신기 정보를 확인한 뒤 USB를 다시 연결해 주세요." : L"스마트폰의 안내에 따라 연결을 확인해 주세요.", true};
+    case I30_USB_AUTH_FAILED: return {L"연결을 확인할 수 없습니다", L"스마트폰을 확인한 뒤 USB를 다시 연결해 주세요.", true};
+    case I30_USB_MEDIA: return {L"화면 준비 중", L"스마트폰에서 화면을 보내기를 기다리고 있습니다.", false};
+    case I30_USB_MEDIA_FAILED: return {L"화면을 시작할 수 없습니다", L"USB 케이블을 분리한 뒤 다시 연결해 주세요.", true};
+    case I30_USB_VERSION_FAILED: return {L"연결할 수 없습니다", L"스마트폰을 확인한 뒤 USB를 다시 연결해 주세요.", true};
+    case I30_USB_RECONNECT: return {L"연결이 해제됐습니다", L"계속하려면 USB 케이블을 다시 연결해 주세요.", false};
+    case I30_USB_UNAVAILABLE: return {L"연결을 시작할 수 없습니다", L"순정 메뉴에서 Android Auto를 다시 열어 주세요.", true};
+    default: return {L"스마트폰 연결 대기 중",
+        aare ? L"스마트폰에서 AARE를 열고 USB 케이블을 연결해 주세요." : L"스마트폰을 USB 케이블로 연결해 주세요.", false};
     }
 }
 
 int draw_text(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *text, CeRect rect)
 {
-    constexpr uint32_t center_single_line = 1U | 4U | 0x20U;
-    CE_HANDLE previous = font ? SelectObject(dc, font) : nullptr;
-    int height = DrawTextW(dc, text, -1, &rect, center_single_line);
-    if (previous)
-        SelectObject(dc, previous);
-    return height;
+    return i30_ui_text(dc, font, text, rect, I30_UI_TEXT, I30_UI_CENTER);
 }
 
-void paint_button(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *label, const CeRect &rect)
+void paint_button(CE_HANDLE dc, const Projection *state, const CE_WCHAR *label, const CeRect &rect, Button button)
 {
-    FillRect(dc, &rect, GetStockObject(dark_gray_brush));
-    draw_text(dc, font, label, rect);
+    i30_ui_control(dc, state->body, label, rect, false, state->pressed == button, false);
 }
 
 void paint_guide(CE_HANDLE dc, const Projection *state)
@@ -451,10 +442,10 @@ void paint_guide(CE_HANDLE dc, const Projection *state)
         draw_text(dc, state->body, L"github.com/prototux/AARE/releases", {24, 342, 550, 374});
     }
     if (state->guide_page > 1)
-        paint_button(dc, state->body, L"이전", previous_button);
+        paint_button(dc, state, L"이전", previous_button, Button::Previous);
     if (state->guide_page < guide_pages)
-        paint_button(dc, state->body, L"다음", next_button);
-    paint_button(dc, state->body, L"닫기", close_button);
+        paint_button(dc, state, L"다음", next_button, Button::Next);
+    paint_button(dc, state, L"닫기", close_button, Button::Close);
 }
 
 bool video_active(const Projection *state)
@@ -541,22 +532,23 @@ void paint_status(CE_HANDLE window, Projection *state)
         return;
     if (!video_active(state) && i30_stock_display_safe()) {
         const CeRect screen{0, 0, I30_VIDEO_WIDTH, I30_VIDEO_HEIGHT};
-        FillRect(dc, &screen, GetStockObject(black_brush));
-        SetBkMode(dc, 1); // TRANSPARENT
-        SetTextColor(dc, 0x00ffffff);
+        i30_ui_fill(dc, screen, I30_UI_BACKGROUND);
         int painted = 0;
         if (state->guide_page) {
             paint_guide(dc, state);
-        } else if (state->aare) {
-            draw_text(dc, state->heading, L"Android Auto", {24, 65, 776, 124});
-            draw_text(dc, state->body, L"휴대폰에서 AARE를 실행한 후 USB 케이블을 연결하세요.", {24, 150, 776, 200});
-            painted = draw_text(dc, state->body, status_text(state->displayed, true), {24, 235, 776, 294});
-            paint_button(dc, state->body, L"취소", cancel_button);
-            paint_button(dc, state->body, L"사용법 보기", help_button);
         } else {
-            draw_text(dc, state->heading, L"Android Auto", {30, 130, 770, 198});
-            painted = draw_text(dc, state->body, status_text(state->displayed, false), {30, 207, 770, 269});
-            paint_button(dc, state->body, L"지도 돌아가기", map_button);
+            const auto copy = status_text(state->displayed, state->aare);
+            draw_text(dc, state->heading, L"Android Auto", {30, 35, 770, 106});
+            i30_ui_fill(dc, {52, 125, 748, 307}, I30_UI_PANEL);
+            i30_ui_fill(dc, {52, 125, 748, 129}, copy.warning ? I30_UI_WARNING : I30_UI_ACCENT);
+            painted = draw_text(dc, state->heading, copy.title, {66, 160, 734, 223});
+            i30_ui_text(dc, state->body, copy.detail, {65, 225, 735, 279}, I30_UI_MUTED, I30_UI_CENTER);
+            if (state->aare) {
+                paint_button(dc, state, L"돌아가기", cancel_button, Button::Cancel);
+                paint_button(dc, state, L"AARE 사용법", help_button, Button::Help);
+            } else {
+                paint_button(dc, state, L"돌아가기", map_button, Button::Cancel);
+            }
         }
         if (painted && state->painted != state->displayed) {
             state->painted = state->displayed;
@@ -681,8 +673,15 @@ void refresh(CE_HANDLE window, Projection *state)
         return;
     }
     if (state->worker && WaitForSingleObject(state->worker, 0) == CE_WAIT_OBJECT_0) {
-        close_projection(window, state);
-        return;
+        if (state->automatic || WaitForSingleObject(state->cancel, 0) == CE_WAIT_OBJECT_0) {
+            close_projection(window, state);
+            return;
+        }
+        /* The manual screen can explain a startup failure without keeping a
+         * thread or retrying initialization on each map timer tick. */
+        CloseHandle(state->worker);
+        state->worker = nullptr;
+        state->worker_exited = true;
     }
     const bool out_pending = WaitForSingleObject(state->out_pending, 0) == CE_WAIT_OBJECT_0;
     const bool out_progress = WaitForSingleObject(state->out_progress, 0) == CE_WAIT_OBJECT_0;
@@ -746,7 +745,7 @@ void refresh(CE_HANDLE window, Projection *state)
         hide(window);
         return;
     }
-    if (!state->worker) {
+    if (!state->worker && !state->worker_exited) {
         InterlockedIncrement(&state->references);
         state->worker = CreateThread(nullptr, 0, run_usb, state, 0, nullptr);
         if (!state->worker) {
@@ -779,9 +778,13 @@ void handle_touch(CE_HANDLE window, Projection *state, uint32_t message, int32_t
             reset_touch(state);
     } else if (message == wm_lbuttondown) {
         state->pressed = button_at(state, detail);
+        if (state->pressed != Button::None)
+            InvalidateRect(window, nullptr, 0);
     } else if (message == wm_lbuttonup) {
         Button button = state->pressed;
         state->pressed = Button::None;
+        if (button != Button::None)
+            InvalidateRect(window, nullptr, 0);
         if (button == Button::None || button != button_at(state, detail))
             return;
         if (button == Button::Cancel) {
@@ -919,7 +922,7 @@ extern "C" int I30ToggleProjection(CE_HANDLE menu)
             OutputDebugStringW(L"i30 native projection found no visible 800x480 stock map owner.\r\n");
         return 0;
     }
-    if (!i30_usb_file_exists(I30_AA_DRIVER_PATH)) {
+    if (automatic_create == 1 && !i30_usb_file_exists(I30_AA_DRIVER_PATH)) {
         OutputDebugStringW(L"i30 native projection could not find the CE USB module.\r\n");
         return 0;
     }
@@ -975,14 +978,8 @@ extern "C" int I30ToggleProjection(CE_HANDLE menu)
         release(state);
         return 0;
     }
-    CeFont font{};
-    font.charset = 129; // HANGEUL_CHARSET
-    font.height = -36;
-    font.weight = 700;
-    state->heading = CreateFontIndirectW(&font);
-    font.height = -25;
-    font.weight = 400;
-    state->body = CreateFontIndirectW(&font);
+    state->heading = i30_ui_font(true);
+    state->body = i30_ui_font(false);
     CE_HANDLE window = CreateWindowExW(0, klass.name, L"Android Auto · i30", ws_popup | ws_clip_siblings,
                                       origin.x, origin.y, I30_VIDEO_WIDTH, I30_VIDEO_HEIGHT,
                                       map, nullptr, module, nullptr);

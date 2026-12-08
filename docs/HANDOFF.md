@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+AA 화면, ARM 빌드, 후보 APP과 WinCE 검증 기록은 이 채팅의 로컬 `work/gd13my-native-ui/`에 있다. 후보와 이전 125개 사이의 변경 범위, 해시와 복구 GPIO 근거는 [AA 화면과 복구 신호](testing/GD13MY_NATIVE_AA_POLISH.md)에 기록했다.
+
 최신 후보의 새 준비·적용 기록, 설치 중단 상태의 섹터 저널, 프로세스 생성 후 대기 중인 로더의 복구 증거는 이 채팅 로컬 `work/gd13my-final-install-6424de7/`에 있다. [최종 설치 안전성](testing/GD13MY_FINAL_INSTALL_SAFETY.md)에 매체 해시와 실기 전제 조건을 기록했다.
 
 `build/gd13my-deployment-hold-818d/`에 일반 OEM 설치 패키지와 ARM 검사 결과를 보관했다. 독립 TFAT16 USB의 로컬 위치, 파일별 읽기 검사, 실기 서비스 진입점과 VID1의 남은 검증은 [배포 후보와 독립 복구](testing/GD13MY_DEPLOYMENT_RECOVERY_AND_VID1.md)에서 재개한다.

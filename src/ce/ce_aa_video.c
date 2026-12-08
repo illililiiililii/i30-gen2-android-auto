@@ -243,13 +243,17 @@ static int paint_from_yuv_bgra(I30Video *video, const I30VideoTarget *target,
     CE_HANDLE dc = target->begin(target->context);
     if (!dc)
         return 0;
+#ifdef I30_VIRTUAL_LCD_BENCH
     OutputDebugStringW(L"i30 LCD blit begin\r\n");
+#endif
     int painted = StretchDIBits(dc, 0, 0, I30_VIDEO_WIDTH, I30_VIDEO_HEIGHT,
                                 (int)geometry->left, (int)geometry->top,
                                 (int)geometry->width, (int)geometry->height,
                                 pixels, &info, 0, I30_SRCCOPY);
     target->end(target->context, dc);
+#ifdef I30_VIRTUAL_LCD_BENCH
     OutputDebugStringW(L"i30 LCD blit end\r\n");
+#endif
     return painted > 0 ? 1 : -1;
 }
 
@@ -273,13 +277,17 @@ static int paint_from_yuv565(I30Video *video, const I30VideoTarget *target,
     CE_HANDLE dc = target->begin(target->context);
     if (!dc)
         return 0;
+#ifdef I30_VIRTUAL_LCD_BENCH
     OutputDebugStringW(L"i30 LCD blit begin\r\n");
+#endif
     int painted = StretchDIBits(dc, 0, 0, I30_VIDEO_WIDTH, I30_VIDEO_HEIGHT,
                                 (int)geometry->left, (int)geometry->top,
                                 (int)geometry->width, (int)geometry->height,
                                 pixels, &info.info, 0, I30_SRCCOPY);
     target->end(target->context, dc);
+#ifdef I30_VIRTUAL_LCD_BENCH
     OutputDebugStringW(L"i30 LCD blit end\r\n");
+#endif
     return painted > 0 ? 1 : RGB565_BLIT_REJECTED;
 }
 #endif

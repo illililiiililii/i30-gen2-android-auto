@@ -2,6 +2,7 @@
 #include "ce_aa_usb_session.h"
 #include "ce_aa_projection.h"
 #include "ce_aa_acceleration.h"
+#include "ce_aa_ui.h"
 #include "ce_startup_pref.h"
 
 #define WIDE_STRING_(text) L##text
@@ -14,8 +15,10 @@ int32_t SendMessageW(CE_HANDLE, uint32_t, uint32_t, int32_t);
 int PostMessageW(CE_HANDLE, uint32_t, uint32_t, int32_t);
 int SetWindowPos(CE_HANDLE, CE_HANDLE, int, int, int, int, uint32_t);
 int EndDialog(CE_HANDLE, int);
-int SetDlgItemTextW(CE_HANDLE, int, const CE_WCHAR *);
-int UpdateWindow(CE_HANDLE);
+int InvalidateRect(CE_HANDLE, const CeRect *, int);
+int ValidateRect(CE_HANDLE, const CeRect *);
+CE_HANDLE GetDCEx(CE_HANDLE, CE_HANDLE, uint32_t);
+int ReleaseDC(CE_HANDLE, CE_HANDLE);
 CE_HANDLE GetForegroundWindow(void);
 CE_HANDLE FindWindowW(const CE_WCHAR *, const CE_WCHAR *);
 int32_t GetWindowLongW(CE_HANDLE, int);
@@ -33,28 +36,25 @@ static const CE_WCHAR safe_mode[] = WIDE_STRING(I30_SAFE_MODE_PREF);
 static const CE_WCHAR boot_wake_gate[] = L"I30.GD13MY.BootWake.1";
 static const CE_WCHAR projection_class[] = L"I30.GD13MY.NavigationProjection.1";
 
-/* Standard CE dialog template. */
-enum { USB_TEST = 1002, AUTO_CHECK = 1003, BOOT_CHECK = 1005, STATUS = 1004,
-       STOCK_AUDIO = 1006, USB_AUDIO = 1007, SAVE = 1, CANCEL = 2 };
+enum { SAVE = 1, CANCEL = 2, AUTO_CHECK = 1003, BOOT_CHECK, STOCK_AUDIO, USB_AUDIO,
+       ACCEL_SOFTWARE, ACCEL_NEON, ACCEL_DDRAW, ACCEL_DSP };
 /* Keep this title in sync with the stock menu's foreground-existing lookup. */
 #define SETTINGS_TITLE L"Android Auto"
-#define STARTUP_LABEL L"USB 연결 시 Android Auto 자동 실행"
-#define BOOT_LABEL L"부팅 시 Android Auto 자동 실행"
+#define STARTUP_LABEL L"USB 연결 시 자동 실행"
+#define BOOT_LABEL L"부팅 시 자동 실행"
 #define STOCK_AUDIO_LABEL L"순정 블루투스 우선"
 #define USB_AUDIO_LABEL L"Android Auto USB 오디오"
 #ifdef I30_RUNTIME_ACCELERATION
-enum { ACCEL_SOFTWARE = 1008, ACCEL_NEON, ACCEL_DDRAW, ACCEL_DSP };
 static const enum I30Acceleration acceleration_choices[] = {
     I30_ACCEL_SOFTWARE, I30_ACCEL_NEON, I30_ACCEL_DDRAW, I30_ACCEL_DSP
 };
-#define SOFTWARE_LABEL L"소프트웨어 (기본)"
+#define SOFTWARE_LABEL L"소프트웨어"
 #define NEON_LABEL L"NEON"
 #define DDRAW_LABEL L"DirectDraw"
 #define DSP_LABEL L"DSP (실험용)"
-#define STATUS_LABEL L"오디오·가속 변경은 Android Auto를 닫고 다시 열면 적용됩니다."
-#else
-#define STATUS_LABEL L"자동 실행은 다음 부팅, 오디오는 AA 재연결 후 적용됩니다."
 #endif
+/* WinCE lays out the template in dialog units. Move the buttons to the same
+ * 800×480 pixel grid used by the projection window before the first paint. */
 #define CONTROL_TEMPLATE(caption) struct __attribute__((packed, aligned(4))) { \
     uint32_t style, extended; uint16_t x, y, w, h, id, kind, class_id; \
     CE_WCHAR label[sizeof(caption) / sizeof(CE_WCHAR)]; uint16_t extra; \
@@ -73,43 +73,52 @@ static const struct __attribute__((packed, aligned(4))) {
     CONTROL_TEMPLATE(DDRAW_LABEL) ddraw;
     CONTROL_TEMPLATE(DSP_LABEL) dsp;
 #endif
-    CONTROL_TEMPLATE(STATUS_LABEL) status;
     CONTROL_TEMPLATE(L"저장") save;
     CONTROL_TEMPLATE(L"닫기") cancel;
-    CONTROL_TEMPLATE(L"USB 연결 시험") usb;
 } settings = {
 #ifdef I30_RUNTIME_ACCELERATION
-    0x80c80080, 0, 12, 0, 0, 220, 170, 0, 0, SETTINGS_TITLE,
+    0x86000000, 0, 10, 0, 0, 220, 170, 0, 0, SETTINGS_TITLE,
 #else
-    0x80c80080, 0, 8, 0, 0, 220, 143, 0, 0, SETTINGS_TITLE,
+    0x86000000, 0, 6, 0, 0, 220, 143, 0, 0, SETTINGS_TITLE,
 #endif
-    {0x50010003, 0, 12, 12, 196, 16, AUTO_CHECK, 0xffff, 0x80, STARTUP_LABEL, 0},
-    {0x50010003, 0, 12, 31, 196, 16, BOOT_CHECK, 0xffff, 0x80, BOOT_LABEL, 0},
-    {0x50030009, 0, 12, 51, 196, 16, STOCK_AUDIO, 0xffff, 0x80, STOCK_AUDIO_LABEL, 0},
-    {0x50000009, 0, 12, 69, 196, 16, USB_AUDIO, 0xffff, 0x80, USB_AUDIO_LABEL, 0},
+#define BUTTON(id, label) {0x5001000b, 0, 0, 0, 1, 1, id, 0xffff, 0x80, label, 0}
+    BUTTON(AUTO_CHECK, STARTUP_LABEL),
+    BUTTON(BOOT_CHECK, BOOT_LABEL),
+    BUTTON(STOCK_AUDIO, STOCK_AUDIO_LABEL),
+    BUTTON(USB_AUDIO, USB_AUDIO_LABEL),
 #ifdef I30_RUNTIME_ACCELERATION
-    {0x50030009, 0, 12, 89, 104, 16, ACCEL_SOFTWARE, 0xffff, 0x80, SOFTWARE_LABEL, 0},
-    {0x50000009, 0, 116, 89, 91, 16, ACCEL_NEON, 0xffff, 0x80, NEON_LABEL, 0},
-    {0x50000009, 0, 12, 107, 104, 16, ACCEL_DDRAW, 0xffff, 0x80, DDRAW_LABEL, 0},
-    {0x50000009, 0, 116, 107, 91, 16, ACCEL_DSP, 0xffff, 0x80, DSP_LABEL, 0},
-    {0x50020000, 0, 12, 126, 196, 17, STATUS, 0xffff, 0x82, STATUS_LABEL, 0},
-    {0x50010001, 0, 12, 145, 42, 17, SAVE, 0xffff, 0x80, L"저장", 0},
-    {0x50010000, 0, 60, 145, 42, 17, CANCEL, 0xffff, 0x80, L"닫기", 0},
-    {0x50010000, 0, 115, 145, 85, 17, USB_TEST, 0xffff, 0x80, L"USB 연결 시험", 0},
-#else
-    {0x50020000, 0, 12, 90, 196, 25, STATUS, 0xffff, 0x82, STATUS_LABEL, 0},
-    {0x50010001, 0, 12, 118, 42, 17, SAVE, 0xffff, 0x80, L"저장", 0},
-    {0x50010000, 0, 60, 118, 42, 17, CANCEL, 0xffff, 0x80, L"닫기", 0},
-    {0x50010000, 0, 115, 118, 85, 17, USB_TEST, 0xffff, 0x80, L"USB 연결 시험", 0},
+    BUTTON(ACCEL_SOFTWARE, SOFTWARE_LABEL), BUTTON(ACCEL_NEON, NEON_LABEL),
+    BUTTON(ACCEL_DDRAW, DDRAW_LABEL), BUTTON(ACCEL_DSP, DSP_LABEL),
 #endif
+    BUTTON(SAVE, L"저장"), BUTTON(CANCEL, L"닫기"),
+#undef BUTTON
 };
 #undef CONTROL_TEMPLATE
-#undef SETTINGS_TITLE
-#undef STARTUP_LABEL
-#undef BOOT_LABEL
-#undef STOCK_AUDIO_LABEL
-#undef USB_AUDIO_LABEL
-#undef STATUS_LABEL
+
+typedef struct {
+    CE_HANDLE heading, body;
+    int usb_auto, boot_auto_enabled, usb_audio, save_failed;
+    enum I30Acceleration acceleration;
+} SettingsView;
+
+static const struct {
+    unsigned id;
+    const CE_WCHAR *caption;
+    CeRect rect;
+} controls[] = {
+    {AUTO_CHECK, STARTUP_LABEL, {36, 123, 390, 180}},
+    {BOOT_CHECK, BOOT_LABEL, {410, 123, 764, 180}},
+    {STOCK_AUDIO, STOCK_AUDIO_LABEL, {36, 226, 390, 283}},
+    {USB_AUDIO, USB_AUDIO_LABEL, {410, 226, 764, 283}},
+#ifdef I30_RUNTIME_ACCELERATION
+    {ACCEL_SOFTWARE, SOFTWARE_LABEL, {36, 329, 208, 386}},
+    {ACCEL_NEON, NEON_LABEL, {221, 329, 393, 386}},
+    {ACCEL_DDRAW, DDRAW_LABEL, {406, 329, 578, 386}},
+    {ACCEL_DSP, DSP_LABEL, {591, 329, 764, 386}},
+#endif
+    {CANCEL, L"닫기", {529, 411, 642, 469}},
+    {SAVE, L"저장", {652, 411, 764, 469}},
+};
 
 static int save_preference(const CE_WCHAR *path, int value)
 {
@@ -123,27 +132,15 @@ static int save_preference(const CE_WCHAR *path, int value)
     return error == 2 || error == 3;
 }
 
-static int save_settings(CE_HANDLE window)
+static int save_settings(const SettingsView *view)
 {
-    int usb_auto = SendMessageW(GetDlgItem(window, AUTO_CHECK), 0xf0, 0, 0) == 1;
-    int boot_auto_enabled = SendMessageW(GetDlgItem(window, BOOT_CHECK), 0xf0, 0, 0) == 1;
-    int usb_audio = SendMessageW(GetDlgItem(window, USB_AUDIO), 0xf0, 0, 0) == 1;
-    if (usb_auto != i30_usb_file_exists(autostart) && !save_preference(autostart, usb_auto))
-        return 0;
-    if (boot_auto_enabled != i30_usb_file_exists(boot_auto) && !save_preference(boot_auto, boot_auto_enabled))
-        return 0;
-    if (usb_audio != i30_usb_file_exists(I30_AA_USB_AUDIO_PREF) &&
-        !save_preference(I30_AA_USB_AUDIO_PREF, usb_audio))
+    if (view->usb_audio != i30_usb_file_exists(I30_AA_USB_AUDIO_PREF) &&
+        !save_preference(I30_AA_USB_AUDIO_PREF, view->usb_audio))
         return 0;
 #ifdef I30_RUNTIME_ACCELERATION
     int WriteFile(CE_HANDLE, const void *, uint32_t, uint32_t *, void *);
-    enum I30Acceleration selected = I30_ACCEL_SOFTWARE;
-    for (unsigned i = 0; i < sizeof(acceleration_choices) / sizeof(*acceleration_choices); ++i) {
-        if (SendMessageW(GetDlgItem(window, ACCEL_SOFTWARE + i), 0xf0, 0, 0) == 1)
-            selected = acceleration_choices[i];
-    }
-    if (selected != i30_acceleration_preference()) {
-        const uint8_t value = (uint8_t)selected;
+    if (view->acceleration != i30_acceleration_preference()) {
+        const uint8_t value = (uint8_t)view->acceleration;
         uint32_t count;
         CE_HANDLE file = CreateFileW(I30_ACCELERATION_PATH, 0x40000000U, 0, 0, 2, 0x80, 0);
         if (file == (CE_HANDLE)-1)
@@ -153,6 +150,11 @@ static int save_settings(CE_HANDLE window)
             return 0;
     }
 #endif
+    /* Do not enable an automatic launch if saving the media settings failed. */
+    if (view->usb_auto != i30_usb_file_exists(autostart) && !save_preference(autostart, view->usb_auto))
+        return 0;
+    if (view->boot_auto_enabled != i30_usb_file_exists(boot_auto) && !save_preference(boot_auto, view->boot_auto_enabled))
+        return 0;
     OutputDebugStringW(L"i30 Android Auto settings saved.\r\n");
     return 1;
 }
@@ -259,44 +261,115 @@ static void show_projection(CE_HANDLE owner)
     CloseHandle(state.cancel);
 }
 
-static int settings_dialog(CE_HANDLE window, uint32_t msg, uint32_t command, int32_t unused)
+typedef struct {
+    uint32_t type, id, item, action, state;
+    CE_HANDLE control, dc;
+    CeRect rect;
+    uint32_t data;
+} SettingsDrawItem;
+
+static void paint_settings(CE_HANDLE dc, const SettingsView *view)
 {
-    (void)unused;
-    if (msg == 0x110) { /* WM_INITDIALOG */
-        SendMessageW(GetDlgItem(window, AUTO_CHECK), 0xf1, i30_usb_file_exists(autostart), 0);
-        SendMessageW(GetDlgItem(window, BOOT_CHECK), 0xf1, i30_usb_file_exists(boot_auto), 0);
-        unsigned usb_audio = i30_usb_file_exists(I30_AA_USB_AUDIO_PREF);
-        SendMessageW(GetDlgItem(window, STOCK_AUDIO), 0xf1, !usb_audio, 0);
-        SendMessageW(GetDlgItem(window, USB_AUDIO), 0xf1, usb_audio, 0);
+    i30_ui_fill(dc, (CeRect){0, 0, 800, 480}, I30_UI_BACKGROUND);
+    i30_ui_fill(dc, (CeRect){36, 79, 764, 82}, I30_UI_ACCENT);
+    i30_ui_text(dc, view->heading, L"Android Auto 설정", (CeRect){36, 13, 764, 73}, I30_UI_TEXT, 0);
+    i30_ui_text(dc, view->body, L"자동 실행", (CeRect){36, 88, 764, 120}, I30_UI_MUTED, 0);
+    i30_ui_text(dc, view->body, L"오디오", (CeRect){36, 191, 764, 223}, I30_UI_MUTED, 0);
 #ifdef I30_RUNTIME_ACCELERATION
-        enum I30Acceleration selected = i30_acceleration_preference();
-        for (unsigned i = 0; i < sizeof(acceleration_choices) / sizeof(*acceleration_choices); ++i)
-            SendMessageW(GetDlgItem(window, ACCEL_SOFTWARE + i), 0xf1, selected == acceleration_choices[i], 0);
-        SetWindowPos(window, 0, 194, 12, 0, 0, 0x15);
-#else
-        SetWindowPos(window, 0, 194, 84, 0, 0, 0x15);
+    i30_ui_text(dc, view->body, L"영상 처리 · 기본값은 소프트웨어", (CeRect){36, 294, 764, 326}, I30_UI_MUTED, 0);
 #endif
+    i30_ui_text(dc, view->body, view->save_failed ? L"설정을 저장할 수 없습니다. 다시 시도해 주세요." :
+                L"오디오와 영상 설정은 다시 연결하면 적용됩니다.",
+                (CeRect){36, 413, 521, 466}, view->save_failed ? I30_UI_WARNING : I30_UI_MUTED, 0);
+}
+
+static int settings_dialog(CE_HANDLE window, uint32_t msg, uint32_t command, int32_t detail)
+{
+    SettingsView *view = (SettingsView *)(uintptr_t)GetWindowLongW(window, CE_GWL_USERDATA);
+    if (msg == 0x110) { /* WM_INITDIALOG */
+        view = (SettingsView *)(uintptr_t)detail;
+        SetWindowLongW(window, CE_GWL_USERDATA, detail);
+        view->heading = i30_ui_font(1);
+        view->body = i30_ui_font(0);
+        view->usb_auto = i30_usb_file_exists(autostart);
+        view->boot_auto_enabled = i30_usb_file_exists(boot_auto);
+        view->usb_audio = i30_usb_file_exists(I30_AA_USB_AUDIO_PREF);
+#ifdef I30_RUNTIME_ACCELERATION
+        view->acceleration = i30_acceleration_preference();
+#endif
+        SetWindowPos(window, 0, 0, 0, 800, 480, 4);
+        for (unsigned i = 0; i < sizeof(controls) / sizeof(*controls); ++i) {
+            const CeRect rect = controls[i].rect;
+            SetWindowPos(GetDlgItem(window, controls[i].id), 0, rect.left, rect.top,
+                         rect.right - rect.left, rect.bottom - rect.top, 4);
+        }
         OutputDebugStringW(L"i30 Android Auto settings opened.\r\n");
         return 1;
     }
-    if (msg == 0x111) { /* WM_COMMAND */
-        unsigned id = command & 0xffffU;
-        if (id == SAVE && !save_settings(window)) {
-            SetDlgItemTextW(window, STATUS, L"설정을 저장할 수 없습니다.");
+    if (!view)
+        return 0;
+    if (msg == 0xf) { /* WM_PAINT */
+        CE_HANDLE dc = GetDCEx(window, 0, 2U | 8U);
+        if (dc) {
+            paint_settings(dc, view);
+            ReleaseDC(window, dc);
+        }
+        ValidateRect(window, 0);
+        return 1;
+    }
+    if (msg == 0x14) /* WM_ERASEBKGND */
+        return 1;
+    if (msg == 0x2b) { /* WM_DRAWITEM */
+        const SettingsDrawItem *item = (const SettingsDrawItem *)(uintptr_t)detail;
+        for (unsigned i = 0; i < sizeof(controls) / sizeof(*controls); ++i) {
+            unsigned id = controls[i].id;
+            if (item->id != id)
+                continue;
+            int selected = id == SAVE || (id == AUTO_CHECK && view->usb_auto) ||
+                (id == BOOT_CHECK && view->boot_auto_enabled) ||
+                (id == STOCK_AUDIO && !view->usb_audio) || (id == USB_AUDIO && view->usb_audio);
+#ifdef I30_RUNTIME_ACCELERATION
+            if (id >= ACCEL_SOFTWARE && id <= ACCEL_DSP)
+                selected = view->acceleration == acceleration_choices[id - ACCEL_SOFTWARE];
+#endif
+            const CE_WCHAR *caption = controls[i].caption;
+            if (id == AUTO_CHECK)
+                caption = view->usb_auto ? L"USB 연결 시 자동 실행 켜짐" : L"USB 연결 시 자동 실행 꺼짐";
+            else if (id == BOOT_CHECK)
+                caption = view->boot_auto_enabled ? L"부팅 시 자동 실행 켜짐" : L"부팅 시 자동 실행 꺼짐";
+            i30_ui_control(item->dc, view->body, caption, item->rect, selected,
+                           item->state & 1U, item->state & 16U);
             return 1;
         }
-        if (id == USB_TEST) {
-            SetDlgItemTextW(window, STATUS, i30_usb_file_exists(I30_AA_AARE_MODE) ?
-                L"휴대폰에서 AARE를 열고 35초 안에 USB로 연결하세요." :
-                L"35초 안에 스마트폰을 USB로 연결하세요.");
-            UpdateWindow(window);
-            SetDlgItemTextW(window, STATUS, test_usb(0));
+    }
+    if (msg == 0x111) { /* WM_COMMAND */
+        unsigned id = command & 0xffffU;
+        if (command >> 16)
+            return 0;
+        if (id == SAVE && !save_settings(view)) {
+            view->save_failed = 1;
+            InvalidateRect(window, 0, 0);
             return 1;
         }
         if (id == SAVE || id == CANCEL) {
             EndDialog(window, id);
             return 1;
         }
+        if (id == AUTO_CHECK)
+            view->usb_auto = !view->usb_auto;
+        else if (id == BOOT_CHECK)
+            view->boot_auto_enabled = !view->boot_auto_enabled;
+        else if (id == STOCK_AUDIO || id == USB_AUDIO)
+            view->usb_audio = id == USB_AUDIO;
+#ifdef I30_RUNTIME_ACCELERATION
+        else if (id >= ACCEL_SOFTWARE && id <= ACCEL_DSP)
+            view->acceleration = acceleration_choices[id - ACCEL_SOFTWARE];
+#endif
+        else
+            return 0;
+        for (unsigned i = 0; i < sizeof(controls) / sizeof(*controls); ++i)
+            InvalidateRect(GetDlgItem(window, controls[i].id), 0, 0);
+        return 1;
     }
     return 0;
 }
@@ -409,8 +482,17 @@ void i30_ce_entry(void)
             test_usb(0);
     } else {
         CE_HANDLE gate = CreateEventW(0, 1, 0, L"I30.GD13MY.Settings.1");
-        if (gate && GetLastError() != 183U)
-            DialogBoxIndirectParamW(GetModuleHandleW(0), &settings, 0, settings_dialog, 0);
+        if (gate && GetLastError() != 183U) {
+            SettingsView view;
+            view.heading = 0;
+            view.body = 0;
+            view.save_failed = 0;
+            DialogBoxIndirectParamW(GetModuleHandleW(0), &settings, 0, settings_dialog, (int32_t)(uintptr_t)&view);
+            if (view.heading)
+                DeleteObject(view.heading);
+            if (view.body)
+                DeleteObject(view.body);
+        }
         if (gate)
             CloseHandle(gate);
     }

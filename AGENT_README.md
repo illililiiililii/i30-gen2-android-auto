@@ -1,5 +1,7 @@
 # GD13MY Android Auto 에이전트 인계
 
+`c95dfb1`의 APP 125개를 기준으로 800×480 AA 설정·연결 화면과 수동 USB 초기화 실패 후 순정 화면 복귀를 개선했다. 새 후보의 ARM 설치기 CRC와 APP 전용 범위를 검증했다. .061 ROM에서는 강제 복구 입력이 GPIO와 연결되고 MICOM `MIM1:`·`MIM2:`의 통신은 UART1로 연결된다. PCB의 입력 배선, 승인된 실기 TFAT16 진입과 실제 VID1 성능 검증이 남아 설치는 **HOLD**다. [후보 해시, 화면과 복구 근거](docs/testing/GD13MY_NATIVE_AA_POLISH.md)
+
 최신 APP 125개의 순정 업데이트 승인, 전체 CRC, APP 헤더 MD5, MICOM 인계, OEM 적용과 USB 없는 순정 메뉴를 확인했다. 공식 APP 119개와 잔존 개조 파일 0개로 일반 복원했고, 준비·APP 교체·완료 직전 중단 사본을 콜드 부팅으로 검증했다. 가상 강제 부팅의 Explorer와 TFAT16 USB로 멈춘 로더 및 비상 복구 중단 사본을 복원했다. 가상폰 재시험에서 후방 선점·복귀, AA 재실행과 두 번째 PCM STOP까지 확인했다. 실기 설치는 **HOLD**다. [최종 설치 안전성과 실기 벤치](docs/testing/GD13MY_FINAL_INSTALL_SAFETY.md)
 
 .061 배포용 APP 125개에서 `i30usb.dll`만 갱신했다. VID1 표시 단계에서 실패하면 H.264 기록을 소프트웨어 디코더에 전달하고, 핸들을 반환하지 못한 세션은 새 VID1 접근을 차단한다. OEM 설치 USB 44개와 순정 TFAT16 복구 USB 57개의 파일 읽기 검사를 마쳤다. 중단된 가상 DiskA에서 순정 비상 설치, 두 FAT의 공식 APP 119개, USB 없는 콜드 부팅의 순정 메뉴 픽셀을 확인했다. 실기 설치는 **HOLD**다. [배포 매체, 독립 복구와 VID1 검증](docs/testing/GD13MY_DEPLOYMENT_RECOVERY_AND_VID1.md)
