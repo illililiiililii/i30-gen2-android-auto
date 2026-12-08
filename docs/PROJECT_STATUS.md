@@ -2,6 +2,8 @@
 
 `3072108`에서 엄격 TLS를 유지한 삼성폰 재연결과 AA 종료 뒤 수동 재실행을 확인했다. Windows 런처를 추가하고 800×480 UI를 정리했다. 최신 APP에서는 VID1 packed UYVY가 지원되는 DirectDraw 공급자로 전달된다. 12프레임 가상폰에서 LCD·PCM·카메라·재실행·자원 반환을 확인했다. 실기 설치는 **HOLD**다. [증거 수준과 배포 매체](testing/GD13MY_PRODUCT_AND_LAUNCHER.md)
 
+최종 APP 125개를 새로운 OEM 준비 단계부터 적용했다. 공식 119개와 개조 파일 제거 6개를 일반 복원에서 확인했고 두 구성 모두 USB 없이 PC WinCE 순정 메뉴를 표시했다. [최종 OEM 설치와 복원](testing/GD13MY_PRODUCT_AND_LAUNCHER.md#최종-app의-oem-설치)
+
 .061 후보의 AA 설정과 연결 화면을 800×480 한글 UI로 정리하고, 수동 초기화 실패 시 USB 스레드를 반환하고 순정 화면 복귀를 안내한다. 새 후보의 APP 125개와 ARM 설치기 CRC를 검증했다. ROM에서 강제 복구 GPIO와 MICOM UART의 분리를 확인했다. 실기 설치는 **HOLD**다. [AA 화면과 강제 복구 신호](testing/GD13MY_NATIVE_AA_POLISH.md)
 
 최신 APP 125개를 새 OEM 업데이트 세션으로 적용한 뒤 USB 없는 순정 메뉴를 재현했다. 정상적으로 생성된 뒤 멈춘 로더의 PC 사본은 강제 부팅과 USB 후삽입으로 공식 119개를 복구했다. 실제 부품의 서비스 진입과 전원·하네스 근거가 남아 설치는 **HOLD**다. [최종 설치 안전성](testing/GD13MY_FINAL_INSTALL_SAFETY.md)

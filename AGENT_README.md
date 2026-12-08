@@ -2,6 +2,10 @@
 
 `3072108`의 실폰 시험에서 WinUSB 전달과 호스트 UTC를 복구했다. 기존 엄격 TLS 자료로 삼성폰 첫 영상, 물리 재연결, AA 종료·수동 재실행을 확인했다. Windows 바탕화면의 **GD13MY WinCE**에서 순정, 가상폰, 실폰 모드를 선택할 수 있다. 새 APP의 800×480 설정·접속 화면과 VID1 UYVY 표시 경로를 정리했고, 12프레임 가상폰 시험에서 두 세션의 최종 LCD, 비무음 PCM과 VID1 반환을 검증했다. 새 OEM 매체는 44개, 독립 복구 매체는 57개를 해시 대조했다. 실기 설치는 **HOLD**다. [제품 검증, 런처와 최종 APP 해시](docs/testing/GD13MY_PRODUCT_AND_LAUNCHER.md)
 
+최종 `efa20d46` APP 헤더로 새 OEM 업데이트를 시작해 전체 CRC, MICOM 인계, APP 헤더 MD5와 125개 적용을 확인했다. USB 없는 콜드 부팅에서 순정 메뉴가 표시됐다. 같은 사본에 정상 OEM 복원을 실행해 공식 APP 119개, 개조 파일 제거 6개 및 USB 없는 순정 부팅을 확인했다. [최종 OEM 설치와 복원](docs/testing/GD13MY_PRODUCT_AND_LAUNCHER.md#최종-app의-oem-설치)
+
+최종 후보도 Windows 런처의 실폰 모드에서 삼성 AOA, AAP 1.7, 엄격 TLS 1.2 및 첫 영상 픽셀까지 확인했다. 기존 WinUSB 바인딩을 사용했다. 후진 시험을 위한 기존 가상 카메라 입력을 런처에 연결했다. [실폰 검증과 남은 경계](docs/testing/GD13MY_PRODUCT_AND_LAUNCHER.md#실제-삼성폰)
+
 `c95dfb1`의 APP 125개를 기준으로 800×480 AA 설정·연결 화면과 수동 USB 초기화 실패 후 순정 화면 복귀를 개선했다. 새 후보의 ARM 설치기 CRC와 APP 전용 범위를 검증했다. .061 ROM에서는 강제 복구 입력이 GPIO와 연결되고 MICOM `MIM1:`·`MIM2:`의 통신은 UART1로 연결된다. PCB의 입력 배선, 승인된 실기 TFAT16 진입과 실제 VID1 성능 검증이 남아 설치는 **HOLD**다. [후보 해시, 화면과 복구 근거](docs/testing/GD13MY_NATIVE_AA_POLISH.md)
 
 최신 APP 125개의 순정 업데이트 승인, 전체 CRC, APP 헤더 MD5, MICOM 인계, OEM 적용과 USB 없는 순정 메뉴를 확인했다. 공식 APP 119개와 잔존 개조 파일 0개로 일반 복원했고, 준비·APP 교체·완료 직전 중단 사본을 콜드 부팅으로 검증했다. 가상 강제 부팅의 Explorer와 TFAT16 USB로 멈춘 로더 및 비상 복구 중단 사본을 복원했다. 가상폰 재시험에서 후방 선점·복귀, AA 재실행과 두 번째 PCM STOP까지 확인했다. 실기 설치는 **HOLD**다. [최종 설치 안전성과 실기 벤치](docs/testing/GD13MY_FINAL_INSTALL_SAFETY.md)

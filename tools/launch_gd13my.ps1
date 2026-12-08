@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference='Stop'
+Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 $root=Split-Path -Parent $PSScriptRoot
 function Read-VerifiedProfile {
     $data=Get-Content -LiteralPath $Profile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -76,6 +77,7 @@ function Start-RequestedViewer([string]$Selected) {
     $config=Read-VerifiedProfile
     Test-Mode $Selected
     $asset=$config.modes.$Selected
+    $watchPhone=$false
     if($Selected -eq 'phone') {
         $prior=Get-DriverJournal
         if($prior -and $prior.Status -ne 'restored') {
@@ -92,6 +94,14 @@ function Start-RequestedViewer([string]$Selected) {
         if(!(Get-PnpDevice -PresentOnly -InstanceId $config.phone_instance -ErrorAction SilentlyContinue)) {
             throw 'Connect the enrolled phone in normal USB mode, using the configured PC port.'
         }
+        $key='DEVPKEY_Device_DriverInfPath'
+        $currentInf=(Get-PnpDeviceProperty -InstanceId $config.phone_instance -KeyName $key).Data
+        if($currentInf -notmatch '^oem\d+\.inf$') { throw 'Windows did not report a restorable phone driver.' }
+        $knownOriginal=$prior -and $prior.Status -eq 'restored' -and
+            $prior.InstanceId -eq $config.phone_instance -and $prior.WinUsbInf -eq $config.winusb_inf -and
+            $prior.OriginalInf -match '^oem\d+\.inf$' -and $prior.OriginalInf -ne $config.winusb_inf
+        # Keep a pre-existing binding when Windows has no recorded original for this exact phone.
+        $watchPhone=$currentInf -ne $config.winusb_inf -or $knownOriginal
     }
     $log=Join-Path $runtime ((Get-Date -Format 'yyyyMMdd-HHmmss-fff')+'-'+$Selected)
     [void](New-Item -ItemType Directory -Path $log,$state -Force)
@@ -107,7 +117,7 @@ function Start-RequestedViewer([string]$Selected) {
     }
     $flags=@($viewer,'--disk',$config.media,'--app-volume',$asset.image,'--image',$config.rom,
              '--output-dir',$log,'--save-state',$save,'--micom-display','navi','--assist-navi-start',
-             '--assist-touch-calibration','--auto-calibrate','--software-gl-app',$config.stock_navi,
+             '--assist-touch-calibration','--auto-calibrate','--software-gl-app',$config.stock_navi,'--virtual-camera',
              '--guest-clock-mhz','4.5','--usb-clock-mhz','64','--guest-volume','8','--seconds','86400')+$usbFlags
     $oldPath=$env:PYTHONPATH
     try {
@@ -115,15 +125,20 @@ function Start-RequestedViewer([string]$Selected) {
         if($oldPath){$env:PYTHONPATH+=';'+$oldPath}
         $probe='import tkinter, unicorn, pyfatfs'
         if($Selected -eq 'phone') {$probe+=', usb'}
+        if($Selected -eq 'mock') {
+            $probe+='; import av; from i30_receiver.cli import openssl_path; assert openssl_path(), "Missing OpenSSL CLI"'
+        }
         & $config.python -c $probe 2> (Join-Path $log 'requirements.log')
         if($LASTEXITCODE){throw "Python dependencies are missing. See $log."}
         $arguments=($flags | ForEach-Object {'"'+$_+'"'}) -join ' '
         $started=Start-Process -FilePath $config.pythonw -ArgumentList $arguments -WorkingDirectory $root -PassThru `
                                -RedirectStandardError (Join-Path $log 'viewer.stderr.log')
     } finally { $env:PYTHONPATH=$oldPath }
-    if($Selected -eq 'phone') {
+    if($watchPhone) {
         Start-DriverWatcher @('-InstanceId',$config.phone_instance,'-WinUsbInf',$config.winusb_inf,
                               '-ViewerProcessId',[string]$started.Id,'-AdoptExisting')
+    } elseif($Selected -eq 'phone') {
+        Set-Content -LiteralPath (Join-Path $log 'usb-binding.log') -Encoding UTF8 -Value 'Existing WinUSB binding reused without a driver change.'
     }
     $log
 }
@@ -157,7 +172,16 @@ if($Check) {
     if($Mode){Test-Mode $Mode}else{foreach($name in ('stock','mock','phone')){Test-Mode $name}}
     return
 }
-if($Mode){Start-Viewer $Mode; return}
+if($Mode) {
+    try {
+        Start-Viewer $Mode
+    } catch {
+        $failureLog=Join-Path (Split-Path -Parent $Profile) 'last-launch-error.log'
+        $_ | Out-String | Set-Content -LiteralPath $failureLog -Encoding UTF8 -ErrorAction SilentlyContinue
+        throw
+    }
+    return
+}
 
 $mutex=[Threading.Mutex]::new($false,'Local\GD13MY.DesktopLauncher')
 $locked=$false
