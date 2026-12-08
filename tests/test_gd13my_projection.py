@@ -220,6 +220,7 @@ class Gd13myProjectionTests(unittest.TestCase):
         peer.pcm_hz = 500
         peer.pcm_burst = 1
         peer.pcm_start_tick = 0
+        peer.pcm_last_ack_tick = None
         peer.pcm_stopped = False
         peer.start_playback(36)
         self.assertTrue(peer.awaiting_pcm())
@@ -238,6 +239,22 @@ class Gd13myProjectionTests(unittest.TestCase):
                 wav.setparams((2, 2, 48000, 0, 'NONE', 'not compressed'))
                 wav.writeframes(first + restarted)
             self.assertEqual(captured_tones(path, (500, 550)), {500: 1, 550: 1})
+
+    def test_pcm_capture_allows_progress_but_bounds_stall_and_total_time(self):
+        from verify_gd13my_virtual_phone import GUEST_TICKS_PER_SECOND, GearheadStartupPhone
+
+        peer = GearheadStartupPhone.__new__(GearheadStartupPhone)
+        peer.pcm_hz = 500
+        peer.pcm_start_tick = 0
+        peer.pcm_last_ack_tick = None
+        peer.pcm_stopped = False
+        peer.clock = lambda: 22 * GUEST_TICKS_PER_SECOND
+        self.assertFalse(peer.awaiting_pcm())
+        peer.pcm_last_ack_tick = 21 * GUEST_TICKS_PER_SECOND
+        self.assertTrue(peer.awaiting_pcm())
+        peer.pcm_last_ack_tick = 59 * GUEST_TICKS_PER_SECOND
+        peer.clock = lambda: 60 * GUEST_TICKS_PER_SECOND
+        self.assertFalse(peer.awaiting_pcm())
 
     def test_host_aoa_retries_once_then_bounds_reenumeration_wait(self):
         target = Device('1-2', 0x1234, 0x5678, 8)

@@ -461,6 +461,7 @@ class GearheadStartupPhone(StreamingPhone):
         self.pcm_due = None
         self.pcm_stopped = False
         self.pcm_start_tick = None
+        self.pcm_last_ack_tick = None
 
     def start_playback(self, session):
         self.pcm_session = session
@@ -472,8 +473,14 @@ class GearheadStartupPhone(StreamingPhone):
         self.pump_playback()
 
     def awaiting_pcm(self):
-        return (self.pcm_hz is not None and self.pcm_start_tick is not None and not self.pcm_stopped and
-                self.clock() - self.pcm_start_tick < 20 * GUEST_TICKS_PER_SECOND)
+        if self.pcm_hz is None or self.pcm_start_tick is None or self.pcm_stopped:
+            return False
+        now = self.clock()
+        last_progress = self.pcm_last_ack_tick if self.pcm_last_ack_tick is not None else self.pcm_start_tick
+        # Wait for a progressing stream even if the video and PCM together
+        # exceed the initial budget. Silence and a missing ACK remain bounded.
+        return (now - last_progress < 20 * GUEST_TICKS_PER_SECOND
+                and now - self.pcm_start_tick < 60 * GUEST_TICKS_PER_SECOND)
 
     def pump_playback(self):
         if self.pcm_due is None or self.quiescing or self.clock() < self.pcm_due:
@@ -584,6 +591,7 @@ class GearheadStartupPhone(StreamingPhone):
             super().handle(message)
         elif (channel, code) == (self.AUDIO, 0x8004):
             assert data == bytes((8, self.pcm_session, 16, 1))
+            self.pcm_last_ack_tick = self.clock()
             if not self.pcm_remaining:
                 if self.pcm_session == 36:
                     self.playback_ack = True
@@ -1236,7 +1244,11 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 self.manual_reopened = True
                 self.manual_reopen_av = gearhead_av_passed(phone)
                 self.stage = 'map-reopened'
-                self.log_milestone('manual-reopen-frame', acks=phone.acks)
+                evidence = {}
+                if isinstance(phone, GearheadStartupPhone) and phone.pcm_hz is not None:
+                    evidence = {'pcm_remaining': phone.pcm_remaining, 'pcm_session': phone.pcm_session,
+                                'pcm_stopped': phone.pcm_stopped, 'pcm_last_ack_tick': phone.pcm_last_ack_tick}
+                self.log_milestone('manual-reopen-frame', acks=phone.acks, **evidence)
                 self.capture_evidence('manual-reopened')
                 phone.controller.set_cable(False)
                 self.closing.set()
