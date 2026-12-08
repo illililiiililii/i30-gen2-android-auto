@@ -1,5 +1,7 @@
 # 다음 작업
 
+순정 외부 오디오 DSP에서 버튼음·경고음의 파형을 확보하고, 실제 스마트폰의 USB 음악과 순정 안내 동시 출력을 확인한다. 순정 Bluetooth 페어링, GPS 위치 fix, DMB 전체 WinCE 채널은 실험 상태다. [최신 회귀 증거](testing/GD13MY_VIEWER_USABILITY_REGRESSION.md)
+
 COM4 기동 뒤 순정 Bluetooth 앱의 완료 이벤트, DMB 튜너와 SPI 데이터 인계, GPS1의 실제 지도 fix를 조사한다. 후방 시험 영상과 가상 VID1의 LCD 출력이 확보됐으며 실폰과 실장치 상태 전환은 별도로 검증한다. [현재 증거](testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
 
 수정 DirectDraw 공급자의 실폰 WinUSB 출력, Trimble의 순정 GPS fix 조건, AA와 순정 안내의 실폰 동시 출력과 순정 버튼음·라디오·미디어를 검증한다. 순정 안내 WAV는 PC에서 확인했다. [이번 계측](testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)

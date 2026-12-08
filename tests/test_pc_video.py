@@ -6,11 +6,11 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from check_pc_video import inspect_clip
-from gd13my_guest_vid1 import GuestRam
+from gd13my_guest_vid1 import CLEANUP, DECODE, GuestRam, GuestVid1
 from gd13my_vid1 import HostVid1Decoder, Vid1Layout
 from i30_receiver.mock import synthetic_h264
 from i30_receiver.video import H264Decoder
@@ -19,6 +19,25 @@ try:
     import av
 except ImportError:
     av = None
+
+
+class GuestVid1OwnershipTests(unittest.TestCase):
+    def test_native_decode_and_cleanup_do_not_read_unowned_guest_arguments(self):
+        from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_R1
+
+        handle = 0x10000
+        endpoint = GuestVid1.__new__(GuestVid1)
+        endpoint.physical = 0x8000
+        endpoint.slots = {(handle + 4, 1): object()}
+        endpoint.physical_matches = Mock(return_value=True)
+        cpu = Mock()
+        for cmd in (CLEANUP, DECODE):
+            registers = {UC_ARM_REG_R0: handle, UC_ARM_REG_R1: cmd}
+            cpu.reg_read.side_effect = registers.__getitem__
+            with patch('gd13my_guest_vid1.GuestRam') as memory:
+                endpoint.ioctl(cpu, 0x8000, 4, None)
+            memory.assert_not_called()
+        cpu.reg_write.assert_not_called()
 
 
 @unittest.skipUnless(av is not None, "optional PyAV dependency is absent")

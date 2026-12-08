@@ -31,6 +31,10 @@ TOUCH_SAMPLE_TICKS = 660  # Repeat a held contact about every 20 ms of guest tim
 NAVIGATION_MENU_PACKET = b'\x60\x02\x1e\x01'
 NAVIGATION_START_PACKET = b'\xe0\x02\x04\x02'
 NAVIGATION_READY = b'MAIN mode ACK from APP ---Request mode: 0x0,  Current App 0x2 <-- 0x2'
+NAVIGATION_AGREED = b'CMAP::APP_AGREE_NAVI2CUBIS()'
+NAVIGATION_RETURN_READY = re.compile(
+    rb'MAIN mode ACK from APP ---Request mode: 0x2,  Current App 0x[0-9a-fA-F]+ <-- 0x2\b'
+)
 NAVIGATION_MENU_ACK = b'CMAP::OnHardKey_NAVIMENU()'
 NAVIGATION_CONSENT_ENABLED = ((367, 420, b'\0\0\0'), (395, 430, b'\0\0\0'), (431, 440, b'\0\0\0'),
                               (400, 409, b'\xce\xd7\xde'), (400, 379, b'\x08\x18\x31'))
@@ -346,6 +350,10 @@ class WindowedRun(KernelRun):
                 self.messages.put(('bluetooth', self.bluetooth.state))
             elif name == 'beep':
                 self.micom.set_beep_enabled(pressed)
+            elif name == 'stock-media-mute':
+                self.micom.set_media_muted(pressed)
+            elif name == 'stock-media-volume':
+                self.micom.set_media_volume(pressed)
             elif name == 'camera-input' and self.rear_camera is not None:
                 self.rear_camera.decoder.signal = pressed
             elif name == 'dmb-input' and self.dmb is not None:
@@ -569,14 +577,7 @@ class WindowedRun(KernelRun):
         now = monotonic()
         self.observe_lcd_blit(now)
         self.service_panel()
-        if self.radio is not None and self.audio_output is not None:
-            station = self.radio.monitored_station
-            if station != self.radio_station:
-                self.audio_output.change_virtual_radio(station is not None)
-                self.radio_station = station
-            block = self.radio.audio_block(station, now)
-            if block is not None:
-                self.audio_output.push_virtual_radio(block)
+        self.service_radio_audio(now)
         if self.phone_port is not None:
             self.phone_port.poll()
         if self.menu_button.is_set() or self.menu_sent is not None:
@@ -594,8 +595,7 @@ class WindowedRun(KernelRun):
             self.service_usb_test()
             self.correct_touch_coordinates()
             self.start_navigation()
-            if not self.navigation_ready and ((self.wait_for_navigation and NAVIGATION_READY in self.uart.output)
-                                              or (not self.wait_for_navigation and self.last_frame is not None)):
+            if not self.navigation_ready and self.has_navigation():
                 self.navigation_ready = True
                 self.ready_ticks = ticks
                 self.boot_timings['navigation_ready'] = round(now - self.boot_started, 3)
@@ -619,6 +619,16 @@ class WindowedRun(KernelRun):
         if self.display.active is not None and now >= self.next_frame_time:
             self.publish_frame()
 
+    def has_navigation(self):
+        if not self.wait_for_navigation:
+            return self.last_frame is not None
+        serial = self.uart.output
+        # Selecting AV while the consent screen is visible changes the later
+        # navigation acknowledgement from the startup case to a mode return.
+        consent = serial.find(NAVIGATION_AGREED)
+        return (NAVIGATION_READY in serial or
+                consent >= 0 and NAVIGATION_RETURN_READY.search(serial, consent + len(NAVIGATION_AGREED)) is not None)
+
     def submit_input(self, sample, ticks):
         if sample == NAVIGATION_MENU_PACKET:
             self.micom.reply(NAVIGATION_MENU_PACKET)
@@ -626,6 +636,23 @@ class WindowedRun(KernelRun):
         self.touch.submit(*sample)
         self.held_contact = sample if sample[2] else None
         self.next_touch_tick = ticks + TOUCH_SAMPLE_TICKS
+
+    def service_radio_audio(self, now):
+        if self.radio is None or self.audio_output is None:
+            return
+        station = self.radio.monitored_station
+        if station != self.radio_station:
+            self.audio_output.change_virtual_radio(station is not None)
+            self.radio_station = station
+        block = self.radio.audio_block(station, now)
+        if block is not None:
+            self.audio_output.push_virtual_radio(block)
+        if station is not None:
+            return self.radio.next_audio
+
+    def stock_media_changed(self, muted, level):
+        self.audio_output.set_stock_media(muted, level)
+        self.messages.put(('stock_media', (muted, level)))
 
     def run_window(self, seconds):
         deadline = monotonic() + seconds
@@ -643,8 +670,12 @@ class WindowedRun(KernelRun):
 
             self.messages.put(('idle', None))
             while not self.closing.is_set() and monotonic() < deadline:
+                now = monotonic()
+                radio_deadline = self.service_radio_audio(now)
+                # The tuner and its audio output keep running while the CE CPU waits.
+                timeout = 0.1 if radio_deadline is None else min(0.1, radio_deadline - now)
                 try:
-                    sample = self.pointer.get(timeout=0.1)
+                    sample = self.pointer.get(timeout=timeout)
                 except Empty:
                     if self.navigation_ready and self.menu_button.is_set():
                         self.service_menu_button(monotonic())
@@ -838,7 +869,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                 guest_audio = None
                 try:
                     if guest_audio_settings is not None:
-                        from gd13my_guest_audio import GuestAudioOutput, GuestWaveTap, PcmCapture
+                        from gd13my_guest_audio import GuestAudioOutput, PcmCapture
                         from i30_receiver.audio_win import WavePlayback
 
                         sink = (PcmCapture(output.with_suffix('.guest-pcm.wav')) if guest_audio_settings.capture_only
@@ -847,19 +878,14 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                                                      output.with_suffix('.guest-audio.json'),
                                                      lambda status: messages.put(('guest_audio', status)))
                         try:
-                            if guest_audio_settings.source == 'dma' and run.dma is not None:
-                                candidate.bind_mcbsp(run.dma, TIMER_HZ)
-                            else:
-                                GuestWaveTap(run, candidate)
+                            candidate.attach(run, TIMER_HZ)
                         except (OSError, ValueError) as error:
                             messages.put(('guest_audio', f'게스트 오디오 사용 불가 · {error}'))
                         else:
-                            if run.dma is not None:
-                                run.dma.playback_clock = (TIMER_HZ, 44100)
-                                candidate.dma = run.dma
                             candidate.start()
                             guest_audio = candidate
                             run.audio_output = guest_audio
+                            run.micom.media_changed = run.stock_media_changed
                     report = run.run_window(seconds)
                 finally:
                     if run.guest_vid1 is not None:
@@ -1111,7 +1137,7 @@ def main():
         vid1_status = tk.StringVar()
         tk.Label(vid1_bar, textvariable=vid1_status, anchor='w').pack(side='left')
         tk.OptionMenu(vid1_bar, vid1_mode, 'off', 'software', 'd3d11va', 'dxva2').pack(side='right')
-        tk.Label(vid1_bar, text='가상 VID1 H.264 · 다음 시동에 적용').pack(side='right')
+        tk.Label(vid1_bar, text='가상 VID1 H.264 실험 · 다음 시동에 적용').pack(side='right')
     if args.software_gl_app:
         gl_bar = tk.Frame(root)
         gl_bar.pack(fill='x', padx=8, pady=4)
@@ -1209,6 +1235,8 @@ def main():
         boot_output = args.output_dir / datetime.now().strftime('gd13my-window-%Y%m%d-%H%M%S-%f')
         if guest_audio_settings is not None:
             audio_status.set('게스트 PCM 대기')
+            stock_mute.set(False)
+            stock_level.set(15)
         presentation.clear()
         if projection is not None:
             projection.ready.clear()
@@ -1318,6 +1346,10 @@ def main():
                 usb_status.set(payload)
             elif kind == 'guest_audio':
                 audio_status.set(payload)
+            elif kind == 'stock_media':
+                muted, level = payload
+                stock_mute.set(muted)
+                stock_level.set(level)
             elif kind == 'host_gl' and args.software_gl_app:
                 backend, renderer = payload
                 label = 'GPU' if backend == 'hardware' else '소프트웨어'
@@ -1470,7 +1502,7 @@ def main():
         bluetooth_connected = tk.BooleanVar(value=True)
         bluetooth_status = tk.StringVar()
         bluetooth_host = tk.StringVar()
-        tk.Checkbutton(bluetooth_bar, text='가상 Bluetooth · COM4', variable=bluetooth_connected,
+        tk.Checkbutton(bluetooth_bar, text='실험 Bluetooth · COM4', variable=bluetooth_connected,
                        command=lambda: queue_panel(('bluetooth', bluetooth_connected.get()))).pack(side='left')
         tk.Label(bluetooth_bar, textvariable=bluetooth_status).pack(side='left', padx=8)
         tk.Label(bluetooth_bar, textvariable=bluetooth_host).pack(side='right', padx=8)
@@ -1567,7 +1599,7 @@ def main():
                                   state='disabled')
     rear_control.pack(side='left', padx=6)
     beep_enabled = tk.BooleanVar(value=True)
-    beep_control = tk.Checkbutton(sources, text='가상 MICOM 버튼음 요청', variable=beep_enabled,
+    beep_control = tk.Checkbutton(sources, text='순정 버튼음 설정 (실험)', variable=beep_enabled,
                                   command=lambda: queue_panel(('beep', beep_enabled.get())), state='disabled')
     beep_control.pack(side='left', padx=6)
     if args.virtual_camera:
@@ -1596,7 +1628,7 @@ def main():
         dmb_status = tk.StringVar(value='가상 DMB · 초기화 대기')
         dmb_bar = tk.Frame(root)
         dmb_bar.pack(fill='x', padx=8)
-        tk.Checkbutton(dmb_bar, variable=dmb_input, text='DMB 시험 튜너',
+        tk.Checkbutton(dmb_bar, variable=dmb_input, text='실험 DMB 튜너',
                        command=lambda: queue_panel(('dmb-input', dmb_input.get()))).pack(side='left')
         tk.Label(dmb_bar, textvariable=dmb_status).pack(side='left')
 
@@ -1609,6 +1641,8 @@ def main():
         audio_status = tk.StringVar(value='게스트 PCM 대기')
         tk.Label(audio_bar, textvariable=audio_status, anchor='w').pack(side='left')
         mute = tk.BooleanVar(value=guest_audio_settings.muted)
+        stock_mute = tk.BooleanVar(value=False)
+        stock_level = tk.IntVar(value=15)
 
         def mute_guest_audio():
             guest_audio_settings.muted = mute.get()
@@ -1616,12 +1650,18 @@ def main():
         def guest_audio_volume(value):
             guest_audio_settings.volume = float(value) / 100
 
-        tk.Checkbutton(audio_bar, text='음소거', variable=mute, command=mute_guest_audio).pack(side='right')
+        tk.Checkbutton(audio_bar, text='PC 음소거', variable=mute, command=mute_guest_audio).pack(side='right')
         volume_label = 'WAV 캡처 음량' if guest_audio_settings.capture_only else 'PC 스피커 음량'
         volume = tk.Scale(audio_bar, label=volume_label, from_=0, to=100, orient='horizontal',
                           length=160, command=guest_audio_volume)
         volume.set(round(100 * guest_audio_settings.volume))
         volume.pack(side='right', padx=3)
+        tk.Checkbutton(audio_bar, text='순정 미디어 음소거', variable=stock_mute,
+                       command=lambda: queue_panel(('stock-media-mute', stock_mute.get()))).pack(side='right', padx=3)
+        media_scale = tk.Scale(audio_bar, label='순정 미디어 음량', from_=0, to=35, orient='horizontal',
+                               length=118, variable=stock_level,
+                               command=lambda level: queue_panel(('stock-media-volume', int(level))))
+        media_scale.pack(side='right', padx=3)
     ignition_off = tk.Button(controls, text='시동 끄기', command=power_off)
     ignition_off.pack(side='right', padx=3)
     ignition_on = tk.Button(controls, text='시동 켜기', command=power_on)

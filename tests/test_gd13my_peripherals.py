@@ -501,7 +501,7 @@ class Gd13myPeripheralTests(unittest.TestCase):
         for value in bytes.fromhex('16 00 d0 01 49 98'):
             micom.receive(value)
         data = bytes(uart.input)
-        self.assertEqual(data[4:12], bytes.fromhex('16 00 d0 0d 59 08 00 02'))
+        self.assertEqual(data[4:-1], bytes.fromhex('16 00 d0 0d 59 0f 01 0a 0a 0a 00 ff ff ff 01 01 00'))
         self.assertEqual(len(data), 22)
         for value in bytes.fromhex('16 02 d0 02 e1 01 30'):
             micom.receive(value)
@@ -511,6 +511,27 @@ class Gd13myPeripheralTests(unittest.TestCase):
         self.assertEqual(micom.beep_commands, {'01': 1, '82': 1})
         micom.set_beep_enabled(False)
         self.assertFalse(micom.beep_enabled)
+        self.assertEqual(bytes(uart.input)[-7:-1], bytes.fromhex('16 01 d0 02 ba 00'))
+
+    def test_micom_source_changes_preserve_separate_audio_settings(self):
+        uart = OmapUart()
+        micom = MicomCdp(uart)
+        micom.set_navigation_volume(6)
+        micom.audio_request(0xa1, (27, 1))
+        micom.audio_request(0xa5, (9, 11, 1))
+        micom.audio_request(0xa6, (7, 10, 13, 1))
+        micom.audio_request(0xa9, (2,))
+        micom.audio_request(0xac, (3,))
+        micom.set_media_muted(True)
+        for source in ('phone', 'radio', 'media', 'dmb'):
+            micom.panel_source(source, True)
+            micom.panel_source(source, False)
+        micom.report_audio_options()
+        self.assertEqual(bytes(uart.input)[-16:-1],
+                         bytes.fromhex('d0 0d 59 1b 00 0a 09 0b 00 07 0a 0d 03 01 02'))
+        self.assertEqual(micom.navigation_volume, 6)
+        micom.set_media_muted(False)
+        self.assertEqual(bytes(uart.input)[-5:-1], bytes.fromhex('d0 02 b2 01'))
 
     def test_micom_reports_navigation_knob_level_when_the_guest_requests_it(self):
         uart = OmapUart()
@@ -519,6 +540,11 @@ class Gd13myPeripheralTests(unittest.TestCase):
         for byte in bytes.fromhex('16 10 d0 01 c2 03'):
             micom.receive(byte)
         self.assertEqual(bytes(uart.input), bytes.fromhex('16 00 d0 02 d1 12 11 16 10 06 16 16 01 d0 02 d2 12 13'))
+        micom.audio_request(0xc1, (0, 3))
+        self.assertEqual(micom.navigation_volume, 17)
+        micom.audio_request(0xc1, (0, 2))
+        self.assertEqual(micom.navigation_volume, 18)
+        self.assertEqual(micom.media_volume, 15)
 
     def test_micom_version_uses_separate_ack_and_fixed_width_data_frames(self):
         uart = OmapUart()

@@ -1,11 +1,13 @@
 from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import wave
 
 from gd13my_guest_audio import (GuestAudioOutput, GuestAudioSettings, PcmCapture, QUEUE_BYTES,
-                                WODM_CLOSE, WODM_PAUSE, WODM_RESTART, pcm_format)
+                                WODM_CLOSE, WODM_PAUSE, WODM_RESTART, WODM_SETVOLUME, pcm_format)
 from i30_receiver.audio import MUSIC, Pcm, pcm_bytes, samples
 
 
@@ -18,6 +20,7 @@ class GuestAudioTests(unittest.TestCase):
     def setUp(self):
         self.settings = GuestAudioSettings(volume=1.0)
         self.sink = GuestAudioOutput(None, self.settings)
+        self.sink.set_stock_media(False, 35)
 
     def test_wave_formats_validate_block_alignment_and_convert_44100(self):
         fmt, bits = pcm_format(format_bytes(44100, 2, 16))
@@ -27,6 +30,15 @@ class GuestAudioTests(unittest.TestCase):
         self.sink.open_stream(1, 0, fmt, bits)
         self.sink.push(1, pcm_bytes([2000, -3000] * 882))
         self.assertEqual(samples(self.sink.take_block()).tolist(), [2000, -3000] * 960)
+
+    def test_wave_tap_keeps_guest_dma_running_without_duplicate_pcm(self):
+        dma = SimpleNamespace(playback_clock=None, playback_sink=None)
+        run = SimpleNamespace(dma=dma)
+        with patch('gd13my_guest_audio.GuestWaveTap') as tap:
+            self.sink.attach(run, 32768)
+        tap.assert_called_once_with(run, self.sink)
+        self.assertEqual(dma.playback_clock, (32768, 44100))
+        self.assertIsNone(dma.playback_sink)
 
     def test_guest_streams_mix_and_host_mute_drains_audio(self):
         self.sink.open_stream(1, 0, MUSIC, 16)
@@ -52,6 +64,7 @@ class GuestAudioTests(unittest.TestCase):
         self.sink.open_stream(1, 0, MUSIC, 16)
         self.sink.open_stream(2, 1, MUSIC, 16)
         self.sink.change_virtual_radio(True)
+        self.sink.set_stock_media(False, 35)
         radio = pcm_bytes([800, 800] * 960)
         self.sink.push_virtual_radio(radio)
         self.sink.push(2, pcm_bytes([2000, 2000] * 960))
@@ -66,6 +79,44 @@ class GuestAudioTests(unittest.TestCase):
         report = self.sink.snapshot()
         self.assertEqual((report['virtual_radio_blocks'], report['media_blocks']), (1, 1))
         self.assertEqual(report['guest_bytes'], len(radio) * 2)
+
+    def test_inaudible_guest_stream_does_not_duck_or_suppress_radio(self):
+        self.sink.open_stream(1, 0, MUSIC, 16)
+        self.sink.open_stream(2, 1, MUSIC, 16)
+        self.sink.control(0, 1, WODM_SETVOLUME, 0)
+        self.sink.control(1, 2, WODM_SETVOLUME, 0)
+        self.sink.change_virtual_radio(True)
+        self.sink.set_stock_media(False, 35)
+        radio = pcm_bytes([800, -800] * 960)
+        self.sink.push_virtual_radio(radio)
+        self.sink.push(1, radio)
+        self.sink.push(2, radio)
+        self.assertEqual(self.sink.take_block(), radio)
+
+    def test_stock_media_mute_keeps_guidance_and_obeys_independent_host_mute(self):
+        self.sink.open_stream(1, 0, MUSIC, 16)
+        self.sink.open_stream(2, 1, MUSIC, 16)
+        self.sink.set_stock_media(True, 15)
+        media = pcm_bytes([1000, 1000] * 960)
+        guide = pcm_bytes([500, 500] * 960)
+        self.sink.push(1, media)
+        self.sink.push(2, guide)
+        self.assertEqual(self.sink.take_block(), guide)
+        self.settings.muted = True
+        self.sink.set_stock_media(False, 15)
+        self.sink.push(1, media)
+        self.sink.push(2, guide)
+        self.assertEqual(self.sink.take_block(), bytes(len(media)))
+        self.assertEqual(self.sink.snapshot()['stock_media_muted'], False)
+
+    def test_stock_media_level_controls_guest_pcm_independently_of_host(self):
+        self.sink.open_stream(1, 0, MUSIC, 16)
+        pcm = pcm_bytes([350, -350] * 960)
+        self.settings.volume = 0.5
+        self.sink.set_stock_media(False, 15)
+        self.sink.push(1, pcm)
+        self.assertEqual(samples(self.sink.take_block())[:2].tolist(), [75, -75])
+        self.assertEqual(self.settings.volume, 0.5)
 
     def test_pause_retains_pcm_and_close_drains_bounded_queue(self):
         self.sink.open_stream(1, 0, MUSIC, 16)

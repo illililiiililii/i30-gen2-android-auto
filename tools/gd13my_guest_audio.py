@@ -32,6 +32,7 @@ GUIDANCE_DEVICE = 1
 GUIDANCE_DUCK = 0.25
 VIRTUAL_RADIO_DEVICE = 2
 VIRTUAL_RADIO_HANDLE = -1
+MCBSP_RATE = 44100
 
 
 @dataclass
@@ -171,6 +172,8 @@ class GuestAudioOutput:
         self.status = status or (lambda _message: None)
         self.streams = {}
         self.device_volume = {}
+        self.stock_media_muted = False
+        self.stock_media_level = 15
         self.stats = Counter()
         self.formats = Counter()
         self.lock = Lock()
@@ -191,13 +194,20 @@ class GuestAudioOutput:
         with self.lock:
             self.stats['unsupported_streams'] += 1
 
-    def bind_mcbsp(self, dma, timer_hz):
-        self.source = 'dma'
-        self.dma = dma
-        dma.playback_clock = (timer_hz, 44100)
-        self.open_stream(0, 0, Pcm(44100, 2), 16)
-        self.open_stream(1, GUIDANCE_DEVICE, Pcm(44100, 2), 16)
-        dma.playback_sink = self.push_mcbsp
+    def attach(self, run, timer_hz):
+        dma = run.dma
+        if self.settings.source == 'dma' and dma is not None:
+            self.source = 'dma'
+            self.open_stream(0, 0, Pcm(MCBSP_RATE, 2), 16)
+            self.open_stream(1, GUIDANCE_DEVICE, Pcm(MCBSP_RATE, 2), 16)
+            dma.playback_sink = self.push_mcbsp
+        else:
+            GuestWaveTap(run, self)
+        if dma is not None:
+            # The guest still needs McBSP completions when PCM is collected
+            # upstream at WaveOut. Only the selected tap supplies the mixer.
+            self.dma = dma
+            dma.playback_clock = (timer_hz, MCBSP_RATE)
 
     def push_mcbsp(self, destination, data):
         handle = int(destination == OmapSdMa.MCBSP_GUIDANCE)
@@ -215,6 +225,11 @@ class GuestAudioOutput:
 
     def push_virtual_radio(self, data):
         self.push(VIRTUAL_RADIO_HANDLE, data)
+
+    def set_stock_media(self, muted, level):
+        with self.lock:
+            self.stock_media_muted = muted
+            self.stock_media_level = level
 
     def has_stream(self, handle):
         with self.lock:
@@ -278,42 +293,48 @@ class GuestAudioOutput:
         size = MUSIC.block_bytes()
         block = array('i', [0]) * (size // 2)
         local_gain = 0.0 if self.settings.muted else self.settings.volume
-        available = 0
         finished = []
-        media_active = False
-        radio_output = False
         with self.lock:
-            guide_active = bool(local_gain) and any(
-                stream.device == GUIDANCE_DEVICE and not stream.paused and any(stream.queue[:size])
-                for stream in self.streams.values())
-            native_media = VIRTUAL_RADIO_HANDLE in self.streams and local_gain and any(
-                handle != VIRTUAL_RADIO_HANDLE and stream.device != GUIDANCE_DEVICE and
-                not stream.paused and any(stream.queue[:size]) for handle, stream in self.streams.items()
-            )
+            available = 0
+            pending = []
             for handle, stream in self.streams.items():
                 if stream.queue and not stream.paused:
                     chunk = bytes(stream.queue[:size])
                     del stream.queue[:size]
-                    if handle == VIRTUAL_RADIO_HANDLE and native_media:
-                        continue
                     available = max(available, len(chunk))
-                    if local_gain:
-                        if handle == VIRTUAL_RADIO_HANDLE:
-                            radio_output = any(chunk)
-                        elif not media_active and stream.device != GUIDANCE_DEVICE and any(chunk):
-                            media_active = True
+                    guidance = stream.device == GUIDANCE_DEVICE
+                    if local_gain and (guidance or not self.stock_media_muted):
                         device = self.device_volume.get(stream.device, 0xffffffff)
-                        gain = local_gain * GUIDANCE_DUCK if guide_active and stream.device != GUIDANCE_DEVICE else local_gain
+                        gain = local_gain
+                        radio = handle == VIRTUAL_RADIO_HANDLE
+                        if not guidance:
+                            gain *= self.stock_media_level / 35
                         left = gain * (stream.volume & 0xffff) * (device & 0xffff) / (65535 ** 2)
                         right = gain * (stream.volume >> 16) * (device >> 16) / (65535 ** 2)
-                        for i, value in enumerate(samples(chunk)):
-                            block[i] += int(value * (right if i & 1 else left))
+                        if (left or right) and any(chunk):
+                            levels = [int(value * (right if i & 1 else left))
+                                      for i, value in enumerate(samples(chunk))]
+                            if any(levels):
+                                pending.append((radio, guidance, levels))
                 if stream.ended and not stream.queue:
                     finished.append(handle)
             for handle in finished:
                 del self.streams[handle]
             if not available:
                 return None
+            guide_active = any(guidance for _, guidance, _ in pending)
+            media_active = any(not radio and not guidance for radio, guidance, _ in pending)
+            radio_output = False
+            for radio, guidance, levels in pending:
+                if radio and media_active:
+                    continue
+                radio_output |= radio
+                if guide_active and not guidance:
+                    for i, value in enumerate(levels):
+                        block[i] += int(value * GUIDANCE_DUCK)
+                else:
+                    for i, value in enumerate(levels):
+                        block[i] += value
             if available < size:
                 self.stats['partial_blocks'] += 1
             if any(block):
@@ -324,13 +345,16 @@ class GuestAudioOutput:
                 self.stats['media_blocks'] += 1
             if radio_output:
                 self.stats['virtual_radio_blocks'] += 1
-            if guide_active and media_active:
+            if guide_active and (media_active or radio_output):
                 self.stats['guidance_and_media_blocks'] += 1
         return pcm_bytes(max(-32768, min(32767, value)) for value in block)
 
     def snapshot(self):
         with self.lock:
-            report = {'source': self.source, 'formats': dict(self.formats), **self.stats}
+            report = {'source': self.source, 'formats': dict(self.formats),
+                      'host_level': self.settings.volume, 'host_muted': self.settings.muted,
+                      'stock_media_level': self.stock_media_level, 'stock_media_muted': self.stock_media_muted,
+                      'virtual_radio_selected': VIRTUAL_RADIO_HANDLE in self.streams, **self.stats}
         if self.dma is not None:
             report.update(dma_half_frames=self.dma.playback_halves, dma_completed_frames=self.dma.playback_transfers)
         return report

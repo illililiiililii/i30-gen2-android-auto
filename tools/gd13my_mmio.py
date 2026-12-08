@@ -160,7 +160,15 @@ class MicomCdp:
         if version is not None and len(version) != 32:
             raise ValueError('CDP MICOM version field must contain 32 bytes')
         self.uart = uart
-        self.beep_enabled = True
+        # .061 V850 0x555b4 initial values, serialized by 0x59868.
+        self.audio_flags = 0x0a
+        self.media_volume = 15
+        self.media_muted = False
+        self.media_changed = None
+        self.balance_fader = [10, 10]
+        self.tone_indices = [0xff, 0xff, 0xff]
+        self.eq_preset = 1
+        self.speed_volume = 0
         self.beep_requests = 0
         self.beep_commands = Counter()
         self.display_mode = display_mode
@@ -169,7 +177,7 @@ class MicomCdp:
         self.sequence = 0
         self.last_request = None
         self.exchanges = deque(maxlen=32)
-        self.navigation_volume = 8
+        self.navigation_volume = 9
         self.held_sources = set()
         self.radio = radio
 
@@ -214,12 +222,82 @@ class MicomCdp:
         self.reply(bytes((0xd0, 2, 0xd1, self.navigation_volume)))
         return self.navigation_volume
 
+    @property
+    def beep_enabled(self):
+        return bool(self.audio_flags & 2)
+
+    def report_audio_options(self):
+        # V850 sends 1 for normal output, 0 for mute, and 0x99 for
+        # the separate DSP status branch (0x57c5a).
+        self.reply(bytes((0xd0, 13, 0x59, self.media_volume, int(not self.media_muted),
+                          self.audio_flags, *self.balance_fader, 0, *self.tone_indices,
+                          self.eq_preset, 1, self.speed_volume)))
+
+    def set_media_muted(self, muted):
+        self.media_muted = muted
+        if self.media_changed is not None:
+            self.media_changed(muted, self.media_volume)
+        self.reply(bytes((0xd0, 2, 0xb2, int(not muted))))
+
+    def set_media_volume(self, level):
+        self.media_volume = min(35, max(0, level))
+        if self.media_changed is not None:
+            self.media_changed(self.media_muted, self.media_volume)
+        self.reply(bytes((0xd0, 2, 0xb1, self.media_volume)))
+
+    def set_audio_flag(self, bit, response, enabled):
+        self.audio_flags = (self.audio_flags & ~(1 << bit)) | (int(enabled) << bit)
+        self.reply(bytes((0xd0, 2, response, int(enabled))))
+
     def set_beep_enabled(self, enabled):
-        self.beep_enabled = enabled
-        # Stock MICOM V850 0x59d66 serializes thirteen bytes for audio options.
-        # .061 uComH_New 0x16824 tests bit 1 of the third argument.
-        options = bytes((min(15, self.navigation_volume), 0, 2 if enabled else 0))
-        self.reply(b'\xd0\x0d\x59' + options + bytes(7) + b'\x01\x00')
+        self.set_audio_flag(1, 0xba, enabled)
+
+    @staticmethod
+    def adjust_audio_levels(values, updates, operation):
+        if operation == 1:
+            values[:] = [value if value <= 20 else previous for previous, value in zip(values, updates)]
+        elif 2 <= operation < 2 + 2 * len(values):
+            index, down = divmod(operation - 2, 2)
+            previous = values[index] if values[index] != 0xff else 10
+            values[index] = min(20, max(0, previous + (-1 if down else 1)))
+
+    def audio_request(self, command, args):
+        if command == 0x49 and not args:
+            self.report_audio_options()
+        elif command == 0xc2 and not args:
+            self.reply(bytes((0xd0, 2, 0xd2, self.navigation_volume)))
+        elif command == 0xc1 and len(args) == 2:
+            value, operation = args
+            if operation == 1:
+                self.set_navigation_volume(value)
+            elif operation in (2, 3):
+                self.set_navigation_volume(self.navigation_volume + (1 if operation == 2 else -1))
+        elif command == 0xa1 and len(args) == 2:
+            value, operation = args
+            if operation == 1 and value <= 35:
+                self.set_media_volume(value)
+            elif operation in (2, 3):
+                self.set_media_volume(self.media_volume + (1 if operation == 2 else -1))
+        elif command == 0xa5 and len(args) == 3:
+            self.adjust_audio_levels(self.balance_fader, args[:-1], args[-1])
+            self.reply(bytes((0xd0, 3, 0xb5, *self.balance_fader)))
+        elif command == 0xa6 and len(args) == 4:
+            self.adjust_audio_levels(self.tone_indices, args[:-1], args[-1])
+            self.reply(bytes((0xd0, 5, 0xb7, 0, *self.tone_indices)))
+        elif command in (0xa8, 0xaa, 0xab) and len(args) == 1 and args[0] <= 2:
+            bit = {0xa8: 0, 0xaa: 1, 0xab: 2}[command]
+            enabled = bool(args[0]) if args[0] < 2 else not self.audio_flags & (1 << bit)
+            self.set_audio_flag(bit, command + 0x10, enabled)
+        elif command == 0xa9 and len(args) == 1 and args[0] <= 2:
+            self.speed_volume = args[0]
+            self.reply(bytes((0xd0, 2, 0xb9, self.speed_volume)))
+        elif command == 0xac and len(args) == 1 and args[0] <= 4:
+            self.eq_preset = args[0] or self.eq_preset % 4 + 1
+            self.reply(bytes((0xd0, 2, 0xbc, self.eq_preset)))
+        elif command == 0xe1 and len(args) == 1 and args[0] in (1, 2, 0x81, 0x82):
+            # V850 dispatches these types to the external audio DSP.
+            self.beep_requests += 1
+            self.beep_commands[f'{args[0]:02x}'] += 1
 
     def receive(self, value):
         if not self.buffer and value != 0x16:
@@ -251,16 +329,8 @@ class MicomCdp:
             self.reply(b'\xe0\x05\x14\0\0\0\0')  # AN_SYS_RPWR_ON for the virtual bench.
         elif request == b'\xe0\x01\x82' and self.version is not None:
             self.reply(b'\xe0\x21\x92' + self.version)
-        elif request == b'\xd0\x01\xc2':  # GDdNavi::SendGetVolume.
-            self.reply(bytes((0xd0, 2, 0xd2, self.navigation_volume)))
-        elif request == b'\xd0\x01\x49':
-            self.set_beep_enabled(self.beep_enabled)
-        elif len(request) == 4 and request[:3] == b'\xd0\x02\xe1' and request[3] in (1, 2, 0x81, 0x82):
-            # V850 .061 dispatches these four types to the external audio DSP.
-            self.beep_requests += 1
-            self.beep_commands[f'{request[3]:02x}'] += 1
-        elif len(request) == 5 and request[:3] == b'\xd0\x03\xc1' and request[4] == 1:
-            self.set_navigation_volume(request[3])
+        elif device == 0xd0 and len(request) >= 3:
+            self.audio_request(request[2], request[3:])
         elif self.radio is not None:
             response = self.radio.receive(request)
             if response is not None:

@@ -6,6 +6,8 @@
 
 ## 먼저 읽을 문서
 
+- [GD13MY Windows 뷰어 입력·오디오 회귀](testing/GD13MY_VIEWER_USABILITY_REGRESSION.md)
+
 - [GD13MY 에뮬레이터 LCD·오디오·가상 장치 검증](testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)
 
 - [AA 종료·복귀 안정성과 3시간 시험 준비](testing/GD13MY_FINAL_STABILITY.md)

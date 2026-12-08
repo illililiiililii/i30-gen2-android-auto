@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from gd13my_disk_state import persistent_diska
 from gd13my_guest_clock import UTC_PLACEHOLDER
 from gd13my_mmio import DebugUart, MicomCdp, OmapUart, ReadOnlyHsMmc
+from gd13my_radio import VirtualRadio
 from view_gd13my import (
     AppPartitionOverlay, NAVIGATION_MENU_ACK, PROJECTION_RELEASED, USB_RECOVERY_LIMIT,
     USB_SESSION_READY, USB_TEST_FAILURE, USB_TEST_READY, USB_TEST_SUCCESS, ViewerMessages, WindowedRun,
@@ -114,6 +115,29 @@ class Gd13myWindowInputTests(unittest.TestCase):
         self.assertEqual(self.run.messages.get()[1], 'F2 전송 완료 · 순정 내비 응답 확인 중')
         self.assertEqual(self.run.messages.get()[1], 'F2 전송 완료 · 순정 내비 응답이 늦음')
         self.assertEqual(self.run.messages.get()[1], '순정 내비가 F2 입력을 처리함')
+
+    def test_navigation_ready_after_consent_and_return_from_av(self):
+        self.run.wait_for_navigation = True
+        returned = b'MAIN mode ACK from APP ---Request mode: 0x2,  Current App 0x3 <-- 0x2 '
+        self.run.uart.output[:] = returned
+        self.assertFalse(self.run.has_navigation())
+        self.run.uart.output[:] = b'CMAP::APP_AGREE_NAVI2CUBIS()\r\n' + returned
+        self.assertTrue(self.run.has_navigation())
+        self.run.uart.output[:] = b'MAIN mode ACK from APP ---Request mode: 0x0,  Current App 0x2 <-- 0x2 '
+        self.assertTrue(self.run.has_navigation())
+
+    def test_radio_pcm_deadlines_do_not_depend_on_guest_progress(self):
+        self.run.radio = VirtualRadio()
+        self.run.radio.monitor = self.run.radio.selected = True
+        self.run.radio_station = None
+        self.run.audio_output = Mock()
+        deadline = self.run.service_radio_audio(5.0)
+        self.assertGreater(deadline, 5.0)
+        self.run.service_radio_audio(deadline)
+        self.assertEqual(self.run.audio_output.push_virtual_radio.call_count, 2)
+        self.run.radio.selected = False
+        self.assertIsNone(self.run.service_radio_audio(deadline))
+        self.run.audio_output.change_virtual_radio.assert_called_with(False)
 
     def test_pending_touch_does_not_block_menu_delivery(self):
         self.run.navigation_ready = True

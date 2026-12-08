@@ -180,11 +180,16 @@ class GuestVid1:
             return
         handle = cpu.reg_read(UC_ARM_REG_R0)
         acquired = any(ctx == handle for ctx, _ in self.slots)
+        if command != INIT and not acquired:
+            # A native decoder or a second cleanup of a released context still
+            # belongs to the stock driver. Its arguments may already be gone.
+            return
         key = None
         try:
             if GuestRam(self.run, handle, 4).read() != HANDLE_TAG or cpu.reg_read(UC_ARM_REG_R3) < VID1_REQUEST.size:
                 return
-            request = GuestRam(self.run, cpu.reg_read(UC_ARM_REG_R2), VID1_REQUEST.size, writable=True)
+            request = GuestRam(self.run, cpu.reg_read(UC_ARM_REG_R2), VID1_REQUEST.size,
+                               writable=command != CLEANUP)
             row = VID1_REQUEST.unpack(request.read())
             if row[0] != 6 and not acquired:
                 return

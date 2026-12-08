@@ -1596,14 +1596,13 @@ def verify(args):
             started = monotonic()
             try:
                 if args.capture_guest_pcm:
-                    from gd13my_guest_audio import GuestAudioOutput, GuestAudioSettings, GuestWaveTap, PcmCapture
+                    from gd13my_guest_audio import GuestAudioOutput, GuestAudioSettings, PcmCapture
 
                     audio_settings = GuestAudioSettings(volume=0.25, source=args.capture_guest_pcm, capture_only=True)
                     pcm = GuestAudioOutput(PcmCapture(output.with_suffix('.guest-pcm.wav')), audio_settings)
-                    if audio_settings.source == 'dma':
-                        pcm.bind_mcbsp(run.dma, GUEST_TICKS_PER_SECOND)
-                    else:
-                        GuestWaveTap(run, pcm)
+                    pcm.attach(run, GUEST_TICKS_PER_SECOND)
+                    run.audio_output = pcm
+                    run.micom.media_changed = pcm.set_stock_media
                     pcm.start()
                 report = run.run_window(args.seconds)
             finally:
