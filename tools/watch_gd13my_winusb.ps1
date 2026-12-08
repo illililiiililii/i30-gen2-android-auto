@@ -6,6 +6,7 @@ param(
     [ValidatePattern('^oem\d+\.inf$')][string]$WinUsbInf,
     [Parameter(Mandatory,ParameterSetName='Watch')]
     [ValidateRange(1,2147483647)][int]$ViewerProcessId,
+    [Parameter(ParameterSetName='Watch')][switch]$AdoptExisting,
     [Parameter(Mandatory,ParameterSetName='Recover')][switch]$Recover
 )
 
@@ -25,6 +26,7 @@ if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
         $invocation+=' -Recover'
     } else {
         $invocation+=" -InstanceId $(Quote-Argument $InstanceId) -WinUsbInf $(Quote-Argument $WinUsbInf) -ViewerProcessId $ViewerProcessId"
+        if($AdoptExisting) { $invocation+=' -AdoptExisting' }
     }
     $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($invocation))
     $powerShell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -40,6 +42,7 @@ function Save-Session($Session, [string]$Status) {
     $Session.Status=$Status
     $staging=$journal + '.new'
     $Session | ConvertTo-Json | Set-Content -LiteralPath $staging -Encoding UTF8
+    $previous=$null
     if(Test-Path -LiteralPath $journal) {
         [IO.File]::Replace($staging,$journal,[NullString]::Value)
     } else {
@@ -150,7 +153,7 @@ try {
 
     $viewer=Get-Process -Id $ViewerProcessId
     $command=Get-CimInstance Win32_Process -Filter "ProcessId=$ViewerProcessId"
-    if(!$command -or $command.Name -ne 'python.exe' -or
+    if(!$command -or $command.Name -notin @('python.exe','pythonw.exe') -or
         $command.CommandLine -notmatch '(?i)(view_gd13my|viewer-with-(usb-audio|host-utc))\.py(?:["\s]|$)' -or
         $command.CommandLine -notmatch '(?:^|\s)--usb-port(?:["\s]|$)') {
         throw 'Choose a GD13MY Python viewer that has a physical USB port configured.'
@@ -160,7 +163,15 @@ try {
 
     [void](Get-PnpDevice -PresentOnly -InstanceId $InstanceId)
     $original=Get-DriverInf $InstanceId
-    if($original -eq $WinUsbInf){throw 'WinUSB was already bound before this session. No change was made.'}
+    $alreadyBound=$original -eq $WinUsbInf
+    if($alreadyBound) {
+        if(!$AdoptExisting -or !$previous -or $previous.Status -ne 'restored' -or
+           $previous.InstanceId -ne $InstanceId -or $previous.WinUsbInf -ne $WinUsbInf -or
+           $previous.OriginalInf -eq $WinUsbInf) {
+            throw 'The original driver for this existing WinUSB binding could not be established.'
+        }
+        $original=$previous.OriginalInf
+    }
     $originalPath=Get-InfPath $original
     $targetPath=Get-InfPath $WinUsbInf
     if(!(Select-String -LiteralPath $targetPath -Pattern '^\s*AddService\s*=\s*WinUSB\s*,' -Quiet)){
@@ -178,7 +189,7 @@ try {
     }
     Save-Session $session 'prepared'
     try {
-        [void][GdPhoneDriver]::Run($InstanceId,$targetPath,$true)
+        if(!$alreadyBound) { [void][GdPhoneDriver]::Run($InstanceId,$targetPath,$true) }
         Wait-DriverInf $InstanceId $WinUsbInf
         Save-Session $session 'winusb_active'
         $viewer.WaitForExit()

@@ -1072,6 +1072,9 @@ def main():
         parser.error('Live projection requires --usb-port and --usb-on-test')
     if args.projection_mock and args.usb_port:
         parser.error('Mock projection does not take a physical USB port')
+    if args.usb_port and not args.guest_rtc:
+        # Physical Android Auto validates certificate time even on a fresh DiskA.
+        args.host_filetime = True
     if args.projection_ca is None and any(option is not None for option in
                                          (args.projection_peer_name, args.projection_peer_sha256,
                                           args.projection_cert, args.projection_key,
