@@ -82,7 +82,8 @@ def write_clip(path, size, *, annex_b=None, format='mp4'):
     import av
 
     width, height = size
-    with av.open(str(path), mode='w', format=format) as container:
+    options = {'muxrate': '256000'} if format == 'mpegts' else None
+    with av.open(str(path), mode='w', format=format, options=options) as container:
         stream = container.add_stream('libx264', rate=FPS)
         stream.width, stream.height, stream.pix_fmt = width, height, 'yuv420p'
         stream.options = {'preset': 'veryfast', 'tune': 'zerolatency', 'profile': 'baseline',

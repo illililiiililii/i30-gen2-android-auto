@@ -36,9 +36,20 @@ class IncDmbTuner:
     RF_TUNING = slice(0xe1f, 0xe24)
     RF_TEST_CHANNEL = b'\x03\x00\x15\x4e\x4d'
     FIC_BASE = 0x1000
+    TS_PACKET = 188
+    NULL_PACKET = b'\x47\x1f\xff\x10' + b'\xff' * 184
+    SERVICE_BITS_PER_SECOND = 256_000
 
-    def __init__(self, *, primary=True):
+    def __init__(self, *, primary=True, transport=b''):
+        if transport and (len(transport) % self.TS_PACKET or
+                          any(byte != 0x47 for byte in transport[::self.TS_PACKET])):
+            raise ValueError('The DMB source requires aligned 188-byte MPEG-TS packets')
         self.primary = primary
+        self.transport = transport
+        self.transport_position = 0
+        self.transport_bytes = 0
+        self.transport_start = None
+        self.next_transport_tick = 0
         self.present = True
         self.ensemble = test_ensemble()
         self.registers = {}
@@ -64,6 +75,23 @@ class IncDmbTuner:
 
     def service(self, ticks, hz):
         self.ticks, self.timer_hz = ticks, hz
+
+    def capture(self, length):
+        if not self.transport or not self.locked or length <= 0 or length % self.TS_PACKET:
+            return None
+        if self.transport_start != self.acquisition_start:
+            self.transport_start = self.acquisition_start
+            self.transport_position = 0
+            self.next_transport_tick = self.ticks
+        if self.ticks < self.next_transport_tick:
+            return None
+        ticks = (length * 8 * self.timer_hz + self.SERVICE_BITS_PER_SECOND - 1) // self.SERVICE_BITS_PER_SECOND
+        self.next_transport_tick = self.ticks + ticks
+        start = self.transport_position
+        source = self.transport[start:start + length]
+        self.transport_position += len(source)
+        self.transport_bytes += len(source)
+        return source + self.NULL_PACKET * ((length - len(source)) // self.TS_PACKET)
 
     def read_word(self, register):
         if register == 0xe56:
@@ -111,4 +139,5 @@ class IncDmbTuner:
         return {'present': self.present, 'phy_locked': self.locked,
                 'frequency_khz': self.FREQUENCY_KHZ if self.locked else None,
                 'lock_requests': self.lock_requests, 'fic_bytes': self.fic_reads,
+                'transport_bytes': self.transport_bytes,
                 'register_bytes': dict(self.last_accesses)}

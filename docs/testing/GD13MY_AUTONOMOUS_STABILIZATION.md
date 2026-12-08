@@ -49,6 +49,8 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 
 **VERIFIED · 순정 ARM 튜너 검색.** I2C1 `0x40`의 연결 확인 레지스터는 논리 주소 `0x0e56`이다. 16비트 서브 주소가 WinCE 순서로 치환되어 I2C 데이터 바이트 `0e 56`으로 전송된다. .061 `dmb.dll`의 RF 행 3에서 181.280 MHz를 구별하고 16비트 레지스터, 초기화, PHY 동기화, 384바이트 FIC 및 CRC를 구현했다. 원본 ARM 코드 `0x10005c30`은 183.008 MHz에서 실패하고 181.280 MHz에서 `GD13MY PC / PC COUNTDOWN`을 영상 서비스 테이블에 한 건 등록했다. 튜너 분리 뒤 순정 읽기는 `0xffff`다. 이 시험은 Windows CE의 CEDDK I2C 호출과 시간 함수를 대역 처리한다. 전체 WinCE UI에서의 스캔과 SPI3 영상 전송은 별도다. [INC 계열 레지스터와 FIC 흐름](https://github.com/LineageOS/android_kernel_samsung_smdk4412/blob/lineage-17.0/drivers/media/tdmb/t3900/INC_PROCESS.c)
 
+**VERIFIED · 장치 단위 시험.** `--virtual-dmb --dmb-ts <경로>`는 256 kbit/s 시험 MPEG-TS를 McSPI3 RX0 `0x480b803c`에서 SDMA로 전달한다. 원본 `dmb.dll`의 188바이트 패킷 여덟 개, 4×376 요소 및 두 RX 디스크립터를 기준으로 게스트 버퍼 쓰기, 완료 IRQ, 링크 전환과 중지 후 전송 중단을 검증했다. 파일을 끝까지 보내면 null TS 패킷을 보낸다. 순정 앱의 실제 SPI3 IRQ 수신 및 LCD 갱신은 전체 WinCE에서 따로 확인한다. [DMA4 레지스터 비교](https://git.zx2c4.com/qemu/tree/hw/omap_dma.c?id=317b7e67dbeaf8e59c5ed45fa37a9fe0c3d1d6b0)
+
 ```powershell
 $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 & $py tools/gd13my_countdown.py --dmb-ts-only build/dmb-transport

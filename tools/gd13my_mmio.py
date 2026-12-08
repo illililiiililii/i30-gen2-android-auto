@@ -495,6 +495,10 @@ class EmptyMcSpi(ResetBank):
     def irq_pending(self):
         return bool(READ_U32(self.data, 0x18)[0] & READ_U32(self.data, 0x1c)[0])
 
+    def receiving_dma(self):
+        config = self.read(self.FIRST + self.CONF, 4)
+        return self.read(self.FIRST + self.CTRL, 4) & 1 and config & 0xb000 == 0x9000
+
     def read(self, offset, size):
         value = super().read(offset, size)
         if self.FIRST <= offset < self.FIRST + self.STRIDE * self.CHANNELS and size == 4:
@@ -1092,6 +1096,8 @@ class OmapSdMa(ResetBank):
     MCBSP_GUIDANCE = 0x49022008
     MCBSP_HALF = 1 << 2
     LINK_ENABLE = 1 << 15
+    MCSPI3_RX0 = 0x480b803c
+    DMB_BLOCK_SIZE = 8 * 188
 
     def __init__(self, card, port, memory):
         super().__init__(reset=0x2c, status=0x28)
@@ -1105,6 +1111,8 @@ class OmapSdMa(ResetBank):
         self.playback_halves = 0
         self.playback_clock = None
         self.playback_sink = None
+        self.dmb_source = None
+        self.dmb_transfers = 0
 
     def write(self, offset, size, value):
         if size == 4:
@@ -1184,6 +1192,40 @@ class OmapSdMa(ResetBank):
                     self.enabled.add(following)
                     super().write(following, 4, self.read(following, 4) | self.ENABLE)
 
+    def service_dmb(self):
+        if self.dmb_source is None or not self.enabled:
+            return
+        spi, tuner = self.dmb_source
+        if not spi.receiving_dma():
+            return
+        for base in sorted(self.enabled):
+            control, link, interrupt, _, config, elements, frames, source, dest = struct.unpack_from(
+                '<9I', self.data, base)
+            # .061 configures 8-bit elements, four per 32-bit SPI word, and
+            # 376 frames in a bank. The SPI word's wire order is the TS order.
+            if (source != self.MCSPI3_RX0 or control & 0x0100f01f != 0x01007010 or config & 3 or
+                    elements != 4 or frames != self.DMB_BLOCK_SIZE // 4 or
+                    not self.contains_ram(dest, self.DMB_BLOCK_SIZE)):
+                continue
+            payload = tuner.capture(self.DMB_BLOCK_SIZE)
+            if payload is None:
+                return
+            self.write_ram(dest, payload)
+            self.enabled.discard(base)
+            super().write(base, 4, control & ~self.ENABLE)
+            super().write(base + 0x34, 4, source)
+            super().write(base + 0x38, 4, dest + len(payload))
+            super().write(base + 0x3c, 4, elements)
+            super().write(base + 0x40, 4, frames)
+            self.signal(base, interrupt, (1 << 3) | (1 << 5))
+            self.dmb_transfers += 1
+            if link & self.LINK_ENABLE:
+                following = self.CHANNEL + (link & 31) * self.STRIDE
+                if following != base and self.read(following + 0x1c, 4) == source:
+                    self.enabled.add(following)
+                    super().write(following, 4, self.read(following, 4) | self.ENABLE)
+            return
+
     def service(self):
         card = self.card
         if not self.enabled or not card.dma_enabled:
@@ -1246,6 +1288,9 @@ def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, 
         i2c[56] = I2cBus(dmb, address_bytes=2, register_bytes=2, max_transfer=4096)
     spi = EmptyMcSpi(touch)
     spi2 = EmptyMcSpi()
+    spi3 = EmptyMcSpi()
+    if dmb is not None and dma is not None:
+        dma.dmb_source = spi3, dmb[0x40]
     uart1 = OmapUart()
     quart = QuartUart()
     sources = {37: timer, **i2c, 66: spi2, 72: uart1}
@@ -1286,7 +1331,7 @@ def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, 
                0x48094000: ('Mailbox', ResetBank(0x10, 0x14)),
                0x48098000: ('McSPI1', spi),
                0x4809a000: ('McSPI2', spi2),
-               0x480b8000: ('McSPI3', EmptyMcSpi()),
+               0x480b8000: ('McSPI3', spi3),
                0x480ab000: ('MUSB OTG', musb if musb is not None else DisconnectedMusb()),
                0x50000000: ('SGX530 registers', SgxRegisters()),
                0x5d000000: ('IVA2 MMU', ResetBank(0x10, 0x14)),

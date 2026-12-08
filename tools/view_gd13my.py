@@ -221,7 +221,7 @@ class WindowedRun(KernelRun):
                  controls=None, projection=None, auto_calibrate=False, boot_trace=False, usb_clock_units=None,
                  live_png=False, musb=None, micom_version=None, rtc=None, virtual_gps=False,
                  virtual_bluetooth=False, virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False,
-                 virtual_dmb=False):
+                 virtual_dmb=False, dmb_transport=b''):
         self.touch = TouchController()
         self.gps_uart = None
         if virtual_gps:
@@ -247,7 +247,7 @@ class WindowedRun(KernelRun):
         if virtual_dmb:
             from gd13my_dmb_tuner import IncDmbTuner
 
-            self.dmb = {0x40: IncDmbTuner(), 0x41: IncDmbTuner(primary=False)}
+            self.dmb = {0x40: IncDmbTuner(transport=dmb_transport), 0x41: IncDmbTuner(primary=False)}
             self.dmb_ui_state = None
         super().__init__(image, 'gd13my', 'boot', guest_exceptions=True, virtual_timer=True,
                          card=card, display=True, timer_irq=True, boot_trace=boot_trace, touch=self.touch,
@@ -547,8 +547,10 @@ class WindowedRun(KernelRun):
         if self.dmb is not None:
             for tuner in self.dmb.values():
                 tuner.service(ticks, TIMER_HZ)
+            if self.dma is not None:
+                self.dma.service_dmb()
             primary = self.dmb[0x40]
-            state = primary.present, primary.locked
+            state = primary.present, primary.locked, primary.transport_position > 0
             if state != self.dmb_ui_state:
                 self.dmb_ui_state = state
                 self.messages.put(('dmb', state))
@@ -734,7 +736,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
          boot_trace=False, show_map_preview=False, host_utc_offset=None, boot_clock_units=None, usb_clock_units=None,
          live_png=False, sample_performance=False, guest_audio_settings=None, host_filetime=False,
          host_gl_backend=None, guest_rtc=False, virtual_gps=False, virtual_bluetooth=False, vid1_host_backend=None,
-         virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False, virtual_dmb=False):
+         virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False, virtual_dmb=False, dmb_transport=b''):
     phone_port = None
     try:
         if boot_clock_units is not None:
@@ -793,7 +795,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                                   boot_trace=boot_trace, usb_clock_units=usb_clock_units, live_png=live_png,
                                   rtc=rtc, virtual_gps=virtual_gps, virtual_bluetooth=virtual_bluetooth,
                                   virtual_camera=virtual_camera, gps_pulses_per_km=gps_pulses_per_km,
-                                  virtual_radio=virtual_radio, virtual_dmb=virtual_dmb)
+                                  virtual_radio=virtual_radio, virtual_dmb=virtual_dmb,
+                                  dmb_transport=dmb_transport)
                 if host_filetime:
                     from gd13my_guest_clock import install_test_filetime
 
@@ -885,6 +888,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                     report['virtual_radio'] = run.radio.report()
                 if run.dmb is not None:
                     report['virtual_dmb'] = {hex(address): tuner.status() for address, tuner in run.dmb.items()}
+                    if run.dma is not None:
+                        report['dmb_dma_transfers'] = run.dma.dmb_transfers
                 report['media']['overlay_sectors'] = len(card.overlay)
                 if restored is not None:
                     report['media']['restored_diska_sectors'] = restored
@@ -926,6 +931,7 @@ def main():
     parser.add_argument('--virtual-radio', action='store_true',
                         help='Attach a virtual FM/AM tuner with MICOM status and tuning')
     parser.add_argument('--virtual-dmb', action='store_true', help='Attach the synthetic INC T-DMB ensemble')
+    parser.add_argument('--dmb-ts', type=Path, help='Send a 188-byte-packet countdown MPEG-TS through the virtual tuner')
     parser.add_argument('--save-state', type=Path, help='Keep guest DiskA and DiskA3 writes in a separate state database')
     parser.add_argument('--live-png', action='store_true', help='Write each changed LCD frame as a diagnostic PNG')
     parser.add_argument('--usb-port', metavar='BUS-PORT|auto',
@@ -975,6 +981,17 @@ def main():
         parser.error('--seconds must be positive')
     if not 1 <= args.gps_pulses_per_km <= 20000:
         parser.error('--gps-pulses-per-km must be between 1 and 20000')
+    dmb_transport = b''
+    if args.dmb_ts:
+        if not args.virtual_dmb:
+            parser.error('--dmb-ts requires --virtual-dmb')
+        try:
+            with args.dmb_ts.open('rb') as source:
+                dmb_transport = source.read(8 * 1024 * 1024 + 1)
+            if not 0 < len(dmb_transport) <= 8 * 1024 * 1024:
+                raise ValueError('The DMB transport must contain between 1 byte and 8 MiB')
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     if args.host_utc_offset is not None and args.app_volume is None:
         parser.error('--host-utc-offset requires --app-volume')
     clock_units = args.guest_clock_mhz * 1_000_000
@@ -1160,7 +1177,8 @@ def main():
                     'host_gl_backend': host_gl_backend, 'guest_rtc': args.guest_rtc, 'virtual_gps': args.virtual_gps,
                     'virtual_bluetooth': args.virtual_bluetooth, 'vid1_host_backend': vid1_backend,
                     'virtual_camera': args.virtual_camera, 'gps_pulses_per_km': args.gps_pulses_per_km,
-                    'virtual_radio': args.virtual_radio, 'virtual_dmb': args.virtual_dmb},
+                    'virtual_radio': args.virtual_radio, 'virtual_dmb': args.virtual_dmb,
+                    'dmb_transport': dmb_transport},
             daemon=True,
         )
         ignition_on.configure(state='disabled')
@@ -1259,8 +1277,9 @@ def main():
                 units = f'{frequency} kHz' if payload['band'] == 'AM' else f'{frequency / 1000:.1f} MHz'
                 radio_status.set(f"{payload['band']} {units} · 모의 신호 {payload['virtual_signal']}%")
             elif kind == 'dmb':
-                present, locked = payload
-                dmb_status.set('181.280 MHz · 시험 채널 동기화' if locked else
+                present, locked, streaming = payload
+                dmb_status.set('181.280 MHz · SPI3 시험 스트림' if locked and streaming else
+                               '181.280 MHz · 시험 채널 동기화' if locked else
                                '가상 DMB · 채널 검색 대기' if present else '가상 DMB · 분리됨')
             elif kind == 'idle':
                 idle = True

@@ -17,7 +17,8 @@ from gd13my_block_clock import install_block_clock
 from gd13my_bluetooth import VirtualParrot
 from gd13my_camera import CameraIsp
 from gd13my_gnss import GnssFix, VehiclePulseInput, VirtualGnss, nmea
-from gd13my_mmio import (ClockManager, DebugUart, EmptyI2c, GpTimer, MicomCdp, OmapIntc, OmapSdMa, OmapUart, QuartUart,
+from gd13my_dmb_tuner import IncDmbTuner
+from gd13my_mmio import (ClockManager, DebugUart, EmptyI2c, EmptyMcSpi, GpTimer, MicomCdp, OmapIntc, OmapSdMa, OmapUart, QuartUart,
                          I2cBus, PowerRegisters, ReadOnlyHsMmc, SdMaIrq, SyncTimer, TouchController, boot_devices)
 from gd13my_musb import HostMusb, UsbTransferError, UsbTransferPending
 from gd13my_radio import VirtualRadio
@@ -745,6 +746,47 @@ class Gd13myPeripheralTests(unittest.TestCase):
         dma.service_playback(200)
         self.assertFalse(dma.playback)
         self.assertEqual(dma.playback_transfers, 1)
+
+    def test_dmb_spi_ping_pong_latches_irq_after_each_complete_guest_buffer(self):
+        destination = 0x81770000
+        first_packet = b'\x47' + bytes(187)
+        last_packet = b'\x47' + b'\x01' * 187
+        tuner = IncDmbTuner(transport=first_packet * 8 + last_packet)
+        writes = []
+        dma = OmapSdMa(None, 0, (lambda address, size: destination <= address <= destination + 8192 - size,
+                                 None, lambda address, data: writes.append((address, data))))
+        spi = EmptyMcSpi()
+        dma.dmb_source = spi, tuner
+        first, second = dma.CHANNEL, dma.CHANNEL + dma.STRIDE
+        dma.write(0x18, 4, 3)
+        for base, address, link in ((first, destination, 1), (second, destination + 1504, 0)):
+            for offset, value in ((4, dma.LINK_ENABLE | link), (8, 0x20), (0x10, 0x200000), (0x14, 4),
+                                  (0x18, 376), (0x1c, dma.MCSPI3_RX0), (0x20, address), (0, 0x05007050)):
+                dma.write(base + offset, 4, value)
+        dma.write(first, 4, dma.read(first, 4) | dma.ENABLE)
+        spi.write(0x2c, 4, 0x79fd0)
+        spi.write(0x34, 4, 1)
+        for offset, byte in enumerate(tuner.RF_TEST_CHANNEL, tuner.RF_TUNING.start):
+            tuner.write(2 * offset + 1, byte)
+        tuner.write(2 * 0x53a + 1, 1)
+        dma.service_dmb()
+        self.assertEqual(writes, [])
+        tuner.service(100, 1000)
+        dma.service_dmb()
+        self.assertEqual(writes, [(destination, first_packet * 8)])
+        self.assertTrue(SdMaIrq(dma, 0).irq_pending())
+        self.assertTrue(dma.read(second, 4) & dma.ENABLE)
+        dma.write(0x08, 4, 1)
+        dma.service_dmb()
+        self.assertFalse(SdMaIrq(dma, 0).irq_pending())
+        tuner.service(150, 1000)
+        dma.service_dmb()
+        self.assertEqual(writes[1], (destination + 1504, last_packet + tuner.NULL_PACKET * 7))
+        self.assertEqual(dma.dmb_transfers, 2)
+        spi.write(0x34, 4, 0)
+        tuner.service(210, 1000)
+        dma.service_dmb()
+        self.assertEqual(dma.dmb_transfers, 2)
 
     def test_guidance_and_media_mcbsp_finish_and_present_independent_pcm(self):
         source = 0x81770000
