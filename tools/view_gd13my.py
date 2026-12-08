@@ -263,6 +263,8 @@ class WindowedRun(KernelRun):
         self.usb_clock_units = usb_clock_units
         self.projection = projection
         self.controls = controls
+        self.audio_output = None
+        self.radio_station = None
         uart1 = self.irq_controller.sources[72]
         self.micom = MicomCdp(uart1, display_mode=display_mode, version=micom_version, radio=self.radio)
         uart1.peer = self.micom.receive
@@ -357,6 +359,8 @@ class WindowedRun(KernelRun):
             elif name == 'radio-seek' and self.radio is not None:
                 self.radio.tune(pressed, seek=True)
                 self.micom.reply(self.radio.status_packet())
+            elif name == 'radio-audio' and self.radio is not None:
+                self.radio.monitor = pressed
             elif name == 'reverse':
                 self.micom.report_rear_view(pressed)
                 if self.vehicle_sensors is not None:
@@ -569,6 +573,14 @@ class WindowedRun(KernelRun):
         now = monotonic()
         self.observe_lcd_blit(now)
         self.service_panel()
+        if self.radio is not None and self.audio_output is not None:
+            station = self.radio.monitored_station
+            if station != self.radio_station:
+                self.audio_output.change_virtual_radio(station is not None)
+                self.radio_station = station
+            block = self.radio.audio_block(station, now)
+            if block is not None:
+                self.audio_output.push_virtual_radio(block)
         if self.phone_port is not None:
             self.phone_port.poll()
         if self.menu_button.is_set() or self.menu_sent is not None:
@@ -845,6 +857,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                                 candidate.dma = run.dma
                             candidate.start()
                             guest_audio = candidate
+                            run.audio_output = guest_audio
                     report = run.run_window(seconds)
                 finally:
                     if run.guest_vid1 is not None:
@@ -1520,6 +1533,10 @@ def main():
         for direction, label in ((-1, '이전 방송국'), (1, '다음 방송국')):
             tk.Button(radio_bar, text=label,
                       command=lambda step=direction: queue_panel(('radio-seek', step))).pack(side='left', padx=2)
+        if guest_audio_settings is not None:
+            radio_monitor = tk.BooleanVar(value=False)
+            tk.Checkbutton(radio_bar, text='시험 방송 오디오', variable=radio_monitor,
+                           command=lambda: queue_panel(('radio-audio', radio_monitor.get()))).pack(side='left', padx=4)
     if args.virtual_dmb:
         dmb_input = tk.BooleanVar(value=True)
         dmb_status = tk.StringVar(value='가상 DMB · 초기화 대기')

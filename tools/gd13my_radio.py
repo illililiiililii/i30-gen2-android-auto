@@ -1,5 +1,9 @@
 """Virtual FM/AM tuner at the GD13MY MICOM radio-status boundary."""
 
+from math import sin, tau
+
+from i30_receiver.audio import MUSIC, pcm_bytes
+
 
 class VirtualRadio:
     BANDS = {0x81: 'FM1', 0x82: 'FM2', 0x71: 'AM'}
@@ -13,6 +17,33 @@ class VirtualRadio:
         self.frequencies = {0x81: 94500, 0x82: 101100, 0x71: 999}
         self.revision = 0
         self.status_reports = 0
+        self.selected = self.monitor = False
+        self.audio_frequency = None
+        self.audio_payload = b''
+        self.next_audio = 0.0
+
+    @property
+    def monitored_station(self):
+        frequency = self.frequencies[self.band]
+        if self.selected and self.monitor and frequency in self.preset_stations():
+            return self.band, frequency
+        return None
+
+    def audio_block(self, station, now):
+        """Supply a short, repeatable PCM marker for a selected virtual station."""
+        if station != self.audio_frequency:
+            self.audio_frequency = station
+            self.next_audio = 0.0
+            if station is not None:
+                _, frequency = station
+                cycles = 5 + sorted(self.preset_stations()).index(frequency)
+                count = MUSIC.block_bytes() // MUSIC.frame_bytes
+                samples = (round(1000 * sin(tau * cycles * frame / count)) for frame in range(count))
+                self.audio_payload = pcm_bytes(sample for value in samples for sample in (value, value))
+        if station is None or now < self.next_audio:
+            return None
+        self.next_audio = now + MUSIC.block_bytes() / (MUSIC.frame_bytes * MUSIC.rate)
+        return self.audio_payload
 
     def select(self, band):
         if band not in self.BANDS:

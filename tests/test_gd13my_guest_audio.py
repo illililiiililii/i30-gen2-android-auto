@@ -48,6 +48,25 @@ class GuestAudioTests(unittest.TestCase):
         self.sink.push(2, bytes(MUSIC.block_bytes()))
         self.assertEqual(samples(self.sink.take_block()).tolist(), [1000, -1000] * 960)
 
+    def test_virtual_radio_is_ducked_by_guidance_and_yields_to_guest_media(self):
+        self.sink.open_stream(1, 0, MUSIC, 16)
+        self.sink.open_stream(2, 1, MUSIC, 16)
+        self.sink.change_virtual_radio(True)
+        radio = pcm_bytes([800, 800] * 960)
+        self.sink.push_virtual_radio(radio)
+        self.sink.push(2, pcm_bytes([2000, 2000] * 960))
+        self.assertEqual(samples(self.sink.take_block()).tolist(), [2200, 2200] * 960)
+        self.sink.push_virtual_radio(radio)
+        media = pcm_bytes([600, -900] * 960)
+        self.sink.push(1, media)
+        self.assertEqual(self.sink.take_block(), media)
+        self.sink.push_virtual_radio(radio)
+        self.sink.change_virtual_radio(False)
+        self.assertIsNone(self.sink.take_block())
+        report = self.sink.snapshot()
+        self.assertEqual((report['virtual_radio_blocks'], report['media_blocks']), (1, 1))
+        self.assertEqual(report['guest_bytes'], len(radio) * 2)
+
     def test_pause_retains_pcm_and_close_drains_bounded_queue(self):
         self.sink.open_stream(1, 0, MUSIC, 16)
         self.sink.control(0, 1, WODM_PAUSE, 0)

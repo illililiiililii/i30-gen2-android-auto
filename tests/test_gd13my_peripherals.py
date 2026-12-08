@@ -346,6 +346,27 @@ class Gd13myPeripheralTests(unittest.TestCase):
         self.assertIsNone(radio.receive(bytes.fromhex('81 02 49')))
         self.assertIsNone(radio.receive(bytes.fromhex('ff 00')))
 
+    def test_virtual_radio_monitor_follows_the_micom_source_and_tuned_station(self):
+        radio = VirtualRadio()
+        micom = MicomCdp(OmapUart(), radio=radio)
+        radio.monitor = True
+        self.assertIsNone(radio.monitored_station)
+        micom.panel_source('radio', True)
+        micom.panel_source('radio', False)
+        station = radio.monitored_station
+        first = radio.audio_block(station, 0.0)
+        self.assertEqual(len(first), 3840)
+        self.assertTrue(any(first))
+        self.assertIsNone(radio.audio_block(station, 0.01))
+        self.assertEqual(radio.audio_block(station, 0.03), first)
+        radio.tune(1)
+        self.assertIsNone(radio.audio_block(radio.monitored_station, 0.05))
+        radio.tune(1, seek=True)
+        self.assertNotEqual(radio.audio_block(radio.monitored_station, 0.06), first)
+        micom.panel_source('dmb', True)
+        micom.panel_source('dmb', False)
+        self.assertIsNone(radio.audio_block(radio.monitored_station, 0.10))
+
     def test_gps1_vehicle_pulses_raise_gpio2_irq_and_preserve_reverse_input(self):
         sensors = VehiclePulseInput(3600)
         board = boot_devices(DebugUart(), timer_irq=True, vehicle_sensors=sensors)

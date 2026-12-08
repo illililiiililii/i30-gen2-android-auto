@@ -8,6 +8,8 @@
 
 **VERIFIED · WinCE.** `Faile BEEP`은 순정 `uComH_New.exe`에서 버튼음 허용 비트가 꺼진 경우였다. 순정 MICOM V850의 `0x597a6 → 0x5913c`는 `D0 49` 요청을 받고, `0x59d66`은 13바이트 `D0 59` 오디오 상태를 구성한다. WinCE `0x16824`가 세 번째 인자의 비트 1을 읽는다. 가상 MICOM이 이 상태를 회신하자 순정 앱의 `setBeepEnable -ON`과 안전 안내 버튼의 `D0 E1 01` 요청 1회를 확인했다. PCM 또는 실제 MICOM 효과음은 이 시험에서 얻지 않았다. 스피커 대신 게스트 UART와 MICOM 요청 횟수를 기록했다.
 
+**VERIFIED · 원본 V850 코드.** `D0 E1`은 순정 WinCE의 WaveOut/PCM으로 돌아오지 않는다. MICOM `0x310f6 → 0x5ab9a/0x5abb2`가 비프를 예약하고, `0x561b2`와 `0x56296`가 별도 오디오 DSP의 I2C 주소 인자 `0x38`로 처리한다. 예약된 소리 종류에 따라 설정 `0d 03 81 00 00 02/03`을 쓰고 트리거 `0d 11 03 08 00`을 보낸다. 호출부의 숫자 상수는 예약 함수에서 사용하지 않으므로 파형·길이 근거가 되지 않는다. 가상 비프 발생기와 순정 경고음 검증은 후속이다.
+
 ## 디스크와 복구
 
 D: 여유 공간을 8.47에서 10.82 GiB로 확보했다. 이전 VID1 시험 스테이징의 지도 조각 세 개가 순정 원본 및 최종 후보와 SHA-256까지 일치해 해당 복제본 2,527,564,100바이트를 정리했다. 보관된 복구 저널로 MBR과 BPB를 모두 확인했다. DiskA는 시작 LBA 1을 유지했고, 524,287 → 524,286 → 524,285섹터로 두 차례 각 512바이트 줄었다. 재포맷을 재실행하지 않고 이 결과를 감사할 수 있다. 일반 OEM APP 적용에서 파티션 길이가 유지된 기존 기록과 구분한다. [기존 WinCE 셸 경로와 일반 적용](GD13MY_TFAT16_SERVICE_FOLLOWUP.md)
@@ -65,7 +67,7 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 & $py tools/verify_gd13my_dmb_tuner.py $extractedDmbDriver
 ```
 
-**VERIFIED · 장치 단위 시험.** `--virtual-radio`는 순정 `LibRadio.dll`의 `49` 요청에 V850 형식의 `59` 상태를 보낸다. 뷰어에서 FM1, FM2, AM을 선택하고 시험 방송국을 탐색할 수 있으며, 주파수는 대역별로 유지된다. 신호 강도는 시험 프로필이며 RF 및 라디오 PCM은 미구현이다.
+**VERIFIED · 장치 단위 시험.** `--virtual-radio`는 순정 `LibRadio.dll`의 `49` 요청에 V850 형식의 `59` 상태를 보낸다. 뷰어에서 FM1, FM2, AM을 선택하고 시험 방송국을 탐색할 수 있으며, 주파수는 대역별로 유지된다. 선택형 `시험 방송 오디오`는 맞춘 가상 방송국의 구분용 PCM을 호스트 오디오 믹서로 보낸다. 미디어나 DMB를 선택하면 라디오 스트림을 지우고, 실제 게스트 미디어가 도착하면 시험 방송을 양보하며, 안내가 들어오면 시험 방송을 감쇠한다. 이 PCM은 외부 튜너를 대신하는 시험 신호다. 실제 RF·순정 SAF7730 방송 수신은 미구현이다.
 
 **VERIFIED · Windows 로컬 어댑터.** `--virtual-bluetooth`는 COM4 가상 상태와 Windows Classic Bluetooth 라디오 상태를 각각 표시한다. 호스트에서 연결 허용 상태의 라디오 한 개를 확인했다. Windows의 시스템 A2DP 수신 API는 별도 승인된 연결이 필요하다. 순정 COM4와의 오디오·제어 브리지와 순정 폰 메뉴 활성화는 검증 대기다. [로컬 라디오 API](https://learn.microsoft.com/en-us/windows/win32/api/bluetoothapis/nf-bluetoothapis-bluetoothfindfirstradio) · [시스템 A2DP 수신 API](https://learn.microsoft.com/en-us/uwp/api/windows.media.audio.audioplaybackconnection)
 

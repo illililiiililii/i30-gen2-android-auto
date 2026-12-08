@@ -30,6 +30,8 @@ MAX_PCM_BYTES = 4 * 1024 * 1024
 QUEUE_BYTES = MUSIC.block_bytes(2000)
 GUIDANCE_DEVICE = 1
 GUIDANCE_DUCK = 0.25
+VIRTUAL_RADIO_DEVICE = 2
+VIRTUAL_RADIO_HANDLE = -1
 
 
 @dataclass
@@ -203,6 +205,17 @@ class GuestAudioOutput:
             self.stats['dma_guidance_bytes' if handle else 'dma_media_bytes'] += len(data)
         self.push(handle, data)
 
+    def change_virtual_radio(self, active):
+        with self.lock:
+            self.streams.pop(VIRTUAL_RADIO_HANDLE, None)
+            if active:
+                self.streams[VIRTUAL_RADIO_HANDLE] = Stream(
+                    VIRTUAL_RADIO_DEVICE, MUSIC, 16, PcmConverter(MUSIC, MUSIC)
+                )
+
+    def push_virtual_radio(self, data):
+        self.push(VIRTUAL_RADIO_HANDLE, data)
+
     def has_stream(self, handle):
         with self.lock:
             return handle in self.streams and not self.streams[handle].ended
@@ -245,8 +258,11 @@ class GuestAudioOutput:
             if len(pcm) % frame_bytes:
                 self.stats['malformed_buffers'] += 1
                 return
-            self.stats['guest_buffers'] += 1
-            self.stats['guest_bytes'] += len(pcm)
+            if handle == VIRTUAL_RADIO_HANDLE:
+                self.stats['virtual_radio_bytes'] += len(pcm)
+            else:
+                self.stats['guest_buffers'] += 1
+                self.stats['guest_bytes'] += len(pcm)
             # Keep the earliest audio when an oversized buffer arrives.
             room = QUEUE_BYTES - len(stream.queue)
             source_frames = min(len(pcm) // frame_bytes, room * stream.format.rate // (MUSIC.rate * MUSIC.frame_bytes))
@@ -265,17 +281,26 @@ class GuestAudioOutput:
         available = 0
         finished = []
         media_active = False
+        radio_output = False
         with self.lock:
             guide_active = bool(local_gain) and any(
                 stream.device == GUIDANCE_DEVICE and not stream.paused and any(stream.queue[:size])
                 for stream in self.streams.values())
+            native_media = VIRTUAL_RADIO_HANDLE in self.streams and local_gain and any(
+                handle != VIRTUAL_RADIO_HANDLE and stream.device != GUIDANCE_DEVICE and
+                not stream.paused and any(stream.queue[:size]) for handle, stream in self.streams.items()
+            )
             for handle, stream in self.streams.items():
                 if stream.queue and not stream.paused:
                     chunk = bytes(stream.queue[:size])
                     del stream.queue[:size]
+                    if handle == VIRTUAL_RADIO_HANDLE and native_media:
+                        continue
                     available = max(available, len(chunk))
                     if local_gain:
-                        if not media_active and stream.device != GUIDANCE_DEVICE and any(chunk):
+                        if handle == VIRTUAL_RADIO_HANDLE:
+                            radio_output = any(chunk)
+                        elif not media_active and stream.device != GUIDANCE_DEVICE and any(chunk):
                             media_active = True
                         device = self.device_volume.get(stream.device, 0xffffffff)
                         gain = local_gain * GUIDANCE_DUCK if guide_active and stream.device != GUIDANCE_DEVICE else local_gain
@@ -297,6 +322,8 @@ class GuestAudioOutput:
                 self.stats['guidance_blocks'] += 1
             if media_active:
                 self.stats['media_blocks'] += 1
+            if radio_output:
+                self.stats['virtual_radio_blocks'] += 1
             if guide_active and media_active:
                 self.stats['guidance_and_media_blocks'] += 1
         return pcm_bytes(max(-32768, min(32767, value)) for value in block)

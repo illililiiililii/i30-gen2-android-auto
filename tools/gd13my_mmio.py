@@ -198,6 +198,8 @@ class MicomCdp:
         if name == 'phone':
             payloads = (bytes((0xe0, 2, 0x1b, self.DISPLAY_REQUESTS[name])),)
         else:
+            if self.radio is not None:
+                self.radio.selected = name == 'radio'
             source = self.radio.band if name == 'radio' and self.radio is not None else self.AV_SOURCES[name]
             payloads = (bytes((0xe0, 2, 0x14, source)),
                         bytes((0xe0, 2, 0x1b, self.DISPLAY_REQUESTS['av'])))
