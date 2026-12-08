@@ -1,0 +1,92 @@
+"""Summarize the bounded WinCE AA diagnostics log without touching the device."""
+
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import re
+
+LOG_LIMIT = 128 * 1024
+ROW = re.compile(rb'([0-9]{1,10}) ([a-z0-9_]+) ([0-9]{1,10}) ([0-9]{1,10})')
+MODES = dict(zip(map(ord, 'SNDX'), ('GDI/software', 'NEON/software', 'DirectDraw/software', 'VID1/DSP')))
+FALLBACK = {1: 'unsupported stream', 2: 'history limit', 3: 'input limit',
+            4: 'missing random access', 5: 'initialization failed', 6: 'decode failed',
+            7: 'state allocation failed', 8: 'return not confirmed', 9: 'presentation failed'}
+DETAIL = {'vid_init_try_ok', 'vid_decode_try_ok', 'vid_fail_sw_pictures', 'vid_return_ok_unknown',
+          'ddraw_submit_ok', 'ddraw_unavailable', 'presentation_samples_ms', 'presentation_max_ms'}
+BASE = {'decode_calls_ms', 'display_dropped_suppressed', 'system_busy_ms_ram_free', 'ram_total_va_free'}
+
+
+def summarize(data):
+    if len(data) > LOG_LIMIT:
+        raise ValueError('Not a bounded GD13MY field log')
+    windows = []
+    requested = []
+    cleanups = []
+    fallback = Counter()
+    sample = {}
+    for line in data.splitlines():
+        row = ROW.fullmatch(line)
+        if row is None:
+            continue
+        tick, event, a, b = row.groups()
+        event, a, b = event.decode('ascii'), int(a), int(b)
+        if event == 'video_mode':
+            requested.append(MODES.get(a, 'UNKNOWN'))
+        elif event == 'projection_cleanup':
+            cleanups.append({'presented_frames': a, 'last_focus': b})
+        elif event == 'dsp_fallback':
+            fallback[FALLBACK.get(a, f'unknown reason {a}')] += 1
+        if event == 'perf_ms_frames':
+            if BASE <= sample.keys():
+                windows.append(sample)
+            sample = {'tick': tick, 'elapsed_ms': a, 'presented_frames': b}
+        elif sample.get('tick') == tick and event in BASE | DETAIL:
+            sample[event] = (a, b)
+    if BASE <= sample.keys():
+        windows.append(sample)
+    elapsed = sum(row['elapsed_ms'] for row in windows)
+    frames = sum(row['presented_frames'] for row in windows)
+    detail = [row for row in windows if DETAIL <= row.keys()]
+    results = {
+        'requested_modes': requested or 'UNKNOWN',
+        'rendered_fps': round(frames * 1000 / elapsed, 3) if elapsed else 'UNKNOWN',
+        'measured_seconds': elapsed / 1000,
+        'fallback_events': dict(fallback),
+        'last_observed_session_cleanup': cleanups[-1] if cleanups else 'UNKNOWN',
+        'system_ram_free_bytes': windows[-1]['system_busy_ms_ram_free'][1] if windows else 'UNKNOWN',
+        'system_cpu_busy_percent': 'UNKNOWN',
+        'accelerated_counts_and_local_delay': 'UNKNOWN',
+        'dma_fence_and_physical_lcd_scanout': 'UNKNOWN',
+    }
+    cpu = [(row['elapsed_ms'], row['system_busy_ms_ram_free'][0]) for row in windows
+           if row['elapsed_ms'] and row['system_busy_ms_ram_free'][0] <= row['elapsed_ms']]
+    if cpu:
+        results['system_cpu_busy_percent'] = round(100 * sum(busy for _, busy in cpu) /
+                                                    sum(period for period, _ in cpu), 2)
+    if detail:
+        sums = {event: [sum(row[event][i] for row in detail) for i in (0, 1)] for event in DETAIL}
+        dec_ms = sum(row['elapsed_ms'] for row in detail)
+        local_samples, local_ms = sums['presentation_samples_ms']
+        results['accelerated_counts_and_local_delay'] = {
+            **{key: sums[key] for key in ('vid_init_try_ok', 'vid_decode_try_ok',
+                                         'vid_fail_sw_pictures', 'vid_return_ok_unknown', 'ddraw_submit_ok')},
+            'ddraw_unavailable_events': sums['ddraw_unavailable'][0],
+            'vid1_completed_per_second': round(sums['vid_decode_try_ok'][1] * 1000 / dec_ms, 3) if dec_ms else 'UNKNOWN',
+            'local_present_mean_ms': round(local_ms / local_samples, 3) if local_samples else 'UNKNOWN',
+            'local_present_max_ms': max(row['presentation_max_ms'][0] for row in detail) if local_samples else 'UNKNOWN',
+            'detail_windows': len(detail),
+        }
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('log', type=Path)
+    args = parser.parse_args()
+    with args.log.open('rb') as source:
+        print(json.dumps(summarize(source.read(LOG_LIMIT + 1)), indent=2))
+
+
+if __name__ == '__main__':
+    main()

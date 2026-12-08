@@ -82,14 +82,28 @@ int exercise(void)
     clock_ms = 5000;
     diag.dropped = 1;
     diag.suppressed = 2;
+#ifdef I30_FIELD_ACCEL_DETAIL
+    const unsigned sample_lines = 13;
+    I30_FIELD_COUNT(&diag, vid_requests, 4);
+    I30_FIELD_COUNT(&diag, vid_completed, 3);
+    I30_FIELD_COUNT(&diag, vid_failed, 1);
+    I30_FIELD_COUNT(&diag, dd_presented, 2);
+    I30_FIELD_COUNT(&diag, frame_latency_ms, 99);
+#else
+    const unsigned sample_lines = 5;
+#endif
     position = diag.bytes = LOG_LIMIT - 64;
     i30_field_sample(&diag, 60, 0);
-    if (rotations != 2 || lines_since_rotation != 5 || writes != 2 || lines != 6 ||
+    if (rotations != 2 || lines_since_rotation != sample_lines || writes != 2 || lines != sample_lines + 1 ||
         diag.pictures != 60 || diag.decode_calls || diag.dropped || diag.suppressed)
         return 4;
+#ifdef I30_FIELD_ACCEL_DETAIL
+    if (diag.vid_requests || diag.vid_completed || diag.vid_failed || diag.dd_presented || diag.frame_latency_ms)
+        return 6;
+#endif
     short_write = 1;
     i30_field_event(&diag, "test_short_write", 0, 0);
     i30_field_event(&diag, "ignored", 0, 0);
     i30_field_close(&diag);
-    return diag.file || closes != 3 || lines != 7 ? 5 : 0;
+    return diag.file || closes != 3 || lines != sample_lines + 2 ? 5 : 0;
 }

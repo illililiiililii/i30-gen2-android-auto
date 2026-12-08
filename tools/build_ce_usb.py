@@ -245,7 +245,9 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           local_mtls_test=False, custom_peer_validation=None, custom_key_type='all', aa_diagnostics=False,
           night_sensor=False, audio_playback=False, audio_capture=False, neon_bgra=False,
           h264_neon_chroma=False, directdraw_output=False, video_decoder='h264bsd', neon_uyvy=False,
-          neon_bgra_opt_in=False, runtime_acceleration=False):
+          neon_bgra_opt_in=False, runtime_acceleration=False, field_accel_detail=False):
+    if field_accel_detail and not runtime_acceleration:
+        raise ValueError('Field acceleration counters require the selectable native video build')
     if runtime_acceleration and (neon_bgra or h264_neon_chroma):
         raise ValueError('Runtime acceleration cannot use an always-on NEON bench implementation')
     dsp_video = video_decoder == 'dsp' or runtime_acceleration
@@ -370,6 +372,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                                   source / 'ce_aa_projection.c', decoder))
                     if not virtual_lcd_bench:
                         units.extend(('-DI30_FIELD_DIAGNOSTICS', source / 'ce_aa_field_diag.c'))
+                    if field_accel_detail:
+                        units.append('-DI30_FIELD_ACCEL_DETAIL')
                     if directdraw_output:
                         units.extend(('-DI30_CE_DDRAW_OUTPUT', '-DI30_VIDEO_UYVY_STAGING'))
                     if dsp_video:
@@ -556,6 +560,8 @@ def main():
                         help='Advertise a WaveIn microphone that opens on a projected voice request')
     parser.add_argument('--runtime-acceleration', action='store_true',
                         help='Build the stock settings selector and all optional video paths with software as the safe default')
+    parser.add_argument('--field-accel-detail', action='store_true',
+                        help='Build a separate diagnostic image with bounded acceleration counters')
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
     if args.video_decoder == 'dsp' and (args.virtual_lcd_bench or not args.h264_source):
@@ -589,6 +595,8 @@ def main():
     if args.runtime_acceleration and (not args.h264_source or args.virtual_lcd_bench or
                                       args.neon_bgra or args.h264_neon_chroma):
         parser.error('--runtime-acceleration requires native h264bsd and runtime-gated NEON')
+    if args.field_accel_detail and not args.runtime_acceleration:
+        parser.error('--field-accel-detail requires --runtime-acceleration')
     try:
         manufacturer_bytes = args.aoa_manufacturer.encode('ascii')
     except UnicodeEncodeError:
@@ -611,6 +619,8 @@ def main():
         if args.custom_peer_validation == 'registered-key':
             suffix = f'{suffix}-{args.custom_key_type}'
         output = output.with_name(suffix)
+    if args.field_accel_detail:
+        output = output.with_name(f'{output.name}-field-diagnostic')
     report = build(args.compiler.resolve(strict=True), output,
                    args.bearssl_source.resolve(strict=True) if args.bearssl_source else None,
                    args.h264_source.resolve(strict=True) if args.h264_source else None, args.virtual_lcd_bench,
@@ -629,7 +639,8 @@ def main():
                    audio_capture=args.audio_capture, neon_bgra=args.neon_bgra,
                    h264_neon_chroma=args.h264_neon_chroma, directdraw_output=args.directdraw_output,
                    video_decoder=args.video_decoder, neon_uyvy=args.neon_uyvy,
-                   neon_bgra_opt_in=args.neon_bgra_opt_in, runtime_acceleration=args.runtime_acceleration)
+                   neon_bgra_opt_in=args.neon_bgra_opt_in, runtime_acceleration=args.runtime_acceleration,
+                   field_accel_detail=args.field_accel_detail)
     print(json.dumps(report, indent=2))
 
 

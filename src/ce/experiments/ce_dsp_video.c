@@ -317,7 +317,14 @@ static int reserve_history(I30DspVideo *video, unsigned required)
 static int fallback(I30DspVideo *video, void *context, I30DspSoftwareDecode software,
                     uint8_t *bytes, unsigned size, enum I30DspFallback reason)
 {
+#ifdef I30_FIELD_ACCEL_DETAIL
+    const int owned = video->claim || video->device || video->quarantined;
+#endif
     stop(video);
+#ifdef I30_FIELD_ACCEL_DETAIL
+    I30_FIELD_COUNT(video->diag, vid_return_ok, owned && !video->quarantined);
+    I30_FIELD_COUNT(video->diag, vid_return_unconfirmed, owned && video->quarantined);
+#endif
 #ifdef I30_FIELD_DIAGNOSTICS
     i30_field_event(video->diag, "dsp_fallback", reason, video->quarantined);
 #else
@@ -354,7 +361,14 @@ void i30_dsp_video_close(I30DspVideo *video)
 {
     if (!video)
         return;
+#ifdef I30_FIELD_ACCEL_DETAIL
+    const int owned = !video->software_only && (video->claim || video->device || video->quarantined);
+#endif
     stop(video);
+#ifdef I30_FIELD_ACCEL_DETAIL
+    I30_FIELD_COUNT(video->diag, vid_return_ok, owned && !video->quarantined);
+    I30_FIELD_COUNT(video->diag, vid_return_unconfirmed, owned && video->quarantined);
+#endif
 #ifdef I30_FIELD_DIAGNOSTICS
     if (video->quarantined && !video->software_only)
         i30_field_event(video->diag, "dsp_fallback", I30_DSP_CLOSE_QUARANTINED, 1);
@@ -395,8 +409,10 @@ int i30_dsp_video_push(I30DspVideo *video, uint8_t *bytes, unsigned size, void *
     if (!video->active) {
         if (!can_restart)
             return fallback(video, context, software, bytes, size, I30_DSP_NO_RANDOM_ACCESS);
+        I30_FIELD_COUNT(video->diag, vid_init_attempts, 1);
         if (!start(video))
             return fallback(video, context, software, bytes, size, I30_DSP_START_FAILED);
+        I30_FIELD_COUNT(video->diag, vid_init_ok, 1);
     }
 
     uint8_t *input = (uint8_t *)(uintptr_t)video->input.va;
@@ -418,6 +434,7 @@ int i30_dsp_video_push(I30DspVideo *video, uint8_t *bytes, unsigned size, void *
 #ifdef I30_FIELD_DIAGNOSTICS
     uint32_t started = video->diag ? i30_field_decode_start(video->diag) : 0;
 #endif
+    I30_FIELD_COUNT(video->diag, vid_requests, 1);
     int completed = ioctl_call(video, VID_DECODE, request, sizeof(*request), &status);
 #ifdef I30_FIELD_DIAGNOSTICS
     if (video->diag)
@@ -425,12 +442,14 @@ int i30_dsp_video_push(I30DspVideo *video, uint8_t *bytes, unsigned size, void *
 #endif
     if (!completed ||
         status || (request->status != 0U && request->status != 0x65U)) {
+        I30_FIELD_COUNT(video->diag, vid_failed, 1);
         video->quarantined = 1;
 #ifdef I30_FIELD_DIAGNOSTICS
         i30_field_event(video->diag, "dsp_decode_status", status, request->status);
 #endif
         return fallback(video, context, software, bytes, size, I30_DSP_DECODE_FAILED);
     }
+    I30_FIELD_COUNT(video->diag, vid_completed, 1);
     /* A successful decode can still fail in the presenter, for example
      * allocating its packed-to-planar fallback. Replay up to this packet and
      * let the software path try it once. A hidden surface returns zero. */

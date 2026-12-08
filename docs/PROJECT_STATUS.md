@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+`6aee528`의 APP은 동결됐다. DiskA 적용 최대 167,013,888바이트를 .061 WinCE에서 계측하고 공간 부족 오류 112와 마커 잔류를 확인했다. 읽기 전용 WinCE 진단과 별도 가속 계측 빌드를 준비했다. 실제 독립 복구 및 배포 TLS 자격 미확보로 설치는 **HOLD**다. [실기 사전 검사와 계측](testing/GD13MY_FIELD_INSTALL_PREFLIGHT.md)
+
 `3072108`에서 엄격 TLS를 유지한 삼성폰 재연결과 AA 종료 뒤 수동 재실행을 확인했다. Windows 런처를 추가하고 800×480 UI를 정리했다. 최신 APP에서는 VID1 packed UYVY가 지원되는 DirectDraw 공급자로 전달된다. 12프레임 가상폰에서 LCD·PCM·카메라·재실행·자원 반환을 확인했다. 실기 설치는 **HOLD**다. [증거 수준과 배포 매체](testing/GD13MY_PRODUCT_AND_LAUNCHER.md)
 
 최종 APP 125개를 새로운 OEM 준비 단계부터 적용했다. 공식 119개와 개조 파일 제거 6개를 일반 복원에서 확인했고 두 구성 모두 USB 없이 PC WinCE 순정 메뉴를 표시했다. [최종 OEM 설치와 복원](testing/GD13MY_PRODUCT_AND_LAUNCHER.md#최종-app의-oem-설치)

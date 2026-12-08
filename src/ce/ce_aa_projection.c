@@ -3,8 +3,8 @@
 
 #include "ce_aa_video.h"
 #include "ce_aa_native_win.h"
-#ifdef I30_FIELD_DIAGNOSTICS
 #include "ce_aa_field_diag.h"
+#ifdef I30_FIELD_DIAGNOSTICS
 #define FIELD_EVENT(video, name, a, b) i30_field_event((video)->diag, name, a, b)
 #else
 #define FIELD_EVENT(video, name, a, b) ((void)0)
@@ -384,6 +384,7 @@ static int present_ddraw(void *context, const I30VideoGeometry *geometry, const 
          * when there is no DLL for the projection window to load. */
         uint32_t attributes = GetFileAttributesW(I30_DDRAW_PROVIDER_PATH);
         if (attributes == UINT32_MAX || (attributes & 0x10U)) {
+            I30_FIELD_COUNT(video->diag, dd_unavailable, 1);
             video->ddraw_disabled = 1;
             return 0;
         }
@@ -407,7 +408,10 @@ static int present_ddraw(void *context, const I30VideoGeometry *geometry, const 
     __builtin_memcpy(video->ddraw_frame, geometry, sizeof(*geometry));
     __builtin_memcpy(video->ddraw_frame + sizeof(*geometry), pixels, size);
     const I30DdrawCopy copy = {tag, packet_size, video->ddraw_frame};
+    I30_FIELD_COUNT(video->diag, dd_attempts, 1);
     const int result = SendMessageW(window, I30_DDRAW_COPY_MESSAGE, 0, (int32_t)(uintptr_t)&copy);
+    I30_FIELD_COUNT(video->diag, dd_presented, result == 1);
+    I30_FIELD_COUNT(video->diag, dd_unavailable, result == -1);
     if (result != 1)
         yield_ddraw(video);
     video->ddraw_attempted = result == 1;
@@ -1011,7 +1015,19 @@ static int paint_packet(const I30SecureChannel *wire, Projection *video, unsigne
     const I30VideoTarget target = {video->window, begin_paint, end_paint};
 #endif
     int can_paint = video->granted_focus != NATIVE && i30_projection_surface() == video->window;
+#ifdef I30_FIELD_ACCEL_DETAIL
+    const uint32_t frame_started = i30_field_decode_start(video->diag);
+#endif
     int rendered = i30_video_push(video->decoder, can_paint ? &target : 0, message + prefix, length - prefix);
+#ifdef I30_FIELD_ACCEL_DETAIL
+    if (rendered > 0 && video->diag && video->diag->file) {
+        uint32_t elapsed = GetTickCount() - frame_started;
+        I30_FIELD_COUNT(video->diag, frame_latency_samples, 1);
+        I30_FIELD_COUNT(video->diag, frame_latency_ms, elapsed);
+        if (elapsed > video->diag->frame_latency_max)
+            video->diag->frame_latency_max = elapsed;
+    }
+#endif
     if (rendered < 0) {
         FIELD_EVENT(video, "video_packet_error", code, length - prefix);
         return 0;

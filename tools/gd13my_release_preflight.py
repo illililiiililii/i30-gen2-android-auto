@@ -1,0 +1,101 @@
+"""Check the deployed APP trust prerequisites without copying credentials or starting recovery."""
+
+import argparse
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+
+from build_gd13my_app_archive import ARCHIVE_NAMES
+from build_gd13my_diska import app_files
+
+NAVI = '/application/navi/'
+FROZEN_HEADER = 'efa20d46c92f55880da05b2cc5a663c16762376e4c512947cfd893f42216a826'
+FROZEN_VOLUME = '439fc51da7d0674953f952cbbbb5cf3031cbc5163fe7095f0b0f306864daae77'
+
+
+def check(archive, at):
+    payloads = [(archive / name).read_bytes() for name in ARCHIVE_NAMES]
+    hashes = [sha256(data).hexdigest() for data in payloads]
+    entries = list(app_files(*payloads))
+    members = {name.casefold(): data for name, data in entries}
+    failures = []
+    certificate_dates = {}
+    if hashes != [FROZEN_HEADER, FROZEN_VOLUME]:
+        failures.append('APP archive differs from the capacity-qualified 6aee528 baseline')
+    if len(entries) != len(members):
+        failures.append('APP archive has path collisions')
+
+    def credential(stem):
+        for extension in ('der', 'pem'):
+            data = members.get(NAVI + 'i30-aare-' + stem + '.' + extension)
+            if data is not None:
+                return extension, data
+        return None, None
+
+    certificates = {}
+    for stem in ('ca', 'client'):
+        ext, data = credential(stem)
+        if not data:
+            failures.append(f'{stem} certificate missing from APP')
+            continue
+        try:
+            cert = (x509.load_der_x509_certificate(data) if ext == 'der' else
+                    x509.load_pem_x509_certificates(data)[0])
+            certificates[stem] = cert
+            certificate_dates[stem] = {'not_before': cert.not_valid_before_utc.isoformat(),
+                                       'not_after': cert.not_valid_after_utc.isoformat()}
+            if not cert.not_valid_before_utc <= at <= cert.not_valid_after_utc:
+                failures.append(f'{stem} certificate has no validity at the supplied UTC time')
+        except ValueError:
+            failures.append(f'{stem} certificate cannot be decoded by this checker')
+
+    pin = members.get(NAVI + 'i30-aare-peer-sha256.txt', b'')
+    if not re.fullmatch(rb'[0-9a-fA-F]{64}', pin.strip()) or len(pin) > 67:
+        failures.append('approved peer SHA-256 pin missing or malformed in APP')
+    ext, key = credential('client-key')
+    if not key:
+        failures.append('client key missing from APP')
+    elif 'client' in certificates:
+        try:
+            key_value = (serialization.load_der_private_key(key, password=None) if ext == 'der' else
+                         serialization.load_pem_private_key(key, password=None))
+            pub = certificates['client'].public_key()
+            context = (serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+            if key_value.public_key().public_bytes(*context) != pub.public_bytes(*context):
+                failures.append('APP client certificate and key do not pair')
+        except (ValueError, TypeError):
+            failures.append('APP client key cannot be verified by this checker')
+    for entry in ('/i30auto.opt', '/i30boot.opt', '/i30-aa-usb-pending.opt', NAVI + 'i30-emu-utc.bin'):
+        if entry in members:
+            failures.append(f'unexpected deployable startup or host clock setting: {entry}')
+    return {
+        'archive': dict(zip(ARCHIVE_NAMES, hashes)),
+        'app_count': len(members),
+        'certificates': certificate_dates,
+        'failures': failures,
+        'physical_installation': 'HOLD',
+        'physical_rtc_and_peer_enrolment': 'UNKNOWN',
+        'approved_independent_recovery_on_target': 'UNKNOWN',
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('archive', type=Path)
+    parser.add_argument('--at', type=datetime.fromisoformat, help='UTC ISO timestamp, defaults to current UTC')
+    args = parser.parse_args()
+    at = args.at or datetime.now(timezone.utc)
+    if at.utcoffset() is None:
+        parser.error('--at must include a UTC offset')
+    result = check(args.archive, at)
+    print(json.dumps(result, indent=2))
+    return 2 if result['failures'] else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -126,18 +126,39 @@ void i30_field_sample(I30FieldDiag *diag, uint32_t pictures, int final)
     CeMemoryStatus memory = { .length = sizeof(memory) };
     GlobalMemoryStatus(&memory);
     /* Keep the sample together when the bounded log rolls over. */
+#ifdef I30_FIELD_ACCEL_DETAIL
+    char records[13 * EVENT_LINE_CAPACITY];
+#else
     char records[5 * EVENT_LINE_CAPACITY];
+#endif
     char *end = append_event(records, now, "perf_ms_frames", elapsed, pictures - diag->pictures);
     end = append_event(end, now, "decode_calls_ms", diag->decode_calls, diag->decode_ms);
     end = append_event(end, now, "display_dropped_suppressed", diag->dropped, diag->suppressed);
     end = append_event(end, now, "system_busy_ms_ram_free", busy, memory.avail_phys);
     end = append_event(end, now, "ram_total_va_free", memory.total_phys, memory.avail_virtual);
+#ifdef I30_FIELD_ACCEL_DETAIL
+    end = append_event(end, now, "vid_init_try_ok", diag->vid_init_attempts, diag->vid_init_ok);
+    end = append_event(end, now, "vid_decode_try_ok", diag->vid_requests, diag->vid_completed);
+    end = append_event(end, now, "vid_fail_sw_pictures", diag->vid_failed, diag->software_pictures);
+    end = append_event(end, now, "vid_return_ok_unknown", diag->vid_return_ok, diag->vid_return_unconfirmed);
+    end = append_event(end, now, "ddraw_submit_ok", diag->dd_attempts, diag->dd_presented);
+    end = append_event(end, now, "ddraw_unavailable", diag->dd_unavailable, 0);
+    end = append_event(end, now, "presentation_samples_ms", diag->frame_latency_samples, diag->frame_latency_ms);
+    end = append_event(end, now, "presentation_max_ms", diag->frame_latency_max, 0);
+#endif
     write_records(diag, records, (uint32_t)(end - records));
     diag->sample_tick = now;
     diag->idle_ms = idle;
     diag->pictures = pictures;
     diag->decode_calls = diag->decode_ms = 0;
     diag->dropped = diag->suppressed = 0;
+#ifdef I30_FIELD_ACCEL_DETAIL
+    diag->vid_init_attempts = diag->vid_init_ok = 0;
+    diag->vid_requests = diag->vid_completed = diag->vid_failed = 0;
+    diag->vid_return_ok = diag->vid_return_unconfirmed = diag->software_pictures = 0;
+    diag->dd_attempts = diag->dd_presented = diag->dd_unavailable = 0;
+    diag->frame_latency_samples = diag->frame_latency_ms = diag->frame_latency_max = 0;
+#endif
 }
 
 uint32_t i30_field_decode_start(const I30FieldDiag *diag)

@@ -9,9 +9,7 @@
 #endif
 
 #include "h264bsd_decoder.h"
-#ifdef I30_FIELD_DIAGNOSTICS
 #include "ce_aa_field_diag.h"
-#endif
 
 #ifdef I30_CE_DSP_VIDEO
 #include "experiments/ce_dsp_video.h"
@@ -397,6 +395,7 @@ static int decode_software(I30Video *video, const I30VideoTarget *target, uint8_
              h264bsdPicHeight(&video->decoder) > I30_VIDEO_HEIGHT / 16U))
             return I30_VIDEO_PUSH_ERROR(video);
         if (result == H264BSD_PIC_RDY) {
+            I30_FIELD_COUNT(video->diag, software_pictures, !replay);
             int frame = paint(video, target, replay);
             if (frame < 0)
                 return I30_VIDEO_PUSH_ERROR(video);

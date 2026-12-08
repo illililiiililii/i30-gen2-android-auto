@@ -22,14 +22,18 @@ class AudioPreemption(unittest.TestCase):
     def test_field_log_disable_quota_and_short_write(self):
         self.run_arm('ce_field_diag.c')
 
-    def run_arm(self, source):
+    @unittest.skipUnless(CC.is_file(), 'ARM GNU compiler required')
+    def test_extended_field_sample_stays_together_after_rotation(self):
+        self.run_arm('ce_field_diag.c', '-DI30_FIELD_ACCEL_DETAIL')
+
+    def run_arm(self, source, *defines):
         with TemporaryDirectory() as folder:
             elf = Path(folder) / 'audio.elf'
             binary = elf.with_suffix('.bin')
             subprocess.run([CC, '-mcpu=cortex-a8', '-marm', '-Os', '-ffunction-sections',
                             '-fdata-sections', '-fshort-wchar', '-nostartfiles',
                             '-Wl,--gc-sections,-e,exercise,-Ttext=0x10000',
-                            ROOT / 'tests' / source, '-o', elf], check=True)
+                            *defines, ROOT / 'tests' / source, '-o', elf], check=True)
             subprocess.run([CC.with_name('arm-none-eabi-objcopy.exe'), '-O', 'binary', elf, binary], check=True)
             entry, = struct.unpack_from('<I', elf.read_bytes(), 24)
             cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)

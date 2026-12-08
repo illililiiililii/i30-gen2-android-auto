@@ -17,6 +17,20 @@ PROBES = {
     'dsp': ('ce_dsp_sdk_probe.cpp', {'coredll.dll': {'FindFirstDevice', 'FindClose', 'GetLastError',
                                                    'OutputDebugStringW'}}),
 }
+FIELD_PREFLIGHT = ('ce_field_preflight.cpp', {'coredll.dll': {
+    'GetDiskFreeSpaceExW', 'FindFirstStore', 'FindFirstPartition', 'FindFirstDevice',
+    'GetFileAttributesW', 'GetVersionExW', 'GlobalMemoryStatus', 'ReadFile',
+    'OutputDebugStringW', 'MessageBoxW',
+}})
+FIELD_PREFLIGHT_IMPORTS = FIELD_PREFLIGHT[1]['coredll.dll'] | {
+    'CloseHandle', 'CreateFileW', 'DeleteCriticalSection', 'FindClose',
+    'FindClosePartition', 'FindCloseStore', 'FindNextPartition', 'FindNextStore',
+    'GetLastError', 'GetModuleHandleW', 'GetProcAddressW', 'GetSystemInfo', 'GetSystemTime',
+    'InterlockedExchange', 'IsProcessorFeaturePresent', 'OpenStore', 'RegCloseKey',
+    'RegOpenKeyExW', 'RegQueryValueExW', 'SetFilePointer', 'TerminateProcess',
+    '_XcptFilter', '__C_specific_handler', '__security_gen_cookie2', 'free',
+    'lstrcmpiW', 'memset', 'wsprintfW',
+}
 DSP_DISCOVERY_IMPORTS = PROBES['dsp'][1]['coredll.dll'] | {
     'DeleteCriticalSection', 'InterlockedExchange', 'TerminateProcess', '_XcptFilter',
     '__C_specific_handler', '__security_gen_cookie2', 'free', 'lstrcmpW', 'memset', 'wsprintfW',
@@ -46,7 +60,8 @@ def audit(exe, probe, evidence):
         raise ValueError('Unexpected delay-loaded module')
 
     modules = json.loads(evidence.read_text(encoding='utf-8'))['modules']
-    required = (OUTPUT_PROVIDER if provider else PROBES[probe])[1]
+    required = ({'ddraw-output': OUTPUT_PROVIDER, 'field-preflight': FIELD_PREFLIGHT,
+                 **PROBES}[probe])[1]
     loaded = {}
     for row in getattr(pe, 'DIRECTORY_ENTRY_IMPORT', []):
         dll = row.dll.decode('ascii').lower()
@@ -68,6 +83,10 @@ def audit(exe, probe, evidence):
         unexpected = set(loaded['coredll.dll']) - DSP_DISCOVERY_IMPORTS
         if unexpected:
             raise ValueError(f'DSP discovery probe has unexpected imports: {sorted(unexpected)}')
+    if probe == 'field-preflight':
+        unexpected = set(loaded['coredll.dll']) - FIELD_PREFLIGHT_IMPORTS
+        if unexpected:
+            raise ValueError(f'Unexpected field preflight imports: {sorted(unexpected)}')
     result = {'file': exe.name, 'sha256': hashlib.sha256(exe.read_bytes()).hexdigest(), 'machine': '0x01c2',
               'ce_subsystem': '6.0', 'entry_rva': hex(opt.AddressOfEntryPoint), 'imports': loaded}
     if provider:
@@ -93,6 +112,7 @@ def build(args):
     if not corelibc.is_file():
         corelibc = ce_lib / 'corelibc.lib'
     targets = (dict(dsp=PROBES['dsp']) if args.dsp_only else
+               {'field-preflight': FIELD_PREFLIGHT} if args.field_preflight else
                {'ddraw-output': OUTPUT_PROVIDER} if args.ddraw_output else PROBES)
     uses_ddraw = any('ddraw.dll' in required for _, required in targets.values())
     for header in ('windows.h', 'ddraw.h') if uses_ddraw else ('windows.h',):
@@ -145,8 +165,9 @@ def main():
     target = compile_mode.add_mutually_exclusive_group()
     target.add_argument('--ddraw-output', action='store_true', help='Build only the experimental provider DLL')
     target.add_argument('--dsp-only', action='store_true', help='Build only the read-only DSP admission probe')
+    target.add_argument('--field-preflight', action='store_true', help='Build the read-only GD13MY installation preflight')
     inspect_mode = modes.add_parser('inspect')
-    inspect_mode.add_argument('probe', choices=(*PROBES, 'ddraw-output'))
+    inspect_mode.add_argument('probe', choices=(*PROBES, 'ddraw-output', 'field-preflight'))
     inspect_mode.add_argument('exe', type=Path)
     args = parser.parse_args()
     try:
