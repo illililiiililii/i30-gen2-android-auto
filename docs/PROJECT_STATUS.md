@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+가상폰의 두 번째 USB 세션과 수동 재실행에서 영상과 비무음 PCM을 확인했다. DirectDraw는 후진 상태에서 USB를 분리·재연결한 뒤 영상과 McBSP PCM을 복원했다. PC 뷰어의 DMA 취소와 가상 MICOM 효과음 회귀를 확인했다. [AA 재연결과 오디오 안정화](testing/GD13MY_SECOND_SESSION_AUDIO.md)
+
 Windows 뷰어에서 MICOM이 순정 앱에 초기 음소거로 응답하던 결함을 수정했다. 순정 미디어와 PC 믹서 음소거, 내비와 미디어 볼륨, 실험 장치 상태를 구분한다. AV 우선 부팅 뒤 순정 지도 진입도 감지한다. [실제 조작과 기능별 현황](testing/GD13MY_VIEWER_USABILITY_REGRESSION.md)
 
 PC용 순정 DMB I2C1 검색, SPI3 DMA 모델과 순정 ARM TS 파서를 분리 검증했다. D3D11VA는 WinCE VID1과 순정 ARM DMB 영상 계약에서 확인했고, 호스트 LCD의 불투명 키 합성을 개선했다. 가상 라디오와 GNB 기동·GPS1 펄스를 뷰어에서 제어할 수 있다. [관측 범위](testing/GD13MY_AUTONOMOUS_STABILIZATION.md)

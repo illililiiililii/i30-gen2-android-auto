@@ -1,5 +1,7 @@
 # 다음 작업
 
+실폰이 연결된 환경에서 USB 재연결 뒤 PCM과 순정 안내의 동시 발생을 검증한다. 순정 외부 DSP의 실제 버튼음 파형은 확보 대기다. [가상폰과 PCM 시험 범위](testing/GD13MY_SECOND_SESSION_AUDIO.md)
+
 순정 외부 오디오 DSP에서 버튼음·경고음의 파형을 확보하고, 실제 스마트폰의 USB 음악과 순정 안내 동시 출력을 확인한다. 순정 Bluetooth 페어링, GPS 위치 fix, DMB 전체 WinCE 채널은 실험 상태다. [최신 회귀 증거](testing/GD13MY_VIEWER_USABILITY_REGRESSION.md)
 
 COM4 기동 뒤 순정 Bluetooth 앱의 완료 이벤트, DMB 튜너와 SPI 데이터 인계, GPS1의 실제 지도 fix를 조사한다. 후방 시험 영상과 가상 VID1의 LCD 출력이 확보됐으며 실폰과 실장치 상태 전환은 별도로 검증한다. [현재 증거](testing/GD13MY_AUTONOMOUS_STABILIZATION.md)

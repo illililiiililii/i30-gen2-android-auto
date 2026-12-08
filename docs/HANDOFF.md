@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+두 번째 USB 세션의 오디오 회귀 재현과 WAV는 `build/gd13my-autonomous-stability/second-aa-session/`에 보관했다. 가상폰 시험기의 후방 타이밍, 포트별 큐 초기화, 효과음 경계는 [AA 재연결과 오디오 안정화](testing/GD13MY_SECOND_SESSION_AUDIO.md)에 기록했다.
+
 MICOM 음소거와 AV 우선 진입 회귀는 `tools/gd13my_mmio.py`, `tools/gd13my_guest_audio.py`, `tools/view_gd13my.py`에서 재개한다. PC 전용 VID1 오버레이의 정리 경계와 실제 Windows 조작 기록도 함께 보관했다. [조작과 회귀 기록](testing/GD13MY_VIEWER_USABILITY_REGRESSION.md)
 
 가상 WinCE VID1의 호스트 디코드, 순정 후방 CCDC·DISPC, COM4 기동 및 반복 TFAT16 감사 결과는 `build/gd13my-autonomous-stability/`와 C: 로컬 시험 폴더에서 재개한다. [구간별 검증](testing/GD13MY_AUTONOMOUS_STABILIZATION.md)

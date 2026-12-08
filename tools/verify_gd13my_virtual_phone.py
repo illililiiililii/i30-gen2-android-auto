@@ -4,7 +4,7 @@ import argparse
 from fractions import Fraction
 from io import BytesIO
 import json
-from math import sin, tau
+from math import cos, hypot, sin, tau
 from pathlib import Path
 from queue import SimpleQueue
 import re
@@ -17,6 +17,7 @@ from hashlib import sha256
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic, process_time
+import wave
 
 import av
 from pyfatfs.PyFatFS import PyFatFS
@@ -39,7 +40,7 @@ from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessag
 
 sys.path.insert(0, str(kernel.ROOT / 'src'))
 from i30_receiver import schema
-from i30_receiver.audio import MUSIC, pcm_bytes
+from i30_receiver.audio import MUSIC, pcm_bytes, samples
 from i30_receiver.mock import test_identity
 from i30_receiver.protocol import INPUT, INPUT_CHANNEL, input_code
 from i30_receiver.tls import TlsRecords
@@ -434,7 +435,7 @@ class GearheadStartupPhone(StreamingPhone):
     OPEN, OPENED, SETUP, CONFIG = 7, 8, 0x8000, 0x8003
     SETUP_READY = bytes((8, 2, 16, 1, 26, 1, 0))
 
-    def __init__(self, context, frames, fps, startup, av_mode, audio_route=None, pcm_payload=None):
+    def __init__(self, context, frames, fps, startup, av_mode, audio_route=None, pcm_hz=None):
         super().__init__(context, frames, fps)
         self.startup, self.av_mode = startup, av_mode
         self.audio_route = audio_route
@@ -452,18 +453,27 @@ class GearheadStartupPhone(StreamingPhone):
         self.mic_status = None
         self.mic_closed = False
         self.mic_bytes = 0
-        self.pcm_payload = bytes(8 + MUSIC.block_bytes()) if pcm_payload is None else pcm_payload
-        self.pcm_burst = 24 if pcm_payload is not None else 1
+        self.pcm_hz = pcm_hz
+        self.pcm_payload = bytes(8 + MUSIC.block_bytes()) if pcm_hz is None else capture_tone(pcm_hz)
+        self.pcm_burst = 24 if pcm_hz is not None else 1
         self.pcm_session = None
         self.pcm_remaining = 0
         self.pcm_due = None
+        self.pcm_stopped = False
+        self.pcm_start_tick = None
 
     def start_playback(self, session):
         self.pcm_session = session
+        if self.pcm_hz is not None:
+            self.pcm_payload = capture_tone(self.pcm_hz + (50 if session == 37 else 0))
         self.pcm_remaining = self.pcm_burst
         self.send(0x8001, bytes((8, session, 16, 0)), channel=self.AUDIO)
         self.pcm_due = self.clock()
         self.pump_playback()
+
+    def awaiting_pcm(self):
+        return (self.pcm_hz is not None and self.pcm_start_tick is not None and not self.pcm_stopped and
+                self.clock() - self.pcm_start_tick < 20 * GUEST_TICKS_PER_SECOND)
 
     def pump_playback(self):
         if self.pcm_due is None or self.quiescing or self.clock() < self.pcm_due:
@@ -476,6 +486,8 @@ class GearheadStartupPhone(StreamingPhone):
             self.send(0x8002, channel=self.AUDIO)
             if self.pcm_session == 36:
                 self.start_playback(37)
+            else:
+                self.pcm_stopped = True
 
     def open_next(self):
         channel = next(self.opens, None)
@@ -602,9 +614,41 @@ class GearheadStartupPhone(StreamingPhone):
         super().video_ack()
         if self.acks == 1:
             if self.av_mode in ('playback', 'both'):
+                self.pcm_start_tick = self.clock()
                 self.start_playback(36)
             if self.av_mode in ('microphone', 'both'):
                 self.send(self.SETUP, b'\x08\x01', channel=self.MIC)
+
+
+def capture_tone(hz):
+    tone = (round(4000 * sin(tau * hz * frame / MUSIC.rate))
+            for frame in range(MUSIC.block_bytes() // MUSIC.frame_bytes))
+    return bytes(8) + pcm_bytes(sample for value in tone for sample in (value, value))
+
+
+def captured_tones(path, frequencies):
+    """Require the expected tone in actual host PCM for each USB peer."""
+    counts = dict.fromkeys(frequencies, 0)
+    if not path.is_file():
+        return counts
+    length = MUSIC.block_bytes() // MUSIC.frame_bytes
+    references = {hz: tuple((cos(tau * hz * i / MUSIC.rate), sin(tau * hz * i / MUSIC.rate))
+                            for i in range(length)) for hz in counts}
+    with wave.open(str(path), 'rb') as clip:
+        block = clip.readframes(length)
+        while len(block) == MUSIC.block_bytes():
+            channel = samples(block)[::2]
+            if any(channel):
+                rms = (sum(value * value for value in channel) / length) ** 0.5
+                for hz, basis in references.items():
+                    real, imag = 0.0, 0.0
+                    for value, (x, y) in zip(channel, basis):
+                        real += value * x
+                        imag += value * y
+                    if 2 * hypot(real, imag) / length >= max(16, rms):
+                        counts[hz] += 1
+            block = clip.readframes(length)
+    return counts
 
 
 PROJECTION_SAMPLE_POINTS = ((400, 240), (200, 120), (600, 360))
@@ -912,13 +956,15 @@ class NativeIntegrationRun(NativeMenuVideoRun):
 
     startup_error = None
 
-    def __init__(self, *args, cycles, camera, restore_map, reopen=False, soak_seconds=0, min_free_bytes=0, **kwargs):
+    def __init__(self, *args, cycles, camera, restore_map, reopen=False, soak_seconds=0, min_free_bytes=0,
+                 detach_in_reverse=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.cycles = cycles
         self.camera = camera
         self.restore_map = restore_map
         self.reopen = reopen
         self.manual_closed = self.manual_reopened = False
+        self.manual_reopen_av = None
         self.map_returned = False
         self.map_offset = None
         self.map_activity = []
@@ -956,6 +1002,10 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         self.camera_touch_suppressed = None
         self.camera_error = None
         self.camera_capture_start = 0
+        self.detach_in_reverse = detach_in_reverse
+        self.reverse_held_on_detach = False
+        self.reverse_reattach_tick = None
+        self.reverse_reattach_version = False
         self.red = self.green = None
         self.pending_contact = None
         self.phone_port.on_touch = self.log_touch
@@ -1109,8 +1159,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         old = self.phone_port
         if isinstance(old, GearheadStartupPhone):
             route = old.audio_route
-            tone = old.pcm_payload if old.pcm_burst > 1 else None
-            phone = GearheadStartupPhone(old.context, 12, old.fps, old.startup, old.av_mode, route, tone)
+            hz = None if old.pcm_hz is None else 400 + 100 * len(self.completed)
+            phone = GearheadStartupPhone(old.context, 12, old.fps, old.startup, old.av_mode, route, hz)
         else:
             phone = StreamingPhone(old.context, min(old.frames, 4), old.fps)
         phone.ui_config_experiment = old.ui_config_experiment
@@ -1181,7 +1231,10 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         elif self.stage == 'map-reopen-frame' and phone.tls.ready and phone.acks:
             pixels = self.projection_pixels()
             if pixels and all(r > 210 and g < 35 and b < 35 for r, g, b in pixels):
+                if isinstance(phone, GearheadStartupPhone) and phone.awaiting_pcm():
+                    return
                 self.manual_reopened = True
+                self.manual_reopen_av = gearhead_av_passed(phone)
                 self.stage = 'map-reopened'
                 self.log_milestone('manual-reopen-frame', acks=phone.acks)
                 self.capture_evidence('manual-reopened')
@@ -1216,7 +1269,21 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 return
             self.replace_phone(attach=True)
             self.restore_at = None
+            if self.reverse_held_on_detach:
+                self.reverse_reattach_tick = ticks
+                self.stage = 'reverse-reattach'
+                self.log_milestone('usb-reattach-in-reverse', frames=self.rear_camera.frames)
+            else:
+                self.stage = 'frame'
+            return
+        if self.stage == 'reverse-reattach':
+            if not phone.version and ticks - self.reverse_reattach_tick < 15 * GUEST_TICKS_PER_SECOND:
+                return
+            self.reverse_reattach_version = bool(phone.version)
+            self.micom.report_rear_view(False)
+            self.reverse_held_on_detach = False
             self.stage = 'frame'
+            self.log_milestone('reverse-cleared-after-reattach', version=self.reverse_reattach_version)
             return
         pixels = self.projection_pixels()
         camera_cycle = self.camera and (self.soak_seconds or not self.completed)
@@ -1247,6 +1314,10 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             cases_valid = self.green and self.touches_valid(phone.touches, not self.completed)
             waiting_frames = trying_hold and phone.acks < phone.frames
             if not cases_valid and (waiting_frames or ticks - self.gesture_start < 30 * GUEST_TICKS_PER_SECOND):
+                return
+            # Exercise STOP/START before changing display ownership. The
+            # shorter reconnect gesture can finish while PCM is still queued.
+            if isinstance(phone, GearheadStartupPhone) and phone.awaiting_pcm():
                 return
             if camera_cycle and self.green:
                 self.camera_touch_suppressed = False
@@ -1280,6 +1351,12 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 self.capture_evidence(f'rear-camera-{len(self.completed) + 1}')
                 self.log_milestone('camera-capture-written', frames=self.rear_camera.frames - self.camera_capture_start,
                                    video_planes=self.display.uyvy, frame_dma=self.rear_camera.last_dma)
+            if self.detach_in_reverse and not self.completed:
+                self.reverse_held_on_detach = True
+                phone.frames = phone.sent
+                self.stage = 'drain'
+                self.log_milestone('reverse-held-for-detach', frames=self.rear_camera.frames)
+                return
             phone.frames = max(phone.frames, phone.sent + 2)
             self.camera_clear_tick = ticks
             self.camera_return_acks = phone.acks
@@ -1303,12 +1380,14 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                             all(r > 210 and g < 35 and b < 35 for r, g, b in pixels))):
             self.camera_projection_tick = ticks
             self.log_milestone('camera-projection-visible', acks=phone.acks)
-        if self.soak_seconds and self.stage == 'drain':
+        if self.soak_seconds and self.stage == 'drain' and not self.reverse_held_on_detach:
             deadline = self.soak_started + self.soak_seconds * (len(self.completed) + 1) / self.cycles
             if monotonic() < deadline:
                 phone.frames = max(phone.frames, phone.sent + 2)
                 return
         if self.stage == 'drain' and phone.acks == phone.frames:
+            if isinstance(phone, GearheadStartupPhone) and phone.awaiting_pcm():
+                return
             started_cpu, started_guest, started_wall = self.stream_start
             self.completed.append({
                 'version': phone.version, 'mutual_tls': phone.tls.ready, 'video_service': phone.discovery,
@@ -1317,12 +1396,14 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 'touches': phone.touches, 'frame_timing': phone.timing, 'focus': phone.focus_history,
                 'touch_cases_passed': self.touches_valid(phone.touches, not self.completed),
                 'camera_resumed': self.camera_resumed_tick is not None and self.camera_touch_suppressed,
+                'detached_in_reverse': self.reverse_held_on_detach and self.camera_touch_suppressed,
                 **({
                     'camera_preempt_ms': guest_elapsed_ms(self.camera_sent_tick, self.camera_focus_tick),
                     'camera_return_focus_ms': guest_elapsed_ms(self.camera_clear_tick, self.camera_resumed_tick),
                     'camera_return_projection_ms': guest_elapsed_ms(self.camera_clear_tick, self.camera_projection_tick),
                 } if camera_cycle else {}),
                 'gearhead_av_passed': gearhead_av_passed(phone),
+                'pcm_hz': phone.pcm_hz if isinstance(phone, GearheadStartupPhone) else None,
                 'stream_guest_seconds': (self.clock_ticks() - started_guest) / GUEST_TICKS_PER_SECOND,
                 'stream_wall_seconds': round(monotonic() - started_wall, 3),
                 'stream_host_cpu_seconds': round(process_time() - started_cpu, 3),
@@ -1343,7 +1424,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
 def gearhead_av_passed(phone):
     if not isinstance(phone, GearheadStartupPhone):
         return None
-    playback = phone.av_mode not in ('playback', 'both') or phone.playback_restart_ack
+    playback = (phone.av_mode not in ('playback', 'both') or
+                (phone.playback_restart_ack and (phone.pcm_hz is None or phone.pcm_stopped)))
     microphone = phone.av_mode not in ('microphone', 'both') or (phone.mic_status == 0 and phone.mic_closed)
     return bool(phone.video_started and playback and microphone)
 
@@ -1528,13 +1610,8 @@ def verify(args):
                              sha256(cert_der).hexdigest().encode('ascii') + b'\r\n')
         with progress_path.open('a', encoding='utf-8') as log:
             print(json.dumps({'stage': 'virtual-phone-image-ready', 'host_monotonic': monotonic()}), file=log)
-        pcm_payload = None
-        if args.capture_guest_pcm:
-            tone = (round(4000 * sin(tau * 400 * frame / MUSIC.rate))
-                    for frame in range(MUSIC.block_bytes() // MUSIC.frame_bytes))
-            pcm_payload = bytes(8) + pcm_bytes(sample for value in tone for sample in (value, value))
         phone = (GearheadStartupPhone(ctx, args.stream_frames, args.fps, args.gearhead_startup,
-                                      args.gearhead_av, args.audio_route, pcm_payload)
+                                      args.gearhead_av, args.audio_route, 400 if args.capture_guest_pcm else None)
                  if args.gearhead_startup else StreamingPhone(ctx, args.stream_frames, args.fps) if args.stream_frames else
                  VirtualPhone(ctx, test_picture(frame=image), close_after_frame=not native_navigation,
                               interleave_control=args.interleave_control,
@@ -1570,7 +1647,8 @@ def verify(args):
                          rtc=rtc, virtual_bluetooth=args.virtual_bluetooth, virtual_camera=args.rear_camera_source,
                          **({'cycles': args.cycles, 'camera': args.camera, 'restore_map': args.restore_map,
                              'reopen': args.reopen, 'soak_seconds': args.soak_seconds,
-                             'min_free_bytes': args.min_free_gib * 2**30}
+                             'min_free_bytes': args.min_free_gib * 2**30,
+                             'detach_in_reverse': args.detach_in_reverse}
                             if args.stream_frames else {}),
                          **({'display_mode': 2, 'assist_navi_start': True, 'assist_touch_calibration': True}
                             if native_navigation else {}))
@@ -1701,10 +1779,16 @@ def verify(args):
                               camera_focus_tick=run.camera_focus_tick, camera_resumed_tick=run.camera_resumed_tick,
                               camera_clear_tick=run.camera_clear_tick, camera_projection_tick=run.camera_projection_tick,
                               camera_touch_suppressed=run.camera_touch_suppressed, camera_error=run.camera_error,
+                              reverse_reattach_version=run.reverse_reattach_version,
                               stock_ui_restored=run.map_returned,
                               manual_closed=run.manual_closed, manual_reopened=run.manual_reopened,
+                              manual_reopen_av=run.manual_reopen_av,
                               disk_reserve_reached=run.disk_reserve_reached,
                               guest_instructions=report.get('instructions'))
+            if args.capture_guest_pcm:
+                expected = [400 + 100 * i + offset for i in range(args.cycles + int(args.reopen))
+                            for offset in (0, 50)]
+                status['pcm_tone_blocks'] = captured_tones(output.with_suffix('.guest-pcm.wav'), expected)
             if args.gearhead_startup:
                 status['gearhead'] = dict(startup=args.gearhead_startup, av=args.gearhead_av,
                                           audio_route=args.audio_route, advertised_channels=phone.advertised_channels,
@@ -1741,7 +1825,8 @@ def verify(args):
         return False
     if args.vid1_host_backend and not status['guest_vid1']['calls'].get('decoded'):
         return False
-    if args.capture_guest_pcm and (not status['guest_pcm'].get('media_blocks') or
+    if args.capture_guest_pcm and (min(status['pcm_tone_blocks'].values()) < 2 or
+                                   not status['guest_pcm'].get('media_blocks') or
                                    status['guest_pcm'].get('output_errors')):
         return False
     if args.client_identity and not args.startup_fault and not status['selected_client_verified']:
@@ -1790,9 +1875,13 @@ def verify(args):
                 (not args.soak_seconds or
                  (status['soak_elapsed_seconds'] >= args.soak_seconds and not status['serial_truncated_bytes'] and
                   all(c['mutual_tls'] and c['frames_sent'] == c['frames_acked'] and c['gearhead_av_passed'] and
-                      (not args.camera or c['camera_resumed']) for c in status['cycles']))) and
+                      (not args.camera or c['camera_resumed'] or c['detached_in_reverse'])
+                      for c in status['cycles']))) and
+                (not args.detach_in_reverse or (status['cycles'][0]['detached_in_reverse'] and
+                                                status['reverse_reattach_version'])) and
                 (not args.restore_map or status['stock_ui_restored']) and
                 (not args.reopen or (status['manual_closed'] and status['manual_reopened'])) and
+                (not (args.reopen and args.capture_guest_pcm) or status['manual_reopen_av']) and
                 (not args.camera or (status['camera_resumed_tick'] is not None and status['camera_touch_suppressed'])))
     if image is not None:
         return bool(status['mutual_tls'] and status['media_acks'] and run.lcd_mean_error is not None and
@@ -1894,6 +1983,8 @@ def main():
     parser.add_argument('--camera', action='store_true', help='Inject the OEM reverse-gear event during the first stream')
     parser.add_argument('--rear-camera-source', action='store_true',
                         help='Require CCDC capture during reverse focus using the virtual countdown source')
+    parser.add_argument('--detach-in-reverse', action='store_true',
+                        help='Keep reverse engaged through first USB detach and the next version exchange')
     parser.add_argument('--restore-map', action='store_true', help='Tap the stock map button after the last USB detach')
     parser.add_argument('--reopen', action='store_true', help='Check a fresh TLS session after manually reopening AA')
     parser.add_argument('--usb-clock-mhz', type=float, default=64)
@@ -1907,6 +1998,8 @@ def main():
         parser.error('--vid1-host-backend requires DSP acceleration and a sustained native-video session')
     if args.rear_camera_source and not (args.camera and args.stream_frames):
         parser.error('--rear-camera-source requires reverse focus during a native-video session')
+    if args.detach_in_reverse and not (args.rear_camera_source and args.soak_seconds and args.cycles >= 2):
+        parser.error('--detach-in-reverse requires the rear camera source and at least two timed sessions')
     if args.ce_ddraw_provider and (not args.ce_build or not (args.native_menu or args.native_auto)):
         parser.error('--ce-ddraw-provider requires an audited CE build and native projection window')
     if args.peer_video_stop and (not args.native_menu or args.stream_frames or args.startup_fault or

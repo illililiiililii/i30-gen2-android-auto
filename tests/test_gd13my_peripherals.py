@@ -498,6 +498,8 @@ class Gd13myPeripheralTests(unittest.TestCase):
     def test_micom_reports_native_audio_options_and_counts_guest_beep(self):
         uart = OmapUart()
         micom = MicomCdp(uart)
+        effects = []
+        micom.beep_trigger = effects.append
         for value in bytes.fromhex('16 00 d0 01 49 98'):
             micom.receive(value)
         data = bytes(uart.input)
@@ -509,9 +511,13 @@ class Gd13myPeripheralTests(unittest.TestCase):
         for value in bytes.fromhex('16 03 d0 02 e1 82 b2 16 04 d0 02 e1 03 34'):
             micom.receive(value)
         self.assertEqual(micom.beep_commands, {'01': 1, '82': 1})
+        self.assertEqual(effects, [2, 3])
         micom.set_beep_enabled(False)
         self.assertFalse(micom.beep_enabled)
         self.assertEqual(bytes(uart.input)[-7:-1], bytes.fromhex('16 01 d0 02 ba 00'))
+        micom.audio_request(0xe1, (2,))
+        self.assertEqual(effects, [2, 3])
+        self.assertFalse(micom.media_muted)
 
     def test_micom_source_changes_preserve_separate_audio_settings(self):
         uart = OmapUart()

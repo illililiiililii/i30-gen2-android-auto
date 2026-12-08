@@ -3,7 +3,9 @@
 from array import array
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache
 import json
+from math import pi, sin, tau
 from pathlib import Path
 import struct
 from threading import Event, Lock, Thread
@@ -32,6 +34,8 @@ GUIDANCE_DEVICE = 1
 GUIDANCE_DUCK = 0.25
 VIRTUAL_RADIO_DEVICE = 2
 VIRTUAL_RADIO_HANDLE = -1
+VIRTUAL_BEEP_DEVICE = 3
+VIRTUAL_BEEP_HANDLE = -2
 MCBSP_RATE = 44100
 
 
@@ -41,6 +45,16 @@ class GuestAudioSettings:
     muted: bool = False
     source: str = 'wave'
     capture_only: bool = False
+
+
+@lru_cache(maxsize=2)
+def virtual_micom_effect(preset):
+    # The V850 exposes two DSP presets. Neither waveform is available from ROM.
+    length = MUSIC.rate * 40 // 1000
+    hz = {2: 960, 3: 1280}[preset]
+    tone = (round(1400 * sin(pi * frame / length) ** 2 * sin(tau * hz * frame / MUSIC.rate))
+            for frame in range(length))
+    return pcm_bytes(sample for value in tone for sample in (value, value))
 
 
 class PcmCapture:
@@ -201,6 +215,7 @@ class GuestAudioOutput:
             self.open_stream(0, 0, Pcm(MCBSP_RATE, 2), 16)
             self.open_stream(1, GUIDANCE_DEVICE, Pcm(MCBSP_RATE, 2), 16)
             dma.playback_sink = self.push_mcbsp
+            dma.playback_abort = self.abort_mcbsp
         else:
             GuestWaveTap(run, self)
         if dma is not None:
@@ -215,6 +230,10 @@ class GuestAudioOutput:
             self.stats['dma_guidance_bytes' if handle else 'dma_media_bytes'] += len(data)
         self.push(handle, data)
 
+    def abort_mcbsp(self, destination):
+        handle = int(destination == OmapSdMa.MCBSP_GUIDANCE)
+        self.control(handle, handle, WODM_RESET, 0)
+
     def change_virtual_radio(self, active):
         with self.lock:
             self.streams.pop(VIRTUAL_RADIO_HANDLE, None)
@@ -225,6 +244,21 @@ class GuestAudioOutput:
 
     def push_virtual_radio(self, data):
         self.push(VIRTUAL_RADIO_HANDLE, data)
+
+    def play_micom_effect(self, preset):
+        with self.lock:
+            if VIRTUAL_BEEP_HANDLE in self.streams:
+                self.stats['virtual_beep_coalesced'] += 1
+                return
+            try:
+                self.streams[VIRTUAL_BEEP_HANDLE] = Stream(
+                    VIRTUAL_BEEP_DEVICE, MUSIC, 16, PcmConverter(MUSIC, MUSIC),
+                    queue=bytearray(virtual_micom_effect(preset)), ended=True,
+                )
+            except MemoryError:
+                self.stats['virtual_beep_dropped'] += 1
+                return
+            self.stats[f'virtual_beep_preset_{preset}'] += 1
 
     def set_stock_media(self, muted, level):
         with self.lock:
@@ -303,11 +337,12 @@ class GuestAudioOutput:
                     del stream.queue[:size]
                     available = max(available, len(chunk))
                     guidance = stream.device == GUIDANCE_DEVICE
-                    if local_gain and (guidance or not self.stock_media_muted):
+                    beep = handle == VIRTUAL_BEEP_HANDLE
+                    if local_gain and (guidance or beep or not self.stock_media_muted):
                         device = self.device_volume.get(stream.device, 0xffffffff)
                         gain = local_gain
                         radio = handle == VIRTUAL_RADIO_HANDLE
-                        if not guidance:
+                        if not (guidance or beep):
                             gain *= self.stock_media_level / 35
                         left = gain * (stream.volume & 0xffff) * (device & 0xffff) / (65535 ** 2)
                         right = gain * (stream.volume >> 16) * (device >> 16) / (65535 ** 2)
@@ -315,21 +350,21 @@ class GuestAudioOutput:
                             levels = [int(value * (right if i & 1 else left))
                                       for i, value in enumerate(samples(chunk))]
                             if any(levels):
-                                pending.append((radio, guidance, levels))
+                                pending.append((radio, guidance, beep, levels))
                 if stream.ended and not stream.queue:
                     finished.append(handle)
             for handle in finished:
                 del self.streams[handle]
             if not available:
                 return None
-            guide_active = any(guidance for _, guidance, _ in pending)
-            media_active = any(not radio and not guidance for radio, guidance, _ in pending)
+            guide_active = any(guidance for _, guidance, _, _ in pending)
+            media_active = any(not (radio or guidance or beep) for radio, guidance, beep, _ in pending)
             radio_output = False
-            for radio, guidance, levels in pending:
+            for radio, guidance, beep, levels in pending:
                 if radio and media_active:
                     continue
                 radio_output |= radio
-                if guide_active and not guidance:
+                if guide_active and not (guidance or beep):
                     for i, value in enumerate(levels):
                         block[i] += int(value * GUIDANCE_DUCK)
                 else:
@@ -393,13 +428,15 @@ class GuestAudioOutput:
                             self.stats['host_blocks'] += 1
                         continue
                 self.closing.wait(0.008)
-        except OSError as exc:
+        except (OSError, MemoryError) as exc:
             self.status(f'게스트 오디오 오류 · {exc}')
             with self.lock:
                 self.stats['output_errors'] += 1
         finally:
             try:
                 self.output.close()
-                self.report()
             except OSError as exc:
                 self.status(f'게스트 오디오 정리 오류 · {exc}')
+                with self.lock:
+                    self.stats['output_errors'] += 1
+            self.report()

@@ -1,13 +1,15 @@
 from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
+from threading import Event
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import wave
 
 from gd13my_guest_audio import (GuestAudioOutput, GuestAudioSettings, PcmCapture, QUEUE_BYTES,
                                 WODM_CLOSE, WODM_PAUSE, WODM_RESTART, WODM_SETVOLUME, pcm_format)
+from gd13my_mmio import OmapSdMa
 from i30_receiver.audio import MUSIC, Pcm, pcm_bytes, samples
 
 
@@ -131,6 +133,56 @@ class GuestAudioTests(unittest.TestCase):
         while self.sink.take_block() is not None:
             pass
         self.assertFalse(self.sink.streams)
+
+    def test_dma_abort_discards_only_the_cancelled_port_before_restart(self):
+        dma = OmapSdMa(None, 0, (None, None, None))
+        self.settings.source = 'dma'
+        self.sink.attach(SimpleNamespace(dma=dma), 32768)
+        channel = dma.CHANNEL
+        dma.playback[channel] = (10, 20, 0, 882, dma.MCBSP_TX)
+        media = pcm_bytes([1000, 1000] * 882)
+        guide = pcm_bytes([400, 400] * 882)
+        self.sink.push_mcbsp(dma.MCBSP_TX, media)
+        self.sink.push_mcbsp(dma.MCBSP_GUIDANCE, guide)
+        dma.write(channel, 4, 0)
+        self.assertEqual(samples(self.sink.take_block())[:8].tolist(), [400] * 8)
+        self.sink.push_mcbsp(dma.MCBSP_TX, media)
+        self.assertEqual(samples(self.sink.take_block())[:8].tolist(), [1000] * 8)
+
+    def test_virtual_micom_effect_keeps_media_gain_and_coalesces_repeats(self):
+        self.sink.open_stream(1, 0, MUSIC, 16)
+        media = pcm_bytes([1000, -1000] * 960)
+        self.sink.push(1, media)
+        self.sink.play_micom_effect(2)
+        self.sink.play_micom_effect(3)
+        mixed = samples(self.sink.take_block())
+        self.assertTrue(any(value != 1000 for value in mixed[::2]))
+        self.assertTrue(all(left - right == 2000 for left, right in zip(mixed[::2], mixed[1::2])))
+        self.sink.take_block()
+        self.assertIsNone(self.sink.take_block())
+        self.assertEqual(self.sink.snapshot()['virtual_beep_coalesced'], 1)
+
+    def test_failed_micom_effect_allocation_leaves_media_playable(self):
+        self.sink.open_stream(1, 0, MUSIC, 16)
+        media = pcm_bytes([200, -200] * 960)
+        self.sink.push(1, media)
+        with patch('gd13my_guest_audio.virtual_micom_effect', side_effect=MemoryError):
+            self.sink.play_micom_effect(2)
+        self.assertEqual(self.sink.take_block(), media)
+        self.assertEqual(self.sink.snapshot()['virtual_beep_dropped'], 1)
+
+    def test_mixer_thread_releases_output_after_memory_failure(self):
+        released = Event()
+        self.sink.output = Mock()
+        self.sink.output.write.side_effect = MemoryError('test PCM output')
+        self.sink.output.close.side_effect = released.set
+        self.sink.open_stream(1, 0, MUSIC, 16)
+        self.sink.push(1, bytes(MUSIC.block_bytes()))
+        self.sink.start()
+        self.assertTrue(released.wait(2))
+        self.sink.close()
+        self.assertFalse(self.sink.thread.is_alive())
+        self.assertEqual(self.sink.snapshot()['output_errors'], 1)
 
     def test_pcm_capture_writes_a_bounded_wave_without_winmm(self):
         with TemporaryDirectory() as directory:

@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
 from unittest.mock import Mock, patch
+import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 
@@ -209,6 +210,35 @@ class UsbPcDiagnosticsTests(unittest.TestCase):
 
 
 class Gd13myProjectionTests(unittest.TestCase):
+    def test_pcm_restart_evidence_distinguishes_transport_from_audible_output(self):
+        from verify_gd13my_virtual_phone import GearheadStartupPhone, capture_tone, captured_tones
+
+        peer = GearheadStartupPhone.__new__(GearheadStartupPhone)
+        peer.clock = lambda: 0
+        peer.send = Mock()
+        peer.quiescing = False
+        peer.pcm_hz = 500
+        peer.pcm_burst = 1
+        peer.pcm_start_tick = 0
+        peer.pcm_stopped = False
+        peer.start_playback(36)
+        self.assertTrue(peer.awaiting_pcm())
+        first = peer.pcm_payload[8:]
+        peer.pcm_due = 0
+        peer.pump_playback()
+        restarted = peer.pcm_payload[8:]
+        self.assertEqual(restarted, capture_tone(550)[8:])
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / 'capture.wav'
+            with wave.open(str(path), 'wb') as wav:
+                wav.setparams((2, 2, 48000, 0, 'NONE', 'not compressed'))
+                wav.writeframes(first)
+            self.assertEqual(captured_tones(path, (500, 550)), {500: 1, 550: 0})
+            with wave.open(str(path), 'wb') as wav:
+                wav.setparams((2, 2, 48000, 0, 'NONE', 'not compressed'))
+                wav.writeframes(first + restarted)
+            self.assertEqual(captured_tones(path, (500, 550)), {500: 1, 550: 1})
+
     def test_host_aoa_retries_once_then_bounds_reenumeration_wait(self):
         target = Device('1-2', 0x1234, 0x5678, 8)
         raw = Mock(bDeviceClass=0, speed=3, bMaxPacketSize0=64)

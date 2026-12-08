@@ -886,6 +886,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                             guest_audio = candidate
                             run.audio_output = guest_audio
                             run.micom.media_changed = run.stock_media_changed
+                            run.micom.beep_trigger = guest_audio.play_micom_effect
                     report = run.run_window(seconds)
                 finally:
                     if run.guest_vid1 is not None:
@@ -1269,13 +1270,13 @@ def main():
             vehicle_status.set('GPS1 속도 펄스 대기')
             change_gps(during_boot=True)
         if args.virtual_bluetooth:
-            bluetooth_connected.set(True)
-            bluetooth_status.set('순정 초기화 대기')
+            panel.put(('bluetooth', bluetooth_connected.get()))
+            bluetooth_status.set('순정 초기화 대기' if bluetooth_connected.get() else '분리됨')
             bluetooth_host.set('Windows 어댑터 확인 중')
         if args.virtual_camera:
             camera_input.set(True)
         if args.virtual_dmb:
-            dmb_input.set(True)
+            panel.put(('dmb-input', dmb_input.get()))
         if args.virtual_radio:
             radio_status.set('가상 라디오 · 초기화 대기')
             if guest_audio_settings is not None:
@@ -1499,7 +1500,7 @@ def main():
     if args.virtual_bluetooth:
         bluetooth_bar = tk.Frame(root)
         bluetooth_bar.pack(fill='x', padx=8, pady=4)
-        bluetooth_connected = tk.BooleanVar(value=True)
+        bluetooth_connected = tk.BooleanVar(value=False)
         bluetooth_status = tk.StringVar()
         bluetooth_host = tk.StringVar()
         tk.Checkbutton(bluetooth_bar, text='실험 Bluetooth · COM4', variable=bluetooth_connected,
@@ -1512,7 +1513,7 @@ def main():
 
         gps_bar = tk.Frame(root)
         gps_bar.pack(fill='x', padx=8, pady=4)
-        gps_connected = tk.BooleanVar(value=True)
+        gps_connected = tk.BooleanVar(value=False)
         gps_mode = tk.StringVar(value=args.gps_protocol)
         gps_fields = [tk.StringVar(value=value) for value in ('37.4700', '127.0400', '0', '0')]
         gps_label = tk.StringVar()
@@ -1599,7 +1600,7 @@ def main():
                                   state='disabled')
     rear_control.pack(side='left', padx=6)
     beep_enabled = tk.BooleanVar(value=True)
-    beep_control = tk.Checkbutton(sources, text='순정 버튼음 설정 (실험)', variable=beep_enabled,
+    beep_control = tk.Checkbutton(sources, text='버튼음 (가상 효과음)', variable=beep_enabled,
                                   command=lambda: queue_panel(('beep', beep_enabled.get())), state='disabled')
     beep_control.pack(side='left', padx=6)
     if args.virtual_camera:
@@ -1624,7 +1625,7 @@ def main():
             tk.Checkbutton(radio_bar, text='시험 방송 오디오', variable=radio_monitor,
                            command=lambda: queue_panel(('radio-audio', radio_monitor.get()))).pack(side='left', padx=4)
     if args.virtual_dmb:
-        dmb_input = tk.BooleanVar(value=True)
+        dmb_input = tk.BooleanVar(value=False)
         dmb_status = tk.StringVar(value='가상 DMB · 초기화 대기')
         dmb_bar = tk.Frame(root)
         dmb_bar.pack(fill='x', padx=8)

@@ -171,6 +171,7 @@ class MicomCdp:
         self.speed_volume = 0
         self.beep_requests = 0
         self.beep_commands = Counter()
+        self.beep_trigger = None
         self.display_mode = display_mode
         self.version = version
         self.buffer = bytearray()
@@ -298,6 +299,10 @@ class MicomCdp:
             # V850 dispatches these types to the external audio DSP.
             self.beep_requests += 1
             self.beep_commands[f'{args[0]:02x}'] += 1
+            if self.beep_enabled and self.beep_trigger is not None:
+                # 0x310f6 selects mode 2/3 for request types 1/2. Bit 7
+                # changes the request metadata, not that DSP preset choice.
+                self.beep_trigger((args[0] & 0x7f) + 1)
 
     def receive(self, value):
         if not self.buffer and value != 0x16:
@@ -1190,6 +1195,7 @@ class OmapSdMa(ResetBank):
         self.playback_halves = 0
         self.playback_clock = None
         self.playback_sink = None
+        self.playback_abort = None
         self.dmb_source = None
         self.dmb_transfers = 0
 
@@ -1200,12 +1206,17 @@ class OmapSdMa(ResetBank):
             elif offset == self.reset and value & 2:
                 self.enabled.clear()
                 self.playback.clear()
+                if self.playback_abort is not None:
+                    self.playback_abort(self.MCBSP_TX)
+                    self.playback_abort(self.MCBSP_GUIDANCE)
             elif self.CHANNEL <= offset < self.CHANNEL + 32 * self.STRIDE and (offset - self.CHANNEL) % self.STRIDE == 0:
                 if value & self.ENABLE:
                     self.enabled.add(offset)
                 else:
                     self.enabled.discard(offset)
-                    self.playback.pop(offset, None)
+                    transfer = self.playback.pop(offset, None)
+                    if transfer is not None and self.playback_abort is not None:
+                        self.playback_abort(transfer[-1])
         super().write(offset, size, value)
 
     def signal(self, base, interrupt, status):
