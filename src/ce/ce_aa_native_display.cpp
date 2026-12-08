@@ -409,7 +409,8 @@ int draw_text(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *text, CeRect rect)
 
 void paint_button(CE_HANDLE dc, const Projection *state, const CE_WCHAR *label, const CeRect &rect, Button button)
 {
-    i30_ui_control(dc, state->body, label, rect, false, state->pressed == button, false);
+    i30_ui_control(dc, state->body, label, rect, I30_UI_BACKGROUND,
+                   false, state->pressed == button, false);
 }
 
 void paint_guide(CE_HANDLE dc, const Projection *state)
@@ -541,6 +542,7 @@ void paint_status(CE_HANDLE window, Projection *state)
             i30_ui_fill(dc, {0, 0, 800, 73}, I30_UI_HEADER);
             i30_ui_fill(dc, {0, 72, 800, 73}, I30_UI_RULE);
             i30_ui_text(dc, state->heading, L"Android Auto", {36, 0, 764, 72}, I30_UI_TEXT, 0);
+            i30_ui_rounded(dc, {64, 143, 736, 292}, I30_UI_PANEL);
             painted = i30_ui_text(dc, state->heading, copy.title, {48, 159, 752, 216},
                                   copy.warning ? I30_UI_WARNING : I30_UI_TEXT, I30_UI_CENTER);
             i30_ui_text(dc, state->body, copy.detail, {45, 220, 755, 275}, I30_UI_MUTED, I30_UI_CENTER);

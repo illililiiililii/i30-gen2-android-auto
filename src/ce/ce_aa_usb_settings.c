@@ -273,14 +273,16 @@ static void paint_settings(CE_HANDLE dc, const SettingsView *view)
     i30_ui_fill(dc, (CeRect){0, 0, 800, 480}, I30_UI_BACKGROUND);
     i30_ui_fill(dc, (CeRect){0, 0, 800, 73}, I30_UI_HEADER);
     i30_ui_fill(dc, (CeRect){0, 72, 800, 73}, I30_UI_RULE);
-    i30_ui_fill(dc, (CeRect){36, 181, 764, 182}, I30_UI_RULE);
-    i30_ui_fill(dc, (CeRect){36, 276, 764, 277}, I30_UI_RULE);
-    i30_ui_fill(dc, (CeRect){36, 371, 764, 372}, I30_UI_RULE);
-    i30_ui_text(dc, view->heading, L"Android Auto 설정", (CeRect){36, 0, 764, 72}, I30_UI_TEXT, 0);
-    i30_ui_text(dc, view->body, L"자동 실행", (CeRect){36, 106, 202, 162}, I30_UI_TEXT, 0);
-    i30_ui_text(dc, view->body, L"소리 출력", (CeRect){36, 201, 202, 257}, I30_UI_TEXT, 0);
+    i30_ui_rounded(dc, (CeRect){24, 94, 780, 174}, I30_UI_PANEL);
+    i30_ui_rounded(dc, (CeRect){24, 189, 780, 269}, I30_UI_PANEL);
 #ifdef I30_RUNTIME_ACCELERATION
-    i30_ui_text(dc, view->body, L"영상 설정", (CeRect){36, 296, 202, 352}, I30_UI_TEXT, 0);
+    i30_ui_rounded(dc, (CeRect){24, 284, 780, 364}, I30_UI_PANEL);
+#endif
+    i30_ui_text(dc, view->heading, L"Android Auto 설정", (CeRect){36, 0, 764, 72}, I30_UI_TEXT, 0);
+    i30_ui_text(dc, view->body, L"자동 실행", (CeRect){46, 106, 202, 162}, I30_UI_TEXT, 0);
+    i30_ui_text(dc, view->body, L"소리 출력", (CeRect){46, 201, 202, 257}, I30_UI_TEXT, 0);
+#ifdef I30_RUNTIME_ACCELERATION
+    i30_ui_text(dc, view->body, L"영상 설정", (CeRect){46, 296, 202, 352}, I30_UI_TEXT, 0);
 #endif
     i30_ui_text(dc, view->body, view->save_failed ? L"설정을 저장하지 못했습니다." :
                 L"다시 연결하면 새 설정이 적용됩니다.",
@@ -341,7 +343,8 @@ static int settings_dialog(CE_HANDLE window, uint32_t msg, uint32_t command, int
                 caption = view->usb_auto ? L"USB 연결 시 · 켜짐" : L"USB 연결 시 · 꺼짐";
             else if (id == BOOT_CHECK)
                 caption = view->boot_auto_enabled ? L"부팅 시 · 켜짐" : L"부팅 시 · 꺼짐";
-            i30_ui_control(item->dc, view->body, caption, item->rect, selected,
+            uint32_t surround = (id == SAVE || id == CANCEL) ? I30_UI_BACKGROUND : I30_UI_PANEL;
+            i30_ui_control(item->dc, view->body, caption, item->rect, surround, selected,
                            item->state & 1U, item->state & 16U);
             return 1;
         }

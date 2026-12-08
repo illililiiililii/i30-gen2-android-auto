@@ -1,5 +1,7 @@
 # GD13MY Android Auto 에이전트 인계
 
+`experiment/native-ui-renewal`은 `10c4c38`에서 분기한 별도 PC 후보이다. ccNC와 One UI 6의 배치·상태 표현을 참고해 순정 내비 메뉴와 AA 화면을 재구성하고 내비·AV·전화 자원에 공통 팔레트를 적용했다. 기존 승인 APP과 Windows 런처 프로필을 보존한다. 새 OEM USB 44개와 독립 복구 USB 57개를 해시 대조했다. 실기 설치는 **HOLD**다. [디자인 기준과 후보 검증](docs/testing/GD13MY_COCKPIT_UI.md)
+
 `6aee528` 배포 APP을 동결했다. 설치 후 파일은 순정 대비 390,409바이트 늘고 512바이트 클러스터 할당은 391,168바이트 늘었다. .061 WinCE에서 적용 중 DiskA 최대 167,013,888바이트와 준비 중 DiskA3 최대 266,752바이트를 계측했다. 256 KiB 여유에서 순정 설치기가 로더의 백업 이동을 오류 112로 중단했고 APP 119개와 설치 마커가 남았다. 별도 읽기 전용 사전 검사와 영상 계측을 추가했다. 배포 APP의 상대폰 CA·핀, 실제 본체의 UTC와 승인된 독립 복구는 설치 차단 조건이며 실기는 **HOLD**다. [실기 사전 검사와 계측](docs/testing/GD13MY_FIELD_INSTALL_PREFLIGHT.md)
 
 `3072108`의 실폰 시험에서 WinUSB 전달과 호스트 UTC를 복구했다. 기존 엄격 TLS 자료로 삼성폰 첫 영상, 물리 재연결, AA 종료·수동 재실행을 확인했다. Windows 바탕화면의 **GD13MY WinCE**에서 순정, 가상폰, 실폰 모드를 선택할 수 있다. 새 APP의 800×480 설정·접속 화면과 VID1 UYVY 표시 경로를 정리했고, 12프레임 가상폰 시험에서 두 세션의 최종 LCD, 비무음 PCM과 VID1 반환을 검증했다. 새 OEM 매체는 44개, 독립 복구 매체는 57개를 해시 대조했다. 실기 설치는 **HOLD**다. [제품 검증, 런처와 최종 APP 해시](docs/testing/GD13MY_PRODUCT_AND_LAUNCHER.md)

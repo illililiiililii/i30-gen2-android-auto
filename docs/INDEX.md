@@ -6,6 +6,7 @@
 
 ## 먼저 읽을 문서
 
+- [GD13MY .061 콕핏 UI와 후보 검증](testing/GD13MY_COCKPIT_UI.md)
 - [GD13MY .061 실기 설치 용량·읽기 전용 사전 검사](testing/GD13MY_FIELD_INSTALL_PREFLIGHT.md)
 
 - [GD13MY 실제 스마트폰, 제품 후보와 Windows 런처](testing/GD13MY_PRODUCT_AND_LAUNCHER.md)
