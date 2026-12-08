@@ -210,28 +210,37 @@ class WindowedRun(KernelRun):
     projection = None
     gnss = None
     bluetooth = None
+    guest_vid1 = None
+    rear_camera = None
+    vehicle_sensors = None
 
     def __init__(self, image, card, messages, pointer, menu_button, closing, output, *, omap_public_rom=None,
                  display_mode=3, assist_navi_start=False, assist_touch_calibration=False, phone_port=None,
                  controls=None, projection=None, auto_calibrate=False, boot_trace=False, usb_clock_units=None,
                  live_png=False, musb=None, micom_version=None, rtc=None, virtual_gps=False,
-                 virtual_bluetooth=False):
+                 virtual_bluetooth=False, virtual_camera=False, gps_pulses_per_km=4000):
         self.touch = TouchController()
         self.gps_uart = None
         if virtual_gps:
-            from gd13my_gnss import VirtualGnss
+            from gd13my_gnss import VehiclePulseInput, VirtualGnss
             from gd13my_mmio import OmapUart
 
             self.gnss = VirtualGnss()
             self.gps_uart = OmapUart()
+            self.vehicle_sensors = VehiclePulseInput(gps_pulses_per_km)
         if virtual_bluetooth:
             from gd13my_bluetooth import VirtualParrot
 
             self.bluetooth = VirtualParrot()
+        if virtual_camera:
+            from gd13my_camera import CameraIsp
+
+            self.rear_camera = CameraIsp()
         super().__init__(image, 'gd13my', 'boot', guest_exceptions=True, virtual_timer=True,
                          card=card, display=True, timer_irq=True, boot_trace=boot_trace, touch=self.touch,
                          omap_public_rom=omap_public_rom, musb=phone_port.controller if phone_port else musb,
-                         rtc=rtc, uart2=self.gps_uart, bluetooth=self.bluetooth)
+                         rtc=rtc, uart2=self.gps_uart, bluetooth=self.bluetooth, camera=self.rear_camera,
+                         vehicle_sensors=self.vehicle_sensors)
         self.phone_port = phone_port
         self.usb_clock_units = usb_clock_units
         self.projection = projection
@@ -317,8 +326,12 @@ class WindowedRun(KernelRun):
                 self.messages.put(('bluetooth', self.bluetooth.state))
             elif name == 'beep':
                 self.micom.set_beep_enabled(pressed)
+            elif name == 'camera-input' and self.rear_camera is not None:
+                self.rear_camera.decoder.signal = pressed
             elif name == 'reverse':
                 self.micom.report_rear_view(pressed)
+                if self.vehicle_sensors is not None:
+                    self.vehicle_sensors.set_reverse(pressed)
                 mode = '후진 활성' if pressed else '후진 해제'
                 self.messages.put(('menu', f'{mode} · MICOM 후방 신호 전송'))
             elif self.micom.panel_source(name, pressed):
@@ -470,6 +483,13 @@ class WindowedRun(KernelRun):
         hook = self.cpu.hook_add(UC_HOOK_CODE, calibrate, begin=read_point, end=read_point)
         self.cpu.ctl_flush_tb()
 
+    def attach_host_vid1(self, backend):
+        import av
+        from gd13my_guest_vid1 import GuestVid1
+
+        self.guest_vid1 = GuestVid1(self, av, backend)
+        self.next_vid1_scan = 0
+
     def poll_devices(self, cpu):
         if self.clock_units < self.next_poll_units:
             return
@@ -478,15 +498,25 @@ class WindowedRun(KernelRun):
             cpu.emu_stop()
             return
         ticks = self.clock_ticks()
+        if (self.guest_vid1 is not None and not self.guest_vid1.hooks and self.guest_vid1.scans < 3
+                and ticks >= self.next_vid1_scan):
+            self.next_vid1_scan = ticks + 8 * TIMER_HZ
+            if b'DSP Version FAILED' in self.uart.output:
+                self.guest_vid1.discover()
+                if self.guest_vid1.hooks:
+                    self.messages.put(('vid1', 'WinCE VID1 연결 · H.264 호출 대기'))
         if self.dma is not None and self.dma.playback_clock is not None:
             self.dma.service_playback(ticks)
         if self.gnss is not None:
             self.gnss.service(self.gps_uart, ticks, TIMER_HZ)
+            self.vehicle_sensors.service(ticks, TIMER_HZ, self.gnss.fix.speed if self.gnss.enabled else 0)
         if self.bluetooth is not None:
             previous = self.bluetooth.state
             self.bluetooth.service(ticks, TIMER_HZ)
             if previous != self.bluetooth.state:
                 self.messages.put(('bluetooth', self.bluetooth.state))
+        if self.rear_camera is not None:
+            self.rear_camera.service(self.contains_ram, cpu.mem_write)
         if self.touch.pending is None and ticks >= self.next_touch_tick:
             try:
                 sample = self.pointer.get_nowait()
@@ -668,7 +698,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
          state_path=None, usb_on_test=False, projection=None, auto_calibrate=False,
          boot_trace=False, show_map_preview=False, host_utc_offset=None, boot_clock_units=None, usb_clock_units=None,
          live_png=False, sample_performance=False, guest_audio_settings=None, host_filetime=False,
-         host_gl_backend=None, guest_rtc=False, virtual_gps=False, virtual_bluetooth=False):
+         host_gl_backend=None, guest_rtc=False, virtual_gps=False, virtual_bluetooth=False, vid1_host_backend=None,
+         virtual_camera=False, gps_pulses_per_km=4000):
     phone_port = None
     try:
         if boot_clock_units is not None:
@@ -715,11 +746,17 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                                   assist_touch_calibration=assist_touch_calibration, phone_port=phone_port,
                                   controls=panel, projection=projection, auto_calibrate=auto_calibrate,
                                   boot_trace=boot_trace, usb_clock_units=usb_clock_units, live_png=live_png,
-                                  rtc=rtc, virtual_gps=virtual_gps, virtual_bluetooth=virtual_bluetooth)
+                                  rtc=rtc, virtual_gps=virtual_gps, virtual_bluetooth=virtual_bluetooth,
+                                  virtual_camera=virtual_camera, gps_pulses_per_km=gps_pulses_per_km)
                 if host_filetime:
                     from gd13my_guest_clock import install_test_filetime
 
                     install_test_filetime(run)
+                if vid1_host_backend:
+                    try:
+                        run.attach_host_vid1(vid1_host_backend)
+                    except ImportError as error:
+                        messages.put(('vid1', f'VID1 호스트 디코드 사용 불가 · {error}'))
                 renderer = None
                 run.sample_performance = sample_performance
                 if software_gl_app is not None:
@@ -753,6 +790,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                             guest_audio = candidate
                     report = run.run_window(seconds)
                 finally:
+                    if run.guest_vid1 is not None:
+                        run.guest_vid1.close()
                     try:
                         if phone_port is not None:
                             port, phone_port = phone_port, None
@@ -787,8 +826,13 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                     report['virtual_gps'] = {'nmea_sentences': run.gnss.transmitted, 'enabled': run.gnss.enabled,
                                              'guest_tx_first_bytes': run.gps_uart.output[:64].hex(),
                                              'rx_pending_bytes': len(run.gps_uart.input)}
+                    report['vehicle_sensors'] = run.vehicle_sensors.report()
                 if run.bluetooth is not None:
                     report['virtual_bluetooth'] = run.bluetooth.status()
+                if run.guest_vid1 is not None:
+                    report['guest_vid1'] = run.guest_vid1.report()
+                if run.rear_camera is not None:
+                    report['virtual_camera'] = run.rear_camera.report()
                 report['media']['overlay_sectors'] = len(card.overlay)
                 if restored is not None:
                     report['media']['restored_diska_sectors'] = restored
@@ -819,8 +863,14 @@ def main():
                         help='Supply current host UTC through the WinCE FILETIME API for emulator tests')
     parser.add_argument('--guest-rtc', action='store_true', help='Attach the virtual Epson calendar on WinCE I2C2')
     parser.add_argument('--virtual-gps', action='store_true', help='Attach the editable virtual NMEA receiver on COM2')
+    parser.add_argument('--gps-pulses-per-km', type=int, default=4000,
+                        help='Bench calibration for the virtual GPS1 vehicle-speed input')
     parser.add_argument('--virtual-bluetooth', action='store_true',
                         help='Attach the virtual COM4 Bluetooth control link without a host radio')
+    parser.add_argument('--vid1-host-backend', choices=('off', 'software', 'd3d11va', 'dxva2'),
+                        help='Expose experimental host H.264 decoding at the emulator VID1 boundary')
+    parser.add_argument('--virtual-camera', action='store_true',
+                        help='Supply a virtual countdown source to the stock rear-camera driver')
     parser.add_argument('--save-state', type=Path, help='Keep guest DiskA and DiskA3 writes in a separate state database')
     parser.add_argument('--live-png', action='store_true', help='Write each changed LCD frame as a diagnostic PNG')
     parser.add_argument('--usb-port', metavar='BUS-PORT|auto',
@@ -868,6 +918,8 @@ def main():
     args = parser.parse_args()
     if args.seconds <= 0:
         parser.error('--seconds must be positive')
+    if not 1 <= args.gps_pulses_per_km <= 20000:
+        parser.error('--gps-pulses-per-km must be between 1 and 20000')
     if args.host_utc_offset is not None and args.app_volume is None:
         parser.error('--host-utc-offset requires --app-volume')
     clock_units = args.guest_clock_mhz * 1_000_000
@@ -947,6 +999,14 @@ def main():
         tk.Label(root, textvariable=projection_status, anchor='w', padx=8, pady=4, wraplength=775).pack(fill='x')
     displayed_frame = picture = stock_frame = projected_frame = None
     reverse = tk.BooleanVar(value=False)
+    if args.vid1_host_backend:
+        vid1_bar = tk.Frame(root)
+        vid1_bar.pack(fill='x', padx=8, pady=4)
+        vid1_mode = tk.StringVar(value=args.vid1_host_backend)
+        vid1_status = tk.StringVar()
+        tk.Label(vid1_bar, textvariable=vid1_status, anchor='w').pack(side='left')
+        tk.OptionMenu(vid1_bar, vid1_mode, 'off', 'software', 'd3d11va', 'dxva2').pack(side='right')
+        tk.Label(vid1_bar, text='가상 VID1 H.264 · 다음 시동에 적용').pack(side='right')
     if args.software_gl_app:
         gl_bar = tk.Frame(root)
         gl_bar.pack(fill='x', padx=8, pady=4)
@@ -1010,6 +1070,11 @@ def main():
             mode = gl_mode.get()
             host_gl_backend = mode if mode in ('auto', 'software') else None
             gl_status.set('호스트 OpenGL 확인 중')
+        vid1_backend = None
+        if args.vid1_host_backend:
+            mode = vid1_mode.get()
+            vid1_backend = None if mode == 'off' else mode
+            vid1_status.set('기존 디코더 경로' if vid1_backend is None else 'WinCE VID1 드라이버 검색 중')
         last_heartbeat = None
         guest_seconds = touches = 0
         canvas.itemconfigure(viewport, image='')
@@ -1038,7 +1103,8 @@ def main():
                   args.show_map_preview, args.host_utc_offset, int(clock_units), usb_clock_units, args.live_png),
             kwargs={'guest_audio_settings': guest_audio_settings, 'host_filetime': args.host_filetime,
                     'host_gl_backend': host_gl_backend, 'guest_rtc': args.guest_rtc, 'virtual_gps': args.virtual_gps,
-                    'virtual_bluetooth': args.virtual_bluetooth},
+                    'virtual_bluetooth': args.virtual_bluetooth, 'vid1_host_backend': vid1_backend,
+                    'virtual_camera': args.virtual_camera, 'gps_pulses_per_km': args.gps_pulses_per_km},
             daemon=True,
         )
         ignition_on.configure(state='disabled')
@@ -1049,6 +1115,8 @@ def main():
         if args.virtual_bluetooth:
             bluetooth_connected.set(True)
             bluetooth_status.set('순정 초기화 대기 · 호스트 연동 없음')
+        if args.virtual_camera:
+            camera_input.set(True)
         worker.start()
 
     def power_off():
@@ -1123,6 +1191,8 @@ def main():
                 labels = {'waiting for guest reset': '순정 초기화 대기', 'disconnected': '분리됨',
                           'UART ready': 'UART 기동 완료', 'startup overrun': 'UART 기동 오류'}
                 bluetooth_status.set(f'{labels.get(payload, payload)} · 호스트 연동 없음')
+            elif kind == 'vid1':
+                vid1_status.set(payload)
             elif kind == 'idle':
                 idle = True
             elif kind == 'resumed':
@@ -1257,7 +1327,8 @@ def main():
             else:
                 queue_panel(update)
 
-        tk.Checkbutton(gps_bar, text='가상 GPS', variable=gps_connected, command=change_gps).pack(side='left')
+        tk.Checkbutton(gps_bar, text='가상 GPS · COM2', variable=gps_connected, command=change_gps).pack(side='left')
+        tk.Label(gps_bar, text=f'속도 센서 {args.gps_pulses_per_km}/km').pack(side='right')
         for label, field in zip(('위도', '경도', 'km/h', '방향 °'), gps_fields):
             tk.Label(gps_bar, text=label).pack(side='left', padx=(6, 2))
             tk.Entry(gps_bar, width=9, textvariable=field).pack(side='left')
@@ -1320,6 +1391,10 @@ def main():
     beep_control = tk.Checkbutton(sources, text='가상 MICOM 버튼음 요청', variable=beep_enabled,
                                   command=lambda: queue_panel(('beep', beep_enabled.get())), state='disabled')
     beep_control.pack(side='left', padx=6)
+    if args.virtual_camera:
+        camera_input = tk.BooleanVar(value=True)
+        tk.Checkbutton(sources, text='가상 카메라 시험 영상', variable=camera_input,
+                       command=lambda: queue_panel(('camera-input', camera_input.get()))).pack(side='left', padx=6)
 
     menu_control = tk.Button(controls, text='내비 메뉴 (F2)', command=open_navigation_menu)
     menu_control.pack(side='right', padx=8)

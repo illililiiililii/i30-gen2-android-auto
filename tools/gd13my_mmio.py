@@ -642,18 +642,19 @@ class EmptyI2c(ResetBank):
 
 
 class I2cBus(EmptyI2c):
-    """Byte transfers for the .061 OMAP I2C master and one known slave."""
+    """Byte transfers for the .061 OMAP I2C master and addressed register slaves."""
 
     STAT, COUNT, DATA, CONTROL, ADDRESS, FIFO = 8, 0x18, 0x1c, 0x24, 0x2c, 0x40
     READY, RX, TX, BUSY = 4, 8, 16, 1 << 12
 
-    def __init__(self, address, device):
+    def __init__(self, devices):
         super().__init__()
-        self.address, self.device = address, device
+        self.devices = dict(devices)
+        self.address = None
         self.remaining = 0
         self.transmit = self.stop = False
         self.busy = False
-        self.pointer = None
+        self.pointers = {}
         self.writes = bytearray()
 
     def step(self):
@@ -661,10 +662,11 @@ class I2cBus(EmptyI2c):
         RegisterBank.write(self, self.COUNT, 2, self.remaining)
         if not self.remaining:
             if self.transmit and self.writes:
-                self.pointer = self.writes[0]
+                pointer = self.writes[0]
                 for value in self.writes[1:]:
-                    self.device.write(self.pointer, value)
-                    self.pointer = (self.pointer + 1) & 15
+                    self.devices[self.address].write(pointer, value)
+                    pointer = (pointer + 1) & 255
+                self.pointers[self.address] = pointer
             self.busy = not self.stop
             RegisterBank.write(self, self.STAT, 2, self.READY)
 
@@ -677,8 +679,9 @@ class I2cBus(EmptyI2c):
         if offset == self.FIFO and self.remaining and not self.transmit:
             return 1 << 8  # One byte available in the RX FIFO.
         if offset == self.DATA and self.remaining and not self.transmit:
-            value = self.device.read(self.pointer)
-            self.pointer = (self.pointer + 1) & 15
+            pointer = self.pointers[self.address]
+            value = self.devices[self.address].read(pointer)
+            self.pointers[self.address] = (pointer + 1) & 255
             self.step()
             return value
         return super().read(offset, size)
@@ -691,10 +694,11 @@ class I2cBus(EmptyI2c):
             self.remaining = 0
             self.busy = False
             count = super().read(self.COUNT, 2)
-            if super().read(self.ADDRESS, 2) == self.address and 0 < count <= 32:
+            self.address = super().read(self.ADDRESS, 2)
+            if self.address in self.devices and 0 < count <= 32:
                 self.transmit = bool(value & (1 << 9))
                 self.stop = bool(value & 2)
-                if self.transmit or self.pointer is not None:
+                if self.transmit or self.address in self.pointers:
                     self.remaining = count
                     self.busy = True
                     self.writes.clear()
@@ -1216,20 +1220,33 @@ class SyncTimer(RegisterBank):
 
 
 def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, timer_irq=False,
-                 touch=None, dma=None, musb=None, rtc=None, uart2=None, bluetooth=None):
+                 touch=None, dma=None, musb=None, rtc=None, uart2=None, bluetooth=None, camera=None,
+                 vehicle_sensors=None):
     timer = GpTimer(timer_clock)
     i2c = {irq: EmptyI2c() for irq in (56, 57, 61)}
+    i2c2 = {}
     if rtc is not None:
-        i2c[57] = I2cBus(0x51, rtc)
+        i2c2[0x51] = rtc
+    if camera is not None:
+        i2c2[0x21] = camera.decoder
+    if i2c2:
+        i2c[57] = I2cBus(i2c2)
     spi = EmptyMcSpi(touch)
     spi2 = EmptyMcSpi()
     uart1 = OmapUart()
     quart = QuartUart()
     sources = {37: timer, **i2c, 66: spi2, 72: uart1}
+    if camera is not None:
+        sources[24] = camera
+    gps_reverse = vehicle_sensors.REVERSE_PIN if vehicle_sensors is not None else 0
+    gpio3 = OmapGpio(gps_reverse) if vehicle_sensors is not None or bluetooth is not None else None
+    if vehicle_sensors is not None:
+        gpio2 = OmapGpio(vehicle_sensors.SPEED_PIN)
+        sources[30] = gpio2
+        vehicle_sensors.connect_board(gpio2, gpio3)
     if bluetooth is not None:
         # HKLM\Drivers\BuiltIn\Uart4 .061 lists GPIO 28 and GPIO virtual IRQ 156.
         gpio1 = OmapGpio(1 << 28)
-        gpio3 = OmapGpio(0)
         sources[29] = gpio1
         bluetooth.connect_board(quart, gpio1, gpio3)
     if uart2 is not None:
@@ -1268,7 +1285,12 @@ def boot_devices(uart, *, empty_mmc=False, timer_clock=None, card=None, slot=1, 
         devices[base] = (f'GPIO{index}', touch.gpio if touch is not None and index == 4 else RegisterBank())
     if bluetooth is not None:
         devices[0x48310000] = ('GPIO1', gpio1)
+    if vehicle_sensors is not None:
+        devices[0x49050000] = ('GPIO2', gpio2)
+    if gpio3 is not None:
         devices[0x49052000] = ('GPIO3', gpio3)
+    if camera is not None:
+        devices[0x480bc000] = ('Camera ISP', camera)
     for index, base in enumerate((0x48074000, 0x49022000, 0x49024000, 0x49026000, 0x48096000), 1):
         devices[base] = (f'McBSP{index} registers', RegisterBank())
     if empty_mmc or card is not None:

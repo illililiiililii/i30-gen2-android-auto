@@ -5,17 +5,22 @@ param(
     [switch]$OwnedWindow,
     [switch]$Stress,
     [switch]$PlanOnly,
+    [switch]$RearCameraSource,
+    [switch]$Reopen,
     [ValidateRange(120, 10800)][int]$SoakSeconds = 10800,
     [ValidateRange(2, 12)][int]$Cycles = 6,
     [ValidateSet('software', 'neon', 'directdraw', 'dsp')][string]$Acceleration,
+    [ValidateSet('software', 'd3d11va', 'dxva2')][string]$Vid1HostBackend,
     [ValidateRange(1, 1800)][int]$Seconds = 230
 )
 
 $ErrorActionPreference = 'Stop'
 if (-not $Stress -and ($PSBoundParameters.ContainsKey('SoakSeconds') -or
-        $PSBoundParameters.ContainsKey('Cycles') -or $Acceleration)) {
-    throw 'SoakSeconds, Cycles and Acceleration require -Stress.'
+        $PSBoundParameters.ContainsKey('Cycles') -or $Acceleration -or $Vid1HostBackend -or
+        $RearCameraSource -or $Reopen)) {
+    throw 'SoakSeconds, Cycles, Acceleration, Vid1HostBackend, RearCameraSource and Reopen require -Stress.'
 }
+if ($Vid1HostBackend -and $Acceleration -ne 'dsp') { throw 'Vid1HostBackend requires DSP acceleration.' }
 $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root 'build\gd13my-ce-video-focus'
 $image = 'gd13my-aa-ce-video-short-read.img'
@@ -77,8 +82,12 @@ if ($Stress) {
                      '--auto-preferences', 'off', '--gearhead-startup', 'request', '--gearhead-av', 'both',
                      '--audio-route', 'aa-usb', '--stream-frames', '12', '--cycles', $Cycles,
                      '--soak-seconds', $SoakSeconds,
-                     '--camera', '--restore-map', '--field-log', '--host-filetime', '--min-free-gib', '8')
+                     '--camera', '--restore-map', '--field-log', '--host-filetime', '--guest-rtc',
+                     '--virtual-bluetooth', '--min-free-gib', '8')
+    if ($RearCameraSource) { $verifyArgs += '--rear-camera-source' }
+    if ($Reopen) { $verifyArgs += '--reopen' }
     if ($Acceleration) { $verifyArgs += @('--acceleration', $Acceleration) }
+    if ($Vid1HostBackend) { $verifyArgs += @('--vid1-host-backend', $Vid1HostBackend) }
     if ($Acceleration -eq 'directdraw') {
         $provider = Join-Path $root 'build\gd13my-ddraw-key-provider'
         foreach ($file in @('abi.json', 'i30ddraw.dll')) {

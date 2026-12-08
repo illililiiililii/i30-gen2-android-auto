@@ -52,17 +52,21 @@ def scanout_png(width, height, frame):
 
 def uyvy_layout(registers, lcd_width, lcd_height, contains_ram):
     base, position, output, attributes, row_inc, pixel_inc, picture = registers
-    if (attributes & 0x1f != ((UYVY422 << 1) | 1) or output != picture or
+    if (attributes & 0x1f != ((UYVY422 << 1) | 1) or
             pixel_inc != 1 or not 1 <= row_inc <= 16384):
         return None
     x, y = position & 0x7ff, (position >> 16) & 0x7ff
     width, height = (output & 0x7ff) + 1, ((output >> 16) & 0x7ff) + 1
-    stride = width * 2 + row_inc - 1
-    span = stride * (height - 1) + width * 2
-    if (not base or width % 2 or x + width > lcd_width or y + height > lcd_height or
+    source_width, source_height = (picture & 0x7ff) + 1, ((picture >> 16) & 0x7ff) + 1
+    if (width != source_width and not attributes & (1 << 5) or
+            height != source_height and not attributes & (1 << 6)):
+        return None
+    stride = source_width * 2 + row_inc - 1
+    span = stride * (source_height - 1) + source_width * 2
+    if (not base or source_width % 2 or x + width > lcd_width or y + height > lcd_height or
             span > 16 * 1024 * 1024 or not contains_ram(base, span)):
         return None
-    return base, x, y, width, height, stride, span
+    return base, x, y, width, height, source_width, source_height, stride, span
 
 
 def uyvy_rgb_software(source, width, height, stride):
@@ -92,7 +96,7 @@ class UyvyConverter:
         self.error = FFmpegError
         self.frame = None
 
-    def __call__(self, source, width, height, stride):
+    def __call__(self, source, width, height, stride, output=None):
         if self.frame is None or (self.frame.width, self.frame.height) != (width, height):
             self.frame = self.new_frame(width, height, 'uyvy422')
         plane = self.frame.planes[0]
@@ -104,15 +108,18 @@ class UyvyConverter:
             plane.update(b''.join(source[start:start + packed_width] + padding
                                   for start in range(0, len(source), stride)))
         try:
-            converted = self.reformatter.reformat(self.frame, format='rgb24', src_colorspace='ITU601')
+            out_width, out_height = output or (width, height)
+            converted = self.reformatter.reformat(self.frame, width=out_width, height=out_height,
+                                                  format='rgb24', src_colorspace='ITU601')
         except self.error as exc:
             raise ValueError('Native UYVY conversion failed') from exc
         plane = converted.planes[0]
         pixels = memoryview(plane)
-        row_bytes = width * 3
+        row_bytes = out_width * 3
         if plane.line_size == row_bytes:
-            return pixels[:row_bytes * height]
-        return b''.join(pixels[start:start + row_bytes] for start in range(0, plane.line_size * height, plane.line_size))
+            return pixels[:row_bytes * out_height]
+        return b''.join(pixels[start:start + row_bytes]
+                        for start in range(0, plane.line_size * out_height, plane.line_size))
 
 
 class LcdDisplay(ResetBank):
@@ -210,17 +217,25 @@ class LcdDisplay(ResetBank):
             self._png_frame = frame
         return report, self._png_data
 
-    def convert_uyvy(self, source, width, height, stride):
+    def convert_uyvy(self, source, width, height, stride, output):
         if self.uyvy_converter is None:
             try:
                 self.uyvy_converter = UyvyConverter()
             except (ImportError, OSError):
                 self.uyvy_converter = uyvy_rgb_software
         try:
-            return self.uyvy_converter(source, width, height, stride)
+            if isinstance(self.uyvy_converter, UyvyConverter):
+                return self.uyvy_converter(source, width, height, stride, output)
         except (ValueError, RuntimeError, OSError):
             self.uyvy_converter = uyvy_rgb_software
-            return self.uyvy_converter(source, width, height, stride)
+        pixels = self.uyvy_converter(source, width, height, stride)
+        if output == (width, height):
+            return pixels
+        out_width, out_height = output
+        columns = tuple(3 * (column * width // out_width) for column in range(out_width))
+        rows = [b''.join(pixels[start + column:start + column + 3] for column in columns)
+                for start in range(0, height * width * 3, width * 3)]
+        return b''.join(rows[row * height // out_height] for row in range(out_height))
 
     def capture_rgb(self, read_ram, contains_ram):
         layout, status = self.layout(self.active, contains_ram)
@@ -279,7 +294,7 @@ class LcdDisplay(ResetBank):
         rgb[len(header)::3] = high.translate(RGB565_RED)
         rgb[len(header) + 1::3] = green.to_bytes(width * height, 'little')
         rgb[len(header) + 2::3] = low.translate(RGB565_BLUE)
-        for layer, (_, x, y, w, h, video_stride, _), data in overlays:
+        for layer, (_, x, y, w, h, source_w, source_h, video_stride, _), data in overlays:
             graphics_alpha, video_alpha = self.global_alpha or (255, 255)
             if layer == 0:
                 video_alpha = 255
@@ -288,7 +303,7 @@ class LcdDisplay(ResetBank):
             mask = struct.pack('<H', key) if key is not None and graphics_alpha else None
             if self.global_alpha is not None and graphics_alpha == 255 and mask is None:
                 continue
-            overlay = self.convert_uyvy(data, w, h, video_stride)
+            overlay = self.convert_uyvy(data, source_w, source_h, video_stride, (w, h))
             uniform_alpha = 255 if self.global_alpha is None else 255 - graphics_alpha
             if mask is None and uniform_alpha == video_alpha == 255 and (x, y, w, h) == (0, 0, width, height):
                 rgb[len(header):] = overlay

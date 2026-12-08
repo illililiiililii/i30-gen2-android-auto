@@ -75,3 +75,48 @@ class VirtualGnss:
         self.last_tick = ticks
         uart.input.extend(nmea(self.fix, datetime.now(timezone.utc)))
         self.transmitted += 2
+
+
+class VehiclePulseInput:
+    """Drive the .061 GPS1 speed and reverse inputs from the virtual drive controls."""
+
+    SPEED_PIN = 1 << (57 % 32)
+    REVERSE_PIN = 1 << (93 % 32)
+
+    def __init__(self, pulses_per_km):
+        if not 1 <= pulses_per_km <= 20000:
+            raise ValueError('Invalid virtual speed-sensor calibration')
+        self.pulses_per_km = pulses_per_km
+        self.last_tick = None
+        self.phase = 0.0
+        self.emitted = self.missed = 0
+
+    def connect_board(self, speed_gpio, reverse_gpio):
+        self.speed_gpio, self.reverse_gpio = speed_gpio, reverse_gpio
+
+    def set_reverse(self, active):
+        self.reverse_gpio.set_input(self.REVERSE_PIN, active)
+
+    def service(self, ticks, hz, speed):
+        previous, self.last_tick = self.last_tick, ticks
+        if not speed:
+            self.phase = 0.0
+            return
+        if previous is None or ticks <= previous:
+            return
+        self.phase += (ticks - previous) * speed * self.pulses_per_km / (hz * 3600)
+        count = int(self.phase)
+        if not count:
+            return
+        self.phase -= count
+        if self.speed_gpio.read(0x18, 4) & self.SPEED_PIN:
+            self.missed += count
+            return
+        self.speed_gpio.set_input(self.SPEED_PIN, True)
+        self.speed_gpio.set_input(self.SPEED_PIN, False)
+        self.emitted += 1
+        self.missed += count - 1
+
+    def report(self):
+        return {'pulses_per_km': self.pulses_per_km, 'emitted': self.emitted, 'missed': self.missed,
+                'reverse': bool(self.reverse_gpio.inputs & self.REVERSE_PIN)}

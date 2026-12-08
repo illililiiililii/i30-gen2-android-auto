@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from check_pc_video import inspect_clip
+from gd13my_vid1 import HostVid1Decoder, Vid1Layout
 from i30_receiver.mock import synthetic_h264
 from i30_receiver.video import H264Decoder
 
@@ -20,6 +21,25 @@ except ImportError:
 
 @unittest.skipUnless(av is not None, "optional PyAV dependency is absent")
 class PcVideoTests(unittest.TestCase):
+    def test_vid1_output_respects_surface_pitch_and_releases_decoder_slot(self):
+        layout = Vid1Layout(800, 480, 1632)
+        guard = b'\xa5' * 32
+        surface = bytearray(b'\xa5' * (layout.height * layout.pitch))
+        decoder = HostVid1Decoder(av, 'software', layout)
+        def write(offset, pixels):
+            surface[offset:offset + len(pixels)] = pixels
+        units = synthetic_h264(av)
+        for unit in units:
+            self.assertEqual(decoder.decode(unit, write), len(unit))
+        self.assertEqual(decoder.frames, 3)
+        self.assertNotEqual(surface[:layout.row_bytes], b'\xa5' * layout.row_bytes)
+        for row in range(layout.height):
+            end = (row + 1) * layout.pitch
+            self.assertEqual(surface[end - len(guard):end], guard)
+        decoder.close()
+        with self.assertRaisesRegex(ValueError, 'released'):
+            decoder.decode(units[0], write)
+
     def test_unavailable_dxva_keeps_annex_b_video_decoding(self):
         with patch('av.codec.hwaccel.HWAccel', side_effect=OSError('test device missing')):
             decoder = H264Decoder(av, 'dxva2')

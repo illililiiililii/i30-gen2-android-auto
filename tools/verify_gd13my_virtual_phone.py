@@ -898,6 +898,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         self.completed = []
         self.soak_seconds = soak_seconds
         self.soak_started = None
+        self.soak_finished = None
         self.min_free_bytes = min_free_bytes
         self.next_disk_check = 0.0
         self.disk_reserve_reached = False
@@ -927,6 +928,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         self.camera_touch_count = None
         self.camera_touch_suppressed = None
         self.camera_error = None
+        self.camera_capture_start = 0
         self.red = self.green = None
         self.pending_contact = None
         self.phone_port.on_touch = self.log_touch
@@ -1213,6 +1215,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 self.camera_resumed_tick = None
                 self.camera_projection_tick = None
                 self.camera_sent_tick = ticks
+                if self.rear_camera is not None:
+                    self.camera_capture_start = self.rear_camera.frames
                 self.micom.report_rear_view(True)
                 self.stage = 'camera'
             else:
@@ -1228,15 +1232,23 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             self.micom.report_rear_view(False)
             self.stage = 'drain'
         elif (self.stage == 'camera-hold' and not phone.video_paused and
-              ticks - self.camera_focus_tick >= GUEST_TICKS_PER_SECOND // 2):
+              ticks - self.camera_focus_tick >= (3 * GUEST_TICKS_PER_SECOND if self.rear_camera is not None
+                                                  else GUEST_TICKS_PER_SECOND // 2) and
+              (self.rear_camera is None or self.rear_camera.frames > self.camera_capture_start)):
             self.camera_touch_suppressed = self.camera_touch_count == len(phone.touches)
+            if self.rear_camera is not None:
+                self.capture_evidence(f'rear-camera-{len(self.completed) + 1}')
+                self.log_milestone('camera-capture-written', frames=self.rear_camera.frames - self.camera_capture_start,
+                                   video_planes=self.display.uyvy, frame_dma=self.rear_camera.last_dma)
             phone.frames = max(phone.frames, phone.sent + 2)
             self.camera_clear_tick = ticks
             self.camera_return_acks = phone.acks
             self.micom.report_rear_view(False)
             self.stage = 'camera-return'
         elif self.stage == 'camera-hold' and ticks - self.camera_focus_tick >= 10 * GUEST_TICKS_PER_SECOND:
-            self.camera_error = 'Virtual touch did not complete while reverse gear was active'
+            self.camera_error = ('Stock camera did not start capture' if self.rear_camera is not None and
+                                 self.rear_camera.frames <= self.camera_capture_start
+                                 else 'Virtual touch did not complete while reverse gear was active')
             self.closing.set()
         elif self.stage == 'camera-return' and phone.focus == 1:
             self.camera_resumed_tick = ticks
@@ -1277,6 +1289,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             })
             self.green = None
             self.log_milestone('stream-drained', session=len(self.completed), frames=phone.acks)
+            if len(self.completed) == self.cycles and self.soak_started is not None:
+                self.soak_finished = now
             self.sample_map_activity('stream-drained')
             # Keep the first peer's TLS and timing evidence, but release x264's
             # host threads as soon as its last submitted frame is acknowledged.
@@ -1500,9 +1514,15 @@ def verify(args):
                       NativeIntegrationRun if args.stream_frames else ReplugNativeAutoRun if args.native_auto and args.replug_after_frame else
                       ReplugNativeMenuRun if args.replug_after_frame else NativeAutoRun if args.native_auto else
                       NativeMenuVideoRun if args.native_menu else GuestVideoRun)
+            rtc = None
+            if args.guest_rtc:
+                from gd13my_rtc import EpsonRtc
+
+                rtc = EpsonRtc()
             run = runner(args.rom.read_bytes(), card, IgnoreViewerMessages(), SimpleQueue(), Event(), Event(),
                          output, phone_port=phone, auto_calibrate=args.calibrate or native_navigation is not None,
                          usb_clock_units=round(args.usb_clock_mhz * 1_000_000),
+                         rtc=rtc, virtual_bluetooth=args.virtual_bluetooth, virtual_camera=args.rear_camera_source,
                          **({'cycles': args.cycles, 'camera': args.camera, 'restore_map': args.restore_map,
                              'reopen': args.reopen, 'soak_seconds': args.soak_seconds,
                              'min_free_bytes': args.min_free_gib * 2**30}
@@ -1510,6 +1530,8 @@ def verify(args):
                          **({'display_mode': 2, 'assist_navi_start': True, 'assist_touch_calibration': True}
                             if native_navigation else {}))
             run.capture_ddraw = bool(args.ce_ddraw_provider)
+            if args.vid1_host_backend:
+                run.attach_host_vid1(args.vid1_host_backend)
             if args.host_filetime:
                 from gd13my_guest_clock import install_test_filetime
                 utc_calls = install_test_filetime(run)
@@ -1529,6 +1551,8 @@ def verify(args):
             try:
                 report = run.run_window(args.seconds)
             finally:
+                if run.guest_vid1 is not None:
+                    run.guest_vid1.close()
                 if renderer is not None:
                     renderer.close()
             status = {'stop': report['stop'], 'version': phone.version, 'mutual_tls': phone.tls.ready,
@@ -1551,6 +1575,14 @@ def verify(args):
                 status['selected_client_verified'] = presented == expected_leaf
             if args.host_filetime:
                 status['host_filetime_api_hit'] = bool(utc_calls)
+            if run.guest_vid1 is not None:
+                status['guest_vid1'] = run.guest_vid1.report()
+            if run.rear_camera is not None:
+                status['rear_camera_source'] = run.rear_camera.report()
+            if run.bluetooth is not None:
+                status['virtual_bluetooth'] = run.bluetooth.status()
+            if rtc is not None:
+                status['guest_rtc'] = {'reads': rtc.read_count, 'writes': rtc.write_count, 'offset': rtc.offset}
             if args.expect_night_sensor:
                 status['night_mode'] = phone.night_mode
                 if args.replug_after_frame:
@@ -1624,7 +1656,7 @@ def verify(args):
                                           waveout_queued=b'event=first_pcm_playback_queued' in run.uart.output)
             if args.soak_seconds:
                 status['soak_requested_seconds'] = args.soak_seconds
-                status['soak_elapsed_seconds'] = (round(monotonic() - run.soak_started, 3)
+                status['soak_elapsed_seconds'] = (round((run.soak_finished or monotonic()) - run.soak_started, 3)
                                                   if run.soak_started is not None else 0)
                 status['serial_truncated_bytes'] = run.uart.truncated_bytes
             if args.field_log and not run.disk_reserve_reached:
@@ -1647,6 +1679,8 @@ def verify(args):
     (args.output / 'virtual-phone.json').write_text(json.dumps(status, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(status, indent=2))
     if status.get('projection_startup_error') or status.get('disk_reserve_reached'):
+        return False
+    if args.vid1_host_backend and not status['guest_vid1']['calls'].get('decoded'):
         return False
     if args.client_identity and not args.startup_fault and not status['selected_client_verified']:
         return False
@@ -1791,14 +1825,24 @@ def main():
                         help='Select the gated GDI NEON converter in the disposable DiskA3')
     parser.add_argument('--acceleration', choices=ACCELERATION_MARKERS,
                         help='Test a runtime video selection through the disposable DiskA3')
+    parser.add_argument('--vid1-host-backend', choices=('software', 'd3d11va', 'dxva2'),
+                        help='Require output from the emulator VID1 H.264 driver endpoint')
     parser.add_argument('--camera', action='store_true', help='Inject the OEM reverse-gear event during the first stream')
+    parser.add_argument('--rear-camera-source', action='store_true',
+                        help='Require CCDC capture during reverse focus using the virtual countdown source')
     parser.add_argument('--restore-map', action='store_true', help='Tap the stock map button after the last USB detach')
     parser.add_argument('--reopen', action='store_true', help='Check a fresh TLS session after manually reopening AA')
     parser.add_argument('--usb-clock-mhz', type=float, default=64)
     parser.add_argument('--host-filetime', action='store_true',
                         help='Provide host UTC through the emulated FILETIME API without modifying APP members')
+    parser.add_argument('--guest-rtc', action='store_true', help='Attach the Epson I2C calendar')
+    parser.add_argument('--virtual-bluetooth', action='store_true', help='Attach the virtual COM4 startup link')
     parser.add_argument('--boot-clock-mhz', type=float, default=4.5)
     args = parser.parse_args()
+    if args.vid1_host_backend and (args.acceleration != 'dsp' or not args.stream_frames):
+        parser.error('--vid1-host-backend requires DSP acceleration and a sustained native-video session')
+    if args.rear_camera_source and not (args.camera and args.stream_frames):
+        parser.error('--rear-camera-source requires reverse focus during a native-video session')
     if args.ce_ddraw_provider and (not args.ce_build or not (args.native_menu or args.native_auto)):
         parser.error('--ce-ddraw-provider requires an audited CE build and native projection window')
     if args.peer_video_stop and (not args.native_menu or args.stream_frames or args.startup_fault or
@@ -1826,9 +1870,9 @@ def main():
     if args.gearhead_startup and (not args.stock_ui or not args.stream_frames or
                                  (args.cycles != 1 and not args.soak_seconds)):
         parser.error('--gearhead-startup requires --stock-ui, --stream-frames and a single cycle')
-    if args.soak_seconds and (not args.gearhead_startup or args.reopen or
-                              args.soak_seconds < 1 or args.seconds < args.soak_seconds + 120):
-        parser.error('--soak-seconds requires Gearhead streaming, no manual reopen and 120 seconds of boot margin')
+    if args.soak_seconds and (not args.gearhead_startup or args.soak_seconds < 1 or
+                              args.seconds < args.soak_seconds + 120):
+        parser.error('--soak-seconds requires Gearhead streaming and 120 seconds of boot margin')
     if args.min_free_gib < 0 or (args.min_free_gib and not args.stream_frames):
         parser.error('--min-free-gib requires a positive reserve and the native streaming test')
     if args.field_log and (not args.ce_build or not args.stream_frames):

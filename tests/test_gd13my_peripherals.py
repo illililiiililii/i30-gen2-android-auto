@@ -15,7 +15,8 @@ from gd13my_display import (CONFIG, CONTROL, DISPC, GFX_ATTRIBUTES, GFX_BA0, GFX
                             uyvy_rgb_software)
 from gd13my_block_clock import install_block_clock
 from gd13my_bluetooth import VirtualParrot
-from gd13my_gnss import GnssFix, VirtualGnss, nmea
+from gd13my_camera import CameraIsp
+from gd13my_gnss import GnssFix, VehiclePulseInput, VirtualGnss, nmea
 from gd13my_mmio import (ClockManager, DebugUart, EmptyI2c, GpTimer, MicomCdp, OmapIntc, OmapSdMa, OmapUart, QuartUart,
                          I2cBus, PowerRegisters, ReadOnlyHsMmc, SdMaIrq, SyncTimer, TouchController, boot_devices)
 from gd13my_musb import HostMusb, UsbTransferError, UsbTransferPending
@@ -312,6 +313,50 @@ class HostMusbTests(unittest.TestCase):
 
 
 class Gd13myPeripheralTests(unittest.TestCase):
+    def test_gps1_vehicle_pulses_raise_gpio2_irq_and_preserve_reverse_input(self):
+        sensors = VehiclePulseInput(3600)
+        board = boot_devices(DebugUart(), timer_irq=True, vehicle_sensors=sensors)
+        gpio2, gpio3 = (board[base][1] for base in (0x49050000, 0x49052000))
+        gpio2.write(0x48, 4, sensors.SPEED_PIN)
+        gpio2.write(0x64, 4, sensors.SPEED_PIN)
+        sensors.service(0, 1000, 10)
+        sensors.service(99, 1000, 10)
+        self.assertFalse(gpio2.irq_pending())
+        sensors.service(100, 1000, 10)
+        self.assertTrue(gpio2.irq_pending())
+        sensors.service(200, 1000, 10)
+        self.assertEqual((sensors.emitted, sensors.missed), (1, 1))
+        gpio2.write(0x18, 4, sensors.SPEED_PIN)
+        sensors.service(300, 1000, 10)
+        self.assertEqual(sensors.emitted, 2)
+        sensors.set_reverse(True)
+        self.assertEqual(gpio3.read(0x38, 4), sensors.REVERSE_PIN)
+
+    def test_camera_dma_commits_pixels_before_irq_and_stops_on_signal_loss(self):
+        camera = CameraIsp(now=lambda: 0)
+        start = 0x80001000
+        width, height, pitch = 720, 480, 1440
+        memory = {}
+        def write(address, pixels):
+            self.assertFalse(camera.irq_pending())
+            memory[address] = pixels
+        for offset, value in ((camera.CTRL, camera.CCDC_CLOCK), (camera.PCR, 1),
+                              (camera.SYN_MODE, camera.CAPTURE_WRITE), (camera.IRQ_ENABLE, camera.FRAME_IRQ),
+                              (camera.HORZ_INFO, width * 2 - 1), (camera.VERT_LINES, height - 1),
+                              (camera.STRIDE, pitch), (camera.ADDRESS, start)):
+            camera.write(offset, 4, value)
+        camera.service(lambda address, length: address == start and length == pitch * height, write)
+        self.assertEqual(len(memory[start]), pitch * height)
+        self.assertEqual(memory[start][:4], b'\x80\x18\x80\x18')
+        self.assertTrue(camera.irq_pending())
+        camera.write(camera.IRQ_STATUS, 4, camera.FRAME_IRQ)
+        self.assertFalse(camera.irq_pending())
+        self.assertEqual(camera.completed_irqs, 1)
+        camera.decoder.signal = False
+        camera.service(lambda *_: True, self.fail)
+        self.assertEqual(camera.decoder.read(0x10), 0)
+        self.assertEqual(camera.frames, 1)
+
     def test_quart_word_registers_and_dlab_do_not_alias_uart_fifo_or_interrupt_enable(self):
         quart = QuartUart()
         quart.write(2, 2, 0x100)
@@ -762,6 +807,21 @@ class Gd13myPeripheralTests(unittest.TestCase):
         display.write(DISPC + CONTROL, 4, 0x21)
         self.assertNotIn('uyvy_planes', display.capture_rgb(read, contains)[0])
 
+    def test_dispc_scales_uyvy_from_input_picture_size_at_the_graphics_key(self):
+        display = LcdDisplay()
+        display.uyvy_converter = uyvy_rgb_software
+        front, rear, key = 0x84000000, 0x84001000, 0xf818
+        pixels = {front: struct.pack('<H', key) * 16, rear: bytes.fromhex('5a51f051') * 2}
+        for register, value in ((GFX_BA0, front), (GFX_SIZE, 0x30003), (GFX_ATTRIBUTES, 0x0d),
+                                (GFX_ROW_INC, 1), (GFX_PIXEL_INC, 1), (CONFIG, GFX_DESTINATION_KEY),
+                                (TRANS_COLOR, key), (0x14c, rear), (0x158, 0x30003), (0x15c, 0x77),
+                                (0x168, 1), (0x16c, 1), (0x174, 0x10001), (CONTROL, 0x21)):
+            display.write(DISPC + register, 4, value)
+        report, frame = display.capture_rgb(lambda address, size: pixels[address][:size],
+                                            lambda address, size: size <= len(pixels.get(address, b'')))
+        self.assertEqual(report.get('uyvy_planes'), 1)
+        self.assertEqual(frame[-48:], bytes.fromhex('ff0000') * 16)
+
     def test_map_rgb565_flips_rows_without_overwriting_padding(self):
         display = LcdDisplay()
         base = 0x84000000
@@ -799,7 +859,7 @@ class Gd13myPeripheralTests(unittest.TestCase):
     def test_eps_calendar_i2c_repeated_start_control_nack_and_date_write(self):
         now = [datetime(2026, 12, 7, 20, 28, 9, tzinfo=timezone.utc).timestamp()]
         clock = EpsonRtc(lambda: now[0])
-        bus = I2cBus(0x51, clock)
+        bus = I2cBus({0x51: clock})
         bus.write(bus.ADDRESS, 2, 0x51)
         bus.write(4, 2, bus.TX | bus.RX | bus.READY)
         bus.write(bus.COUNT, 2, 1)

@@ -22,3 +22,23 @@ $py = "$env:LOCALAPPDATA/i30-phase2-venv/Scripts/python.exe"
 ## 통합 시험 실행
 
 `tools/run_gd13my_virtual_phone.ps1 -Stress`의 기본 연속 부하는 10,800초다. `-SoakSeconds`로 짧은 회차를 분리하고 `-Cycles`로 재시작 횟수를 지정한다. `-Acceleration directdraw`는 색상 키가 수정된 공급자를 사용한다. 결과 JSON의 `soak_requested_seconds`와 `soak_elapsed_seconds`를 함께 확인한다.
+
+## WinCE VID1 호스트 디코드
+
+**VERIFIED · 가상 WinCE.** 선택형 경로는 .061의 원래 `videodev.dll` 코드 서명과 실행 가능한 페이지 매핑을 확인한다. 두 가상 USB 세션에서 실제 `VID_IOControl` 진입점 `0xd35b9cd0`의 H.264 초기화 두 번과 디코드 40회를 처리했다. Windows D3D11VA가 40프레임을 디코딩했고 호출자가 넘긴 게스트 RAM에 30,720,000바이트의 UYVY를 기록한 뒤 성공을 반환했다. 두 슬롯을 해제했다. 영상 ACK는 22/22와 18/18이었고 최종 LCD 세 지점이 녹색으로 갱신됐다. 가상 후진 선점 뒤 투사와 순정 화면이 돌아왔다. 이 에뮬레이터는 VID 요청을 동기로 완료한다. 실제 C64x+, 물리 EDMA, 캐시 일관성 및 DMB 튜너는 별도 검증 범위다.
+
+동일 800×480 Annex B 60프레임을 호스트 UYVY 출력 버퍼에 기록했을 때 세 백엔드의 SHA-256은 일치했다. 시간은 호스트 벽시계이며 RSS 증가는 각 경로의 호출 직전 기준이다.
+
+| 호스트 백엔드 | 프레임 처리 중앙값 | 처리량 | 프로세스 CPU 시간 | RSS 증가 |
+| --- | ---: | ---: | ---: | ---: |
+| 소프트웨어 | 0.868 ms | 672.3 FPS | 0.297 s | 6.20 MiB |
+| D3D11VA | 3.024 ms | 244.1 FPS | 0.500 s | 17.12 MiB |
+| DXVA2 | 3.088 ms | 212.4 FPS | 0.266 s | 28.51 MiB |
+
+기본 소프트웨어 경로를 유지했다. 선택형 호스트 가속은 `--vid1-host-backend d3d11va` 또는 `dxva2`로 설정한다. 하드웨어 디코드가 실패하면 기존 호스트 H.264 디코더의 소프트웨어 재개를 사용한다. 게스트가 지원 범위 밖 입력이나 표면을 제출하면 기존 AA 폴백을 사용한다.
+
+## 후방 영상 및 GPS1 입력
+
+**VERIFIED · 가상 WinCE.** `camera.dll`의 ADV7180 I2C2 주소 `0x21`, ISP `0x480bc000` 및 CCDC `0x480bc600`을 대조했다. 순정 드라이버가 NTSC 상태를 읽고 물리 `0x84177000`을 지정했다. 데스크톱 시험에서 캡처 버퍼 쓰기 167회와 순정 IST의 IRQ24 확인 167회를 얻었다. 이어진 가상폰 시험에서 720×576 UYVY 캡처 버퍼를 읽는 순정 DISPC VID2의 700×476 입력과 800×480 출력을 확인했다. 첫 시험 영상의 27초 표시와 순정 주차선이 최종 LCD 픽셀에 함께 나타났다. 후진 해제 뒤 AA 영상이 복귀했다. [ADV7180 상태 레지스터](https://www.analog.com/media/en/technical-documentation/data-sheets/adv7180.pdf#page=24) · [OMAP3 CCDC 레지스터](https://sources.debian.org/src/linux/6.1.4-1/drivers/media/platform/ti/omap3isp/ispreg.h)
+
+**VERIFIED · 정적·장치 단위 시험.** 순정 `GPS1:` 속도 스레드가 기다리는 이벤트는 GPIO57의 시스템 인터럽트에 연결된다. 순정 IOCTL은 GPIO93을 후진 입력으로 읽는다. COM2 시험 GPS의 속도 제어를 GPIO57에, 뷰어의 후진 상태를 GPIO93에 연결했다. 4,000펄스/km는 시험 프로필이며 실제 차량 보정값은 확인되지 않았다. 순정 Trimble/GNB fix와 지도 위치 적용은 미검증이다.

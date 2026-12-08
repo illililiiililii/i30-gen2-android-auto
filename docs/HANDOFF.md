@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+가상 WinCE VID1의 호스트 디코드, 순정 후방 CCDC·DISPC, COM4 기동 및 반복 TFAT16 감사 결과는 `build/gd13my-autonomous-stability/`와 C: 로컬 시험 폴더에서 재개한다. [구간별 검증](testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
+
 DirectDraw LCD 복구와 PC 전용 WGL·영상 디코드, I2C 시계, NMEA, PCM 시험의 인자와 근거를 기록했다. `build/gd13my-ddraw-key-provider/`에 별도 SDK 공급자를 보관한다. 실폰 APP과 설정 기준점 및 시험 캡처는 C:의 로컬 작업 폴더에 있다. [에뮬레이터 시험](testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)
 
 `build/gd13my-final-polish/`에 새 CE 빌드, APP·복원 검증, 가상폰 시험 및 장시간 시험용 상세 UART 비활성 빌드를 보관했다. [최종 안정성 점검](testing/GD13MY_FINAL_STABILITY.md)

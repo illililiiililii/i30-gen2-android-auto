@@ -8,8 +8,6 @@ from pathlib import Path
 from statistics import median
 from time import perf_counter, sleep
 
-import av
-
 DURATION = 30
 FPS = 10
 SIZE = (352, 240)
@@ -65,6 +63,8 @@ def marker(width, height, sample):
 
 
 def video_frames(width, height):
+    import av
+
     for index in range(DURATION * FPS):
         picture = av.VideoFrame(width, height, 'yuv420p')
         luma, u, v = picture.planes
@@ -79,6 +79,8 @@ def video_frames(width, height):
 
 
 def write_clip(path, size, *, annex_b=None):
+    import av
+
     width, height = size
     with av.open(str(path), mode='w', format='mp4') as container:
         stream = container.add_stream('libx264', rate=FPS)
@@ -140,6 +142,8 @@ def scanout_reference(paced):
 
 
 def check_clip(path):
+    import av
+
     frame_ids, times, pts = [], [], []
     started = perf_counter()
     with av.open(str(path)) as source:
@@ -157,6 +161,7 @@ def check_clip(path):
 
 
 def check_arm_software(build, path):
+    import av
     from verify_ce_vid1_video import Vid1
 
     class CountdownDecode(Vid1):

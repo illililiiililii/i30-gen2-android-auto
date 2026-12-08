@@ -1,5 +1,7 @@
 # 다음 작업
 
+COM4 기동 뒤 순정 Bluetooth 앱의 완료 이벤트, DMB 튜너와 SPI 데이터 인계, GPS1의 실제 지도 fix를 조사한다. 후방 시험 영상과 가상 VID1의 LCD 출력이 확보됐으며 실폰과 실장치 상태 전환은 별도로 검증한다. [현재 증거](testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
+
 수정 DirectDraw 공급자의 실폰 WinUSB 출력, Trimble의 순정 GPS fix 조건, AA와 순정 안내의 실폰 동시 출력과 순정 버튼음·라디오·미디어를 검증한다. 순정 안내 WAV는 PC에서 확인했다. [이번 계측](testing/GD13MY_EMULATOR_HARDWARE_FIDELITY.md)
 
 2026-12-09 PC의 기존 뷰어를 닫은 뒤, 준비한 3시간 WinCE 가상폰 시험에서 여섯 세션의 표시·터치·오디오 자원 반환을 확인한다. [실행과 중지 조건](testing/GD13MY_FINAL_STABILITY.md#2026-12-09-무인-스트레스-준비)

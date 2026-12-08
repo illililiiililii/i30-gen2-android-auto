@@ -2,7 +2,7 @@
 
 ## 2026-12-08 COM4·버튼음과 통합 안정화
 
-순정 COM4의 UART 레지스터와 GPIO28 인터럽트, GPIO92 리셋을 모델링했다. .061 WinCE에서 기동 알림 아홉 바이트를 읽고 Bluetooth 정상 기동 분기에 들어갔으며 폰 메뉴 초기화 완료는 계속 조사한다. 가상 MICOM의 `D0 59` 상태 응답으로 순정 버튼음 설정과 `D0 E1 01` 요청을 확인했다. 저장된 TFAT16 저널 두 개에서 각 512바이트의 파티션 감소를 재검사했다. 실기 설치는 HOLD다. [근거, 한계와 재현](docs/testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
+순정 COM4의 UART 레지스터와 GPIO28 인터럽트, GPIO92 리셋을 모델링했다. .061 WinCE에서 기동 알림 아홉 바이트를 읽고 Bluetooth 정상 기동 분기에 들어갔으며 폰 메뉴 초기화 완료는 계속 조사한다. 가상 MICOM의 `D0 59` 상태 응답으로 순정 버튼음 설정과 `D0 E1 01` 요청을 확인했다. 가상 WinCE VID1의 D3D11VA 디코드 40프레임과 최종 LCD 출력, 순정 카메라의 CCDC·IRQ24와 주차선이 겹친 카운트다운을 확인했다. 저장된 TFAT16 저널 두 개에서 각 512바이트의 파티션 감소를 재검사했다. 실기 설치는 HOLD다. [근거, 한계와 재현](docs/testing/GD13MY_AUTONOMOUS_STABILIZATION.md)
 
 ## 2026-12-08 PC 하드웨어·순정 오디오 후속
 
