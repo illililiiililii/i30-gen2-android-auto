@@ -38,17 +38,19 @@ NAV_BUTTONS = {
     1276: ('pressed', 'flag'), 1277: ('disabled', 'flag'), 1278: ('normal', 'flag'),
 }
 MAIN_SHOT = 45
+AA_WIDTH = 344
+AA_HEIGHT = 62
 # Verified control record offsets in the sealed NMN01 shot. The final field is
 # the original event ID. The first pair of left buttons are alternative states.
 MAIN_CONTROLS = {
-    0xa6: ((514, 84, 247, 113, 2), (410, 81)),
-    0x17b: ((44, 84, 247, 113, 15), (143, 81)),
-    0xf4c: ((44, 84, 247, 113, 1), (143, 81)),
-    0x109f: ((541, 206, 255, 114, 3), (410, 189)),
-    0x11b3: ((4, 206, 255, 124, 4), (143, 189)),
-    0x12c7: ((514, 334, 247, 113, 5), (410, 297)),
-    0x20fc: ((39, 330, 255, 124, 31), (143, 297)),
-    0x2438: ((295, 412, 210, 53, 32513), (295, 412)),
+    0xa6: ((514, 84, 247, 113, 2), (20, 99, 247, 111)),
+    0x17b: ((44, 84, 247, 113, 15), (20, 224, 247, 111)),
+    0xf4c: ((44, 84, 247, 113, 1), (20, 224, 247, 111)),
+    0x109f: ((541, 206, 255, 114, 3), (276, 99, 247, 111)),
+    0x11b3: ((4, 206, 255, 124, 4), (276, 224, 247, 111)),
+    0x12c7: ((514, 334, 247, 113, 5), (532, 99, 247, 111)),
+    0x20fc: ((39, 330, 255, 124, 31), (532, 224, 247, 111)),
+    0x2438: ((295, 412, 210, 53, 32513), ((800 - AA_WIDTH) // 2, 369, AA_WIDTH, AA_HEIGHT)),
 }
 MAIN_CAPTIONS = {'1621', '1622', '1624', '1625', '1626', '1627', '5043'}
 NAV_SHOTS = set(range(5, 64)) | set(range(65, 118))
@@ -207,64 +209,101 @@ def paint_main(image, width, height, stride, number):
     info = icon in ('satellite', 'firmware')
     if info and (width, height) != (298, 108):
         raise ValueError('Unexpected system-information button geometry')
-    icon_x = {'satellite': 235, 'firmware': 55}.get(icon, 40)
+    icon_x = {'satellite': 235, 'firmware': 55}.get(icon, 123)
+    icon_y = 52 if info else 36
     right = width - 7 if info else 243
     fill, edge, mark, ink = {
-        'normal': ((24, 44, 67), (52, 79, 105), (38, 73, 107), (198, 229, 248)),
-        'pressed': ((31, 82, 125), (105, 185, 230), (43, 110, 161), (236, 249, 255)),
-        'disabled': ((17, 32, 49), (34, 54, 72), (25, 44, 63), (103, 126, 144)),
+        'normal': ((24, 41, 61), (41, 65, 92), (34, 58, 90), (190, 221, 255)),
+        'pressed': ((36, 76, 126), (127, 189, 241), (44, 92, 147), (240, 250, 255)),
+        'disabled': ((14, 27, 42), (26, 44, 63), (21, 39, 58), (118, 142, 165)),
     }[state]
     for y in range(height):
         for x in range(width):
             pos = (height - y - 1) * stride + x
-            distance = rounded_distance(x, y, 3, 9, right, 96, 15)
+            distance = rounded_distance(x, y, 3, 3, right, 97 if info else 106, 18)
             color = CANVAS
             if distance <= 0:
                 color = mix(edge, fill, min(1, -distance))
-                if rounded_distance(x, y, icon_x - 23, 29, icon_x + 23, 75, 11) <= 0:
-                    color = mix(mark, ink, glyph_ink(icon, x - icon_x, y - 52))
-                if not info and state != 'disabled' and 219 <= x <= 231 and 43 <= y <= 61:
-                    arrow = min(stroke(x, y, (222, 46), (228, 52)),
-                                stroke(x, y, (228, 52), (222, 58)))
-                    color = mix(color, ink, max(0, min(1, 1.35 - arrow)))
+                if rounded_distance(x, y, icon_x - 22, icon_y - 22, icon_x + 22, icon_y + 22, 12) <= 0:
+                    color = mix(mark, ink, glyph_ink(icon, x - icon_x, y - icon_y))
             image[pos] = rgb565(*color)
+
+
+def source_caption(source, stride, x, y, pressed):
+    r, g, b = channels(source[(52 - y) * stride + x])
+    return float(max(r, g, b) <= 56 if pressed else min(r, g, b) >= 165)
+
+
+def smooth_caption(source, stride, x, y, pressed):
+    left, top = int(x), int(y)
+    fx, fy = x - left, y - top
+    above = source_caption(source, stride, left, top, pressed) * (1 - fx)
+    above += source_caption(source, stride, left + 1, top, pressed) * fx
+    below = source_caption(source, stride, left, top + 1, pressed) * (1 - fx)
+    below += source_caption(source, stride, left + 1, top + 1, pressed) * fx
+    return above * (1 - fy) + below * fy
 
 
 def paint_aa_menu(source, stride, number):
     state = AA_MENU_STATES[number]
     fill, edge, glyph = {
-        'normal': ((25, 61, 93), (82, 144, 187), (237, 246, 255)),
-        'pressed': ((38, 102, 147), (125, 208, 247), (237, 246, 255)),
+        'normal': ((25, 65, 114), (83, 147, 204), (237, 246, 255)),
+        'pressed': ((38, 102, 157), (125, 208, 247), (237, 246, 255)),
         'disabled': ((22, 41, 63), (50, 71, 88), (132, 151, 167)),
     }[state]
-    image = source[:]
-    for y in range(53):
-        for x in range(210):
-            pos = (52 - y) * stride + x
-            distance = rounded_distance(x, y, 4, 3, 205, 49, 12)
+    image = array('H', [TRANSPARENT]) * (AA_WIDTH * AA_HEIGHT)
+    for y in range(AA_HEIGHT):
+        for x in range(AA_WIDTH):
+            pos = (AA_HEIGHT - 1 - y) * AA_WIDTH + x
+            distance = rounded_distance(x, y, 2, 2, AA_WIDTH - 3, AA_HEIGHT - 3, 17)
             if distance > 0:
-                image[pos] = TRANSPARENT
                 continue
-            r, g, b = channels(source[pos])
-            is_label = 53 <= x <= 194 and 13 <= y <= 36
-            bright = min(r, g, b) >= 165
-            dark = max(r, g, b) <= 56
-            if is_label and (dark if state == 'pressed' else bright):
-                image[pos] = rgb565(*glyph)
-            elif rounded_distance(x, y, 15, 10, 49, 42, 9) <= 0:
-                image[pos] = rgb565(*mix((42, 93, 135), glyph, glyph_ink('projection', x - 32, y - 26)))
-            else:
-                image[pos] = rgb565(*mix(edge, fill, min(1, -distance)))
+            shade = mix(edge, fill, min(1, -distance))
+            if 92 <= x <= 254 and 18 <= y <= 44:
+                alpha = smooth_caption(source, stride, 53 + (x - 92) * 0.87,
+                                       12 + (y - 18) * 0.9, state == 'pressed')
+                shade = mix(shade, glyph, alpha)
+            elif rounded_distance(x, y, 36, 10, 78, 51, 11) <= 0:
+                shade = mix((48, 98, 152), glyph, glyph_ink('projection', x - 57, y - 31))
+            image[pos] = rgb565(*shade)
     return image
+
+
+def resize_aa_resources(result, index, data_start, replacements):
+    if not replacements:
+        return
+    first = data_start + unpack_from('<I', result, index + min(replacements) * 20 + 16)[0]
+    tail = bytearray()
+    cursor = first
+    for number, pixels in replacements.items():
+        entry = index + number * 20 + 16
+        start = data_start + unpack_from('<I', result, entry)[0]
+        if start != cursor:
+            raise ValueError('Expected contiguous Android Auto resources at the GCF tail')
+        end = start + 7 + unpack_from('<I', result, start + 3)[0]
+        offset, _, _, _, _ = bitmap_layout(result, start)
+        block = bytearray(result[start:offset])
+        size = len(block) + len(pixels)
+        pack_into('<IHH', block, 3, size - 7, AA_WIDTH, AA_HEIGHT)
+        pack_into('<I', block, 13, size - 11)
+        pack_into('<ii', block, 29, AA_WIDTH, AA_HEIGHT)
+        pack_into('<I', block, 45, len(pixels))
+        pack_into('<I', result, entry, first + len(tail) - data_start)
+        tail.extend(block)
+        tail.extend(pixels)
+        cursor = end
+    if cursor != len(result):
+        raise ValueError('Unexpected data after the Android Auto resources')
+    result[first:] = tail
 
 
 def layout_main_menu(result, shot):
     shot_start = unpack_from('<I', result, 20)[0]
     shot_start += unpack_from('<I', result, 44 + MAIN_SHOT * 20 + 16)[0]
-    for offset, (original, position) in MAIN_CONTROLS.items():
+    for offset, (original, geometry) in MAIN_CONTROLS.items():
         if unpack_from('<5H', shot, offset + 12) != original:
             raise ValueError('Unexpected main menu control geometry or event')
-        pack_into('<2H', result, shot_start + offset + 12, *position)
+        pack_into('<4H', result, shot_start + offset + 12, *geometry)
     captions = set()
     for offset in range(len(shot) - 63):
         if shot[offset:offset + 3] != b'\x09\x3c\0':
@@ -274,8 +313,7 @@ def layout_main_menu(result, shot):
             continue
         # These captions are stock resource IDs. The existing renderer and the
         # state-dependent normal/disabled colors still supply the actual text.
-        pack_into('<4I', result, shot_start + offset + 7, 77, 30, 215, 73)
-        pack_into('<I', result, shot_start + offset + 27, 37)
+        pack_into('<6I', result, shot_start + offset + 7, 10, 62, 237, 105, 0, 37)
         captions.add(caption)
     if captions != MAIN_CAPTIONS:
         raise ValueError(f'Unexpected main menu caption set: {sorted(captions)}')
@@ -288,7 +326,7 @@ def theme_gcf(data, path):
     lut = [palette(word) for word in range(65536)]
     silver_lut = [silver_palette(word) for word in range(65536)]
     result = bytearray(data)
-    changed, preserved = [], []
+    changed, preserved, aa_bitmaps = [], [], {}
     for number in range(count):
         entry = index + number * 20
         key = data[entry:entry + 16]
@@ -326,7 +364,9 @@ def theme_gcf(data, path):
         elif path == NAV and number in AA_MENU_STATES:
             if (width, height) != (210, 53):
                 raise ValueError('Unexpected Android Auto button size')
-            dest = paint_aa_menu(source, stride, number)
+            aa_bitmaps[number] = paint_aa_menu(source, stride, number).tobytes()
+            changed.append(number)
+            continue
         else:
             lookup = silver_lut if silver_button(source, width, height, stride) else lut
             dest = array('H', (lookup[word] for word in source))
@@ -340,6 +380,7 @@ def theme_gcf(data, path):
     assert result[:data_start] == data[:data_start] and len(result) == len(data)
     if path == NAV:
         layout_main_menu(result, shots[MAIN_SHOT])
+        resize_aa_resources(result, index, data_start, aa_bitmaps)
     return bytes(result), {'changed_resources': changed, 'preserved_camera_resources': preserved}
 
 
@@ -351,7 +392,7 @@ def repack(header, payload, replacements):
     for (path, original), (_, _, _, entry, chunks) in zip(
             inventory.items(), read_members(header, payload), strict=True):
         new = replacements.get(path)
-        if new is not None and path not in AA_UI and len(new) != len(original):
+        if new is not None and path not in AA_UI and path != NAV and len(new) != len(original):
             raise ValueError(f'Theme must preserve installed allocation: {path}')
         if new is not None:
             unpacked_delta += len(new) - len(original)
@@ -361,8 +402,8 @@ def repack(header, payload, replacements):
             length, prior = chunk['bytes'], int(chunk['offset'], 16)
             if new is not None and i == len(chunks) - 1:
                 length = len(new) - offset
-            if length <= 0:
-                raise ValueError('Unexpected empty APP chunk')
+            if not 0 < length <= 32 * 1024 * 1024:
+                raise ValueError('Unexpected APP chunk size')
             data = (original if new is None else new)[offset:offset + length]
             encoded = payload[prior:prior + chunk['packed_bytes']] if new is None else zlib.compress(data, 9)
             record = int(chunk['header_md5_offset'], 16)

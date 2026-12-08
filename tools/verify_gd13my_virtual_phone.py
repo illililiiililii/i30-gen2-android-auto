@@ -769,6 +769,7 @@ class NativeMenuVideoRun(GuestVideoRun):
     menu_touch_at = None
     projection_tap_sent = False
     auto_projection = False
+    native_menu_touch = (399, 439)
 
     def recover_usb_link(self, _reason):
         # The virtual test owns cable detach and peer replacement. The viewer's
@@ -808,7 +809,7 @@ class NativeMenuVideoRun(GuestVideoRun):
                     self.menu_button.set()
                     self.menu_retried = True
             if self.menu_touch_at is not None and now >= self.menu_touch_at:
-                self.tap(399, 439)
+                self.tap(*self.native_menu_touch)
                 self.projection_tap_sent = True
 
 
@@ -1235,7 +1236,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         elif self.stage == 'map-reopen-menu' and monotonic() >= self.restore_at:
             # The guest's listener-ready marker triggers attachment.
             self.replace_phone(attach=False)
-            self.tap(399, 439)
+            self.tap(*self.native_menu_touch)
             self.stage = 'map-reopen-frame'
         elif self.stage == 'map-reopen-frame' and phone.tls.ready and phone.acks:
             pixels = self.projection_pixels()
@@ -1666,6 +1667,8 @@ def verify(args):
                          **({'display_mode': 2, 'assist_navi_start': True, 'assist_touch_calibration': True}
                             if native_navigation else {}))
             run.capture_ddraw = bool(args.ce_ddraw_provider)
+            if args.native_menu_touch is not None:
+                run.native_menu_touch = tuple(args.native_menu_touch)
             if args.vid1_host_backend:
                 run.attach_host_vid1(args.vid1_host_backend)
             if args.host_filetime:
@@ -1952,6 +1955,8 @@ def main():
                       help='Use the patched stock menu with the original navigation PE as the GLES reference')
     mode.add_argument('--native-auto', type=Path, metavar='STOCK_GDDNAVI',
                       help='Verify the guest boot-auto receiver without tapping the Android Auto menu')
+    parser.add_argument('--native-menu-touch', nargs=2, type=int, metavar=('X', 'Y'),
+                        help='Use a different launcher position on the 800x480 native menu')
     parser.add_argument('--calibrate', action='store_true', help='Complete the stock touch calibration before creating the test window')
     parser.add_argument('--expect-night-sensor', action='store_true',
                         help='Require the night-mode sensor subscription and initial event')
@@ -2007,6 +2012,10 @@ def main():
     parser.add_argument('--virtual-bluetooth', action='store_true', help='Attach the virtual COM4 startup link')
     parser.add_argument('--boot-clock-mhz', type=float, default=4.5)
     args = parser.parse_args()
+    if args.native_menu_touch is not None:
+        x, y = args.native_menu_touch
+        if not args.native_menu or not (0 <= x < 800 and 0 <= y < 480):
+            parser.error('--native-menu-touch requires --native-menu and coordinates inside 800x480')
     if args.vid1_host_backend and (args.acceleration != 'dsp' or not args.stream_frames):
         parser.error('--vid1-host-backend requires DSP acceleration and a sustained native-video session')
     if args.rear_camera_source and not (args.camera and args.stream_frames):
