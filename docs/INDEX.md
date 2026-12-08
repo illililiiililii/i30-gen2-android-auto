@@ -6,6 +6,7 @@
 
 ## 먼저 읽을 문서
 
+- [GD13MY .061 순정 UI 후속 리뉴얼과 화면별 검증](testing/GD13MY_REMAINING_UI.md)
 - [GD13MY .061 콕핏 UI와 후보 검증](testing/GD13MY_COCKPIT_UI.md)
 - [GD13MY .061 실기 설치 용량·읽기 전용 사전 검사](testing/GD13MY_FIELD_INSTALL_PREFLIGHT.md)
 

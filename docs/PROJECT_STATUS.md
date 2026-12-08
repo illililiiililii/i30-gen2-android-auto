@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+`4d83c63` 후속 PC 후보에서 목적지 3열 그리드, 지도 주·야간 조작, 주소 입력, 경로 정보, 내비 설정, FM1, DMB, iPod 대기와 부팅 경고를 작업했다. 목적지 순정 이벤트 8개의 위치·크기를 읽어 대조했다. APP 파일의 설치 사용량은 기존 후보와 같다. 삼성폰 AOA 연결 뒤 AAP에서 응답이 없어 실폰 검증은 미완료다. 실기 설치는 **HOLD**다. [후속 후보와 화면별 검증](testing/GD13MY_REMAINING_UI.md)
+
 `6aee528`의 APP은 동결됐다. DiskA 적용 최대 167,013,888바이트를 .061 WinCE에서 계측하고 공간 부족 오류 112와 마커 잔류를 확인했다. 읽기 전용 WinCE 진단과 별도 가속 계측 빌드를 준비했다. 실제 독립 복구 및 배포 TLS 자격 미확보로 설치는 **HOLD**다. [실기 사전 검사와 계측](testing/GD13MY_FIELD_INSTALL_PREFLIGHT.md)
 
 `3072108`에서 엄격 TLS를 유지한 삼성폰 재연결과 AA 종료 뒤 수동 재실행을 확인했다. Windows 런처를 추가하고 800×480 UI를 정리했다. 최신 APP에서는 VID1 packed UYVY가 지원되는 DirectDraw 공급자로 전달된다. 12프레임 가상폰에서 LCD·PCM·카메라·재실행·자원 반환을 확인했다. 실기 설치는 **HOLD**다. [증거 수준과 배포 매체](testing/GD13MY_PRODUCT_AND_LAUNCHER.md)

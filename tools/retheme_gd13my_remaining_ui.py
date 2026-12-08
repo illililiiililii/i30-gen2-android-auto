@@ -529,6 +529,25 @@ def strip(source, count, icon=None):
     return result
 
 
+def service_list(source):
+    result = strip(source, 4)
+    step = source.width // 4
+    draw = ImageDraw.Draw(result)
+    for state in (1, 3):
+        x = state * step + 5
+        draw.line((x, 11, x, source.height - 12), fill=(24, 82, 135), width=3)
+    return result
+
+
+def service_arrow(source, icon):
+    result = Image.new('RGB', source.size, transparent(source))
+    draw = ImageDraw.Draw(result)
+    w = source.width // 4
+    for state in range(4):
+        glyph(draw, icon, state * w + w // 2, source.height // 2, LIGHT[state][2])
+    return result
+
+
 def entertainment_resource(path, number, source):
     if path == AV:
         if number in AV_BODY:
@@ -553,6 +572,15 @@ def entertainment_resource(path, number, source):
             return radio_preset(source, RADIO_PRESETS[number])
         if number in AV_ACTIONS:
             return strip(source, AV_ACTIONS[number])
+        if number in (68, 538):
+            return service_list(source)
+        if number in (142, 143):
+            return service_arrow(source, 'page-up' if number == 142 else 'page-down')
+        if number == 112:
+            result = well(source)
+            ImageDraw.Draw(result).line((12, source.height // 2, source.width - 13, source.height // 2),
+                                        fill=BORDER)
+            return result
         if number == 160:
             return strip(source, 2, 'back')
         if number == 596:
