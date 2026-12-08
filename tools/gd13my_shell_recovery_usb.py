@@ -106,6 +106,41 @@ def usb_partition_offset(source):
     return start * 512
 
 
+def staged_usb(source, bundle):
+    """Boot a verified staged USB tree over a read-only FAT fixture."""
+    import json
+    from shutil import copyfileobj
+    from stage_gd13my_media import host_files, verify_copy
+
+    offset = usb_partition_offset(source)
+    tree = bundle / 'USB'
+    manifest = json.loads((bundle / 'manifest.json').read_bytes())['files']
+    verify_copy(tree, manifest)
+    files = host_files(tree)
+    expected = {f'/{key}': entry['sha256'] for key, entry in manifest.items()}
+    with PyFatBytesIOFS(UsbFixture(source), offset=offset) as fs:
+        before = inventory(fs)
+    if before.keys() != expected.keys():
+        raise ValueError('Staged tree and base USB fixture have different paths')
+    changed = [path for path, digest in expected.items() if before[path] != digest]
+    fixture = UsbFixture(source)
+    fixture.allow_write = True
+    with PyFatBytesIOFS(fixture, offset=offset) as fs:
+        paths = {path.casefold(): path for path in fs.walk.files('/')}
+        for path in changed:
+            fs.remove(paths[path])
+            with files[path[1:]].open('rb') as data, fs.openbin(paths[path], 'w') as dest:
+                copyfileobj(data, dest, 1 << 20)
+    mounted = UsbFixture(source)
+    mounted.blocks = fixture.blocks
+    with PyFatBytesIOFS(mounted, offset=offset) as fs:
+        if inventory(fs) != expected:
+            raise ValueError('Virtual USB readback differs from the staged tree')
+    result = UsbFixture(source)
+    result.blocks = fixture.blocks
+    return result, {'files_verified': len(expected), 'changed_paths': sorted(changed)}
+
+
 def shell_probe_usb(source, compiler, work):
     offset = usb_partition_offset(source)
     fixture = UsbFixture(source)

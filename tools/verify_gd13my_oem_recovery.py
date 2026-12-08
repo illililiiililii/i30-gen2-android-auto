@@ -303,6 +303,15 @@ def main():
     absent = reports['empty_application_tree']
     assert absent['normal'][-1] == absent['forced_without_media'][-1] == explorer
     assert absent['forced_with_media'][-1] == ['shell_execute', r'\Temp\AVNRecovery.exe']
+    with PyFatFS(str(args.disk), offset=PARTITION_OFFSET, read_only=True) as fs:
+        assert fs.exists(APP)
+        forced_without_media = launch(image, fs, forced=True, removable=False)
+        forced_with_media = launch(image, fs, forced=True, removable=True)
+    assert forced_without_media[-1] == explorer
+    assert forced_with_media[-1] == ['shell_execute', r'\Temp\AVNRecovery.exe']
+    assert not any(row[0] == 'create_process' for row in forced_without_media + forced_with_media)
+    reports['forced_before_existing_loader'] = {'without_media': forced_without_media,
+                                                'with_media': forced_with_media}
     assert reports['before_install'][1:3] == [['protect_partition_double', 'Part00', 0x12, True],
                                               ['protect_partition_double', 'Part02', 0x12, True]]
     assert reports['writable_marker_present'] == reports['before_install'][3:]

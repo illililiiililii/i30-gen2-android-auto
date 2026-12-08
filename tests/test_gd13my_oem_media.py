@@ -12,7 +12,7 @@ from view_gd13my import DISK_START_LBA, NAVIGATION_MENU_ACK, WindowedRun
 
 if find_spec('pyfatfs') is not None:
     from stage_gd13my_media import inventory, verify_copy
-    from verify_gd13my_oem_media import (OemMediaRun, installer_stage_passed, read_partition_journal,
+    from verify_gd13my_oem_media import (AppSnapshots, OemMediaRun, installer_stage_passed, read_partition_journal,
                                         read_recovery_journal, read_update_journal)
 else:
     OemMediaRun = None
@@ -20,6 +20,35 @@ else:
 
 @unittest.skipIf(OemMediaRun is None, 'Requires the OEM bench PyFatFS dependency')
 class OemMediaRunTests(unittest.TestCase):
+    def test_app_snapshots_capture_completed_blocks_at_separate_boundaries(self):
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            card = Mock(write_outcomes={'completed': 20}, overlay={10: b'a' * 512})
+            capture = AppSnapshots(directory, card)
+            capture.poll(1)
+            capture.checkpoint('app_member_dispatch', {'ticks': 2})
+            card.write_outcomes['completed'] += 1024
+            capture.poll(3)
+            card.overlay[10] = b'b' * 512
+            capture.checkpoint('component_cleanup', {'ticks': 4})
+            self.assertEqual((directory / 'partial-app.bin').read_bytes(), pack('<I', 10) + b'a' * 512)
+            self.assertEqual((directory / 'before-marker-removal.bin').read_bytes(),
+                             pack('<I', 10) + b'b' * 512)
+
+    def test_panel_attachment_is_deferred_and_only_runs_once(self):
+        run = OemMediaRun.__new__(OemMediaRun)
+        run.attach_with_panel = True
+        run.usb_attached_ticks = None
+        run.usb = Mock(high_speed=True)
+        run.ui_commands = []
+        run.clock_ticks = lambda: 150
+        run.usb.controller.set_cable.assert_not_called()
+        run.send_panel_command(['usb', 'attach'])
+        self.assertEqual(run.usb_attached_ticks, 150)
+        run.usb.controller.set_cable.assert_called_once_with(True, high_speed=True)
+        with self.assertRaises(ValueError):
+            run.send_panel_command(['usb', 'attach'])
+
     def test_staged_media_readback_rejects_changed_bytes_and_extra_files(self):
         with TemporaryDirectory() as folder:
             usb = Path(folder)
