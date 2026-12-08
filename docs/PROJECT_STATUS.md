@@ -1,6 +1,6 @@
 # 현재 프로젝트 상태
 
-.061 일반 OEM 설치와 독립 TFAT16 복구를 별도의 로컬 USB 파일 세트로 검증했다. 새 배포용 ARM DLL의 VID1 표시 실패와 핸들 종료 실패를 시험했다. 승인된 실기 독립 복구가 아직 입증되지 않아 설치는 **HOLD**다. [매체와 검증 범위](testing/GD13MY_DEPLOYMENT_RECOVERY_AND_VID1.md)
+.061 일반 OEM 설치와 독립 TFAT16 복구를 별도의 로컬 USB 파일 세트로 검증했다. 설치 중단 사본에서 외부 USB의 순정 비상 복구, 공식 119개, USB 없는 가상 콜드 부팅의 순정 메뉴를 확인했다. 새 배포용 ARM DLL의 VID1 표시 실패와 핸들 종료 실패를 시험했다. 승인된 실기 독립 복구가 아직 입증되지 않아 설치는 **HOLD**다. [매체와 검증 범위](testing/GD13MY_DEPLOYMENT_RECOVERY_AND_VID1.md)
 
 가상폰의 두 번째 USB 세션과 수동 재실행에서 영상과 비무음 PCM을 확인했다. DirectDraw는 후진 상태에서 USB를 분리·재연결한 뒤 영상과 McBSP PCM을 복원했다. PC 뷰어의 DMA 취소와 가상 MICOM 효과음 회귀를 확인했다. [AA 재연결과 오디오 안정화](testing/GD13MY_SECOND_SESSION_AUDIO.md)
 
