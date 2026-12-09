@@ -20,10 +20,11 @@ uint32_t SetTextColor(CE_HANDLE, uint32_t);
 
 enum {
     I30_UI_BACKGROUND = 0x25140a, I30_UI_HEADER = 0x522e19, I30_UI_RULE = 0x825a36,
-    I30_UI_PANEL = 0x4a2d1a, I30_UI_CONTROL = 0x935524, I30_UI_BORDER = 0xecb06b,
-    I30_UI_CONTROL_LOW = 0x4d2711, I30_UI_ACTIVE = 0xb0692a, I30_UI_ACTIVE_LOW = 0x5e3015,
-    I30_UI_PRESSED = 0xb77837, I30_UI_PRESSED_LOW = 0x733f18, I30_UI_FOCUS = 0xfacb7f,
-    I30_UI_EDGE = 0xfbd39f, I30_UI_TEXT = 0xfff6ef, I30_UI_MUTED = 0xd9bfa8,
+    I30_UI_PANEL = 0x4a2d1a, I30_UI_CONTROL = 0xfcf9f7, I30_UI_BORDER = 0xd3beaa,
+    I30_UI_CONTROL_LOW = 0xeee4dc, I30_UI_ACTIVE = 0xfeeeda, I30_UI_ACTIVE_LOW = 0xf2d3b1,
+    I30_UI_PRESSED = 0xefdac4, I30_UI_PRESSED_LOW = 0xe0c5ab, I30_UI_FOCUS = 0xe1a560,
+    I30_UI_EDGE = 0xfffcf9, I30_UI_TEXT = 0xfff6ef, I30_UI_MUTED = 0xd9bfa8,
+    I30_UI_BUTTON_TEXT = 0x472b12, I30_UI_SELECTION_LINE = 0xb77c39,
     I30_UI_WARNING = 0xa5d0ff,
     I30_UI_CENTER = 1, I30_UI_SINGLE_LINE = 0x24
 };
@@ -139,7 +140,11 @@ static inline void i30_ui_control(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *
                       pressed ? I30_UI_PRESSED_LOW : selected ? I30_UI_ACTIVE_LOW : I30_UI_CONTROL_LOW);
     const CeRect edge = {face.left + 10, face.top, face.right - 10, face.top + 1};
     i30_ui_fill(dc, edge, selected || focused ? I30_UI_FOCUS : I30_UI_EDGE);
-    i30_ui_text(dc, font, label, face, I30_UI_TEXT, I30_UI_CENTER);
+    if (selected) {
+        const CeRect selection = {face.left + 10, face.bottom - 4, face.right - 10, face.bottom - 2};
+        i30_ui_fill(dc, selection, I30_UI_SELECTION_LINE);
+    }
+    i30_ui_text(dc, font, label, face, I30_UI_BUTTON_TEXT, I30_UI_CENTER);
 }
 
 #endif
