@@ -271,14 +271,12 @@ typedef struct {
 static void paint_settings(CE_HANDLE dc, const SettingsView *view)
 {
     i30_ui_fill(dc, (CeRect){0, 0, 800, 480}, I30_UI_BACKGROUND);
-    i30_ui_fill(dc, (CeRect){0, 0, 800, 73}, I30_UI_HEADER);
-    i30_ui_fill(dc, (CeRect){0, 72, 800, 73}, I30_UI_RULE);
-    i30_ui_rounded(dc, (CeRect){24, 94, 780, 174}, I30_UI_PANEL);
-    i30_ui_rounded(dc, (CeRect){24, 189, 780, 269}, I30_UI_PANEL);
+    i30_ui_title(dc, view->heading, L"Android Auto 설정");
+    i30_ui_panel(dc, (CeRect){24, 94, 776, 174});
+    i30_ui_panel(dc, (CeRect){24, 189, 776, 269});
 #ifdef I30_RUNTIME_ACCELERATION
-    i30_ui_rounded(dc, (CeRect){24, 284, 780, 364}, I30_UI_PANEL);
+    i30_ui_panel(dc, (CeRect){24, 284, 776, 364});
 #endif
-    i30_ui_text(dc, view->heading, L"Android Auto 설정", (CeRect){36, 0, 764, 72}, I30_UI_TEXT, 0);
     i30_ui_text(dc, view->body, L"자동 실행", (CeRect){46, 106, 202, 162}, I30_UI_TEXT, 0);
     i30_ui_text(dc, view->body, L"소리 출력", (CeRect){46, 201, 202, 257}, I30_UI_TEXT, 0);
 #ifdef I30_RUNTIME_ACCELERATION

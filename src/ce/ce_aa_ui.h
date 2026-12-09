@@ -19,10 +19,11 @@ uint32_t SetTextColor(CE_HANDLE, uint32_t);
 #endif
 
 enum {
-    I30_UI_BACKGROUND = 0x22150a, I30_UI_HEADER = 0x392411, I30_UI_RULE = 0x5d442e,
-    I30_UI_PANEL = 0x332519, I30_UI_CONTROL = 0x4a3624, I30_UI_BORDER = 0x725637,
-    I30_UI_ACTIVE = 0x925722, I30_UI_PRESSED = 0x79522e, I30_UI_FOCUS = 0xedbe67,
-    I30_UI_TEXT = 0xf8f3eb, I30_UI_MUTED = 0xcebaa6, I30_UI_WARNING = 0xa5d0ff,
+    I30_UI_BACKGROUND = 0x25140a, I30_UI_HEADER = 0x482c18, I30_UI_RULE = 0x745130,
+    I30_UI_PANEL = 0x3b2718, I30_UI_CONTROL = 0x533721, I30_UI_BORDER = 0x976d49,
+    I30_UI_ACTIVE = 0x824c1e, I30_UI_PRESSED = 0xa66b28, I30_UI_FOCUS = 0xf8c46d,
+    I30_UI_EDGE = 0x936a48, I30_UI_TEXT = 0xfff6ef, I30_UI_MUTED = 0xd9bfa8,
+    I30_UI_WARNING = 0xa5d0ff,
     I30_UI_CENTER = 1, I30_UI_SINGLE_LINE = 0x24
 };
 
@@ -79,6 +80,23 @@ static inline int i30_ui_text(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *text
     return height;
 }
 
+static inline void i30_ui_title(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *title)
+{
+    const CeRect head = {0, 0, 800, 73}, rule = {0, 72, 800, 73};
+    const CeRect accent = {21, 22, 24, 51}, label = {36, 0, 764, 72};
+    i30_ui_fill(dc, head, I30_UI_HEADER);
+    i30_ui_fill(dc, rule, I30_UI_RULE);
+    i30_ui_fill(dc, accent, I30_UI_FOCUS);
+    i30_ui_text(dc, font, title, label, I30_UI_TEXT, 0);
+}
+
+static inline void i30_ui_panel(CE_HANDLE dc, CeRect rect)
+{
+    const CeRect face = {rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1};
+    i30_ui_rounded(dc, rect, I30_UI_BORDER);
+    i30_ui_rounded(dc, face, I30_UI_PANEL);
+}
+
 static inline void i30_ui_control(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *label,
                                   CeRect rect, uint32_t surround, int selected, int pressed, int focused)
 {
@@ -86,6 +104,8 @@ static inline void i30_ui_control(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *
     i30_ui_rounded(dc, rect, selected || focused ? I30_UI_FOCUS : I30_UI_BORDER);
     CeRect face = {rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1};
     i30_ui_rounded(dc, face, pressed ? I30_UI_PRESSED : selected ? I30_UI_ACTIVE : I30_UI_CONTROL);
+    const CeRect edge = {face.left + 10, face.top, face.right - 10, face.top + 1};
+    i30_ui_fill(dc, edge, selected || focused ? I30_UI_FOCUS : I30_UI_EDGE);
     i30_ui_text(dc, font, label, face, I30_UI_TEXT, I30_UI_CENTER);
 }
 

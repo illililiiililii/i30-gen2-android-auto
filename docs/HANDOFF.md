@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+음향·업데이트·Android Auto 네이비 후속 후보는 `experiment/native-navy`의 `build/native-navy-polish/app/GD13MY`에 있다. 이전 승인 후보와 복구 자료는 별도 보관한다. [변경과 재현](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#음향업데이트android-auto-화면-후속)
+
 확정 네이비 디자인은 `experiment/native-navy`의 `build/native-navy-approved-final/app/GD13MY`에서 재개한다. 기존 OEM 검증 후보와 자료는 별도로 보관한다. [새 후보 검증](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#확정-디자인의-하위-화면-적용)
 
 네이비 시각 자원 후보는 `experiment/native-navy`에서 재개한다. 기존 `797c6b0` APP과 작업 트리는 보존하고 별도 APP을 생성했다. [재현과 검사](testing/GD13MY_NATIVE_NAVY.md)

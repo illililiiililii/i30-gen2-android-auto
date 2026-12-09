@@ -8,12 +8,12 @@ from pathlib import Path
 from struct import pack_into, unpack_from
 
 import pefile
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from retheme_gd13my_gcf import (
-    AA_MENU_STATES, ARCHIVE_NAMES, AV, AV_CAMERA_RESOURCES, AV_PROTECTED_SHOTS,
+    AA_MENU_STATES, AA_UI, ARCHIVE_NAMES, AV, AV_CAMERA_RESOURCES, AV_PROTECTED_SHOTS,
     MAIN_CAPTIONS, MAIN_CONTROLS, MAIN_SHOT, NAV, PHONE, app_files,
-    bitmap_layout, index_layout, repack, validate_output_scope,
+    bitmap_layout, index_layout, read_ce_app, repack, validate_output_scope,
 )
 from retheme_gd13my_native_navy import SEALED, style_gcf
 from retheme_gd13my_remaining_ui import (
@@ -167,6 +167,20 @@ def tab_face(source, state):
     return image
 
 
+def update_buttons(data):
+    ix, _, _, shots = index_layout(data)
+    changes = {}
+    for number, state in ((41, 0), (42, 1), (174, 3)):
+        guid = data[ix + number * 20:ix + number * 20 + 16]
+        if [i for i, shot in enumerate(shots) if guid in shot] != [103]:
+            raise ValueError('Unexpected USB update button sharing')
+        source = source_bitmap(data, number)
+        if source.size != (143, 59) or source.getpixel((0, 0)) != (255, 0, 197):
+            raise ValueError('Unexpected USB update button bitmap')
+        changes[number] = tab_face(source, state)
+    return changes
+
+
 def search_dropdowns(data):
     changes = {}
     # The six native variants alternate down/up for each visual state.
@@ -213,11 +227,27 @@ def menu_body(source, surface, kind):
     return body
 
 
+def sound_body(source, surface, right_panel):
+    if source.size != (800, 400):
+        raise ValueError('Unexpected sound setup backdrop size')
+    body = surface.crop((0, 80, 800, 480))
+    panel(body, (16, 16, 373, 311), 14, *NAVY_PANEL)
+    panel(body, (right_panel, 16, 792, 311), 14, *NAVY_PANEL)
+    # Keep the native seating art and calibration marks inside the stock
+    # coordinates. Fade their original matte beyond the marks.
+    seat = (69, 28, 343, 300)
+    mask = Image.new('L', (seat[2] - seat[0], seat[3] - seat[1]))
+    ImageDraw.Draw(mask).rounded_rectangle((14, 12, mask.width - 15, mask.height - 13), 18, fill=255)
+    body.paste(source.crop(seat), seat[:2], mask.filter(ImageFilter.GaussianBlur(5)))
+    return body
+
+
 def audio_surfaces(data, surface):
     ix, _, _, shots = index_layout(data)
     changes = {}
     ids = dict(RADIO_PRESETS) | {i: i < 46 for i in range(41, 52, 2)}
-    for number in {28, *AV_BODY, *ids}:
+    sound_panels = {545: 407, 654: 383}
+    for number in {28, *AV_BODY, *ids, *sound_panels}:
         guid = data[ix + number * 20:ix + number * 20 + 16]
         if number in AV_CAMERA_RESOURCES or any(guid in shots[i] for i in AV_PROTECTED_SHOTS):
             raise ValueError(f'Unexpected AV/camera sharing: {number}')
@@ -236,6 +266,8 @@ def audio_surfaces(data, surface):
         elif number == 28:
             output = surface.crop((290, 80, 510, 407))
             panel(output, (4, 6, 216, 317), 16, (26, 43, 73), (8, 19, 36), (68, 103, 149), (96, 136, 184))
+        elif number in sound_panels:
+            output = sound_body(source, surface, sound_panels[number])
         else:
             output = menu_body(source, surface, AV_BODY[number])
         changes[number] = output
@@ -369,6 +401,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--aa-ui', type=Path, help='Include the rebuilt settings EXE and native window DLL')
     args = parser.parse_args()
     target = validate_output_scope(args.output)
     hdr, volume = ((args.baseline / name).read_bytes() for name in ARCHIVE_NAMES)
@@ -381,7 +414,7 @@ def main():
     changes = {path: style_gcf(members[path], path)[0] for path in (NAV, AV, PHONE)}
     nav = ({973: surface, 974: surface} | system_tiles(changes[NAV], surface)
            | destination_tiles(changes[NAV]) | navigation_surfaces(surface)
-           | search_dropdowns(changes[NAV]))
+           | search_dropdowns(changes[NAV]) | update_buttons(changes[NAV]))
     for (col, row), states in ART_IDS.items():
         for kind, numbers in enumerate(states):
             x, y = col * WIDTH, kind * 270 + row * 90
@@ -406,6 +439,9 @@ def main():
     if len(old_boot) != 70 + 800 * 480 * 2 or unpack_from('<iiHHI', old_boot, 18) != (800, 480, 1, 16, 3):
         raise ValueError('Unexpected boot BMP container')
     changes[BOOT_WARNING] = old_boot[:70] + bitmap_words(warning).tobytes()
+    if args.aa_ui:
+        for path, dll in AA_UI.items():
+            changes[path] = read_ce_app(args.aa_ui / Path(path).name, dll=dll)
     pair = repack(hdr, volume, changes)
     target.mkdir(parents=True, exist_ok=False)
     for name, content in zip(ARCHIVE_NAMES, pair, strict=True):

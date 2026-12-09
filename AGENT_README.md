@@ -1,5 +1,7 @@
 # GD13MY Android Auto 에이전트 인계
 
+확정 네이비 디자인의 후속 후보에 순정 음향 설정, S/W 정보의 USB 업데이트 버튼과 AA 연결 대기·설정의 시각 개선을 적용했다. CE UI 모듈 두 개만 다시 빌드하고 USB·TLS 드라이버는 이전과 같다. APP 125개·ARM CRC를 검증했고 8KiB 클러스터 할당 증가는 0바이트다. 새 해시의 OEM 전체 설치·복원과 실기 설치는 **HOLD**다. [후속 후보](docs/testing/GD13MY_NATIVE_NAVY_LAYOUT.md#음향업데이트android-auto-화면-후속)
+
 사용자가 네이비 2열 UI를 최종 디자인으로 승인했다. `experiment/native-navy`의 확정 후보는 동의 버튼과 터치 영역을 직전보다 10px 위로 이동했다. 목적지 버튼, 경로·S/W 정보와 미디어·전화 화면의 배경을 같은 스타일로 맞췄다. APP 125개, 설치 후 크기와 ARM CRC를 검증했고 새 해시의 OEM 전체 적용과 순정 복원은 남아 있다. 실기 설치는 **HOLD**다. [확정 디자인과 검증](docs/testing/GD13MY_NATIVE_NAVY_LAYOUT.md#확정-디자인의-하위-화면-적용)
 
 별도 `experiment/native-navy` PC 후보에 승인된 네이비 2열 메인 메뉴와 부팅 경고를 적용했다. 부팅 경고 바깥 여백은 상하 각각 25px이고 동의 버튼과 실제 터치 영역을 12px 올렸다. 작은 버튼은 모서리 라운드, Android Auto 진입과 FM 프리셋은 알약형을 적용했다. 지도 도구막대, 목적지·경로, 내비 설정, AV·전화와 정보 화면에 순정 GCF 자원을 사용한다. APP 125개를 검증했고 기준 대비 설치 후 파일은 2,112바이트 줄었다. 새 해시는 PC WinCE 화면과 순정 ARM CRC까지 검증했다. 새 해시의 OEM 전체 적용과 일반 순정 복원, 실기 설치는 **HOLD**다. [최종 해시와 검증 범위](docs/testing/GD13MY_NATIVE_NAVY_LAYOUT.md)

@@ -1,5 +1,7 @@
 # 다음 작업
 
+네이비 후속 APP의 전체 OEM 설치·USB 없는 콜드 부팅·일반 순정 복원을 검증한다. 순정 볼륨·음소거 오버레이의 그리기 경로를 확인한다. [후속 후보](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#음향업데이트android-auto-화면-후속)
+
 확정 네이비 APP의 새 해시로 OEM 전체 적용, USB 없는 콜드 부팅 및 일반 순정 복원을 검증한다. [최종 해시](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#확정-디자인의-하위-화면-적용)
 
 네이비 후보의 실기 화면 대비와 주·야간 밝기, 기존 AA 투사와 후방 선점은 승인된 벤치 테스트에서 확인한다. [네이비 후보](testing/GD13MY_NATIVE_NAVY.md)

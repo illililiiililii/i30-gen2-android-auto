@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+순정 음향·USB 업데이트와 Android Auto 대기·설정 화면에 확정 네이비 디자인을 적용했다. 후속 APP의 ARM CRC를 검증했고 실기 설치는 **HOLD**다. [검증과 해시](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#음향업데이트android-auto-화면-후속)
+
 승인된 네이비 UI를 순정 하위 메뉴에 적용한 APP을 별도로 빌드했다. WinCE에서 동의 버튼의 10px 상향과 터치, APP 125개 및 ARM CRC를 확인했다. 실기 설치는 **HOLD**다. [확정 디자인](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#확정-디자인의-하위-화면-적용)
 
 네이비 스킨은 `797c6b0`을 기준으로 분기한 시각 자원 후보다. 최종 APP 125개의 PC OEM 적용 및 USB 없는 콜드 부팅과 공식 119개 PC 복원을 확인했다. [자원 범위와 검증](testing/GD13MY_NATIVE_NAVY.md)
