@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+메뉴·검색·지도 조작부와 AV·전화 상태를 개선한 PC 후보의 APP 125개 및 ARM CRC 검증을 마쳤다. [화면별 결과](testing/GD13MY_NATIVE_FACES.md)
+
 동의 버튼의 색과 테두리를 순정과 Android Auto의 공통 조작 스타일로 적용했다. 8KiB 클러스터 할당 증가 없이 PC 확인용 APP을 갱신했다. [검증과 해시](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#동의-버튼-계열의-공통-디자인)
 
 순정 볼륨과 음소거 팝업, 음향 방향 화살표와 DMB 검색 화면에 확정 네이비 디자인을 이어서 적용했다. APP 설치 후 용량은 직전과 같다. [검증과 해시](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#볼륨음소거-팝업과-dmb-검색)

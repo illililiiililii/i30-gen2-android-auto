@@ -1,5 +1,7 @@
 # 다음 작업
 
+새 후보의 미확인 연결·통화·방송·경로 상태와 게스트 메모리 피크는 [화면별 검증 기록](testing/GD13MY_NATIVE_FACES.md)에 따라 재현한다. 실기 설치는 HOLD다.
+
 공통 네이비 디자인의 최종 해시로 OEM USB 설치·콜드 부팅·일반 순정 복원을 검증한다. [새 후보](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#동의-버튼-계열의-공통-디자인)
 
 볼륨·DMB 후속 후보의 새 해시로 전체 OEM USB 적용·일반 순정 복원을 검증한다. 실제 DMB 방송 잠금과 통화 음량은 실기 검증이 필요하다. [팝업 후속 후보](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#볼륨음소거-팝업과-dmb-검색)
