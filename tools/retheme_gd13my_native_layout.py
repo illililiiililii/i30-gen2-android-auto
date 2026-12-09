@@ -83,7 +83,7 @@ def pixel_bytes(image, pitch):
     return padded.tobytes()
 
 
-def replace_bitmaps(data, replacements, *, menu=False):
+def replace_bitmaps(data, replacements, *, menu=False, resize_owners=()):
     index, count, base, shots = index_layout(data)
     result = bytearray(data)
     if menu:
@@ -112,8 +112,10 @@ def replace_bitmaps(data, replacements, *, menu=False):
                 original[row * pitch:row * pitch + w] = words[row * w:(row + 1) * w]
             output.extend(data[offset:first] + original.tobytes() + data[last:end])
         else:
-            if not menu or [i for i, shot in enumerate(shots) if data[directory-16:directory] in shot] != [MAIN_SHOT]:
-                raise ValueError(f'Resize outside the main-menu controls: {number}')
+            owners = tuple(i for i, shot in enumerate(shots) if data[directory-16:directory] in shot)
+            allowed = (MAIN_SHOT,) if menu else tuple(resize_owners)
+            if not allowed or owners != allowed:
+                raise ValueError(f'Unexpected resized bitmap ownership: {number}')
             width, height = artwork.size
             pixels = pixel_bytes(artwork, (width + 1) & ~1)
             header = bytearray(data[offset:first])
