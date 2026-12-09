@@ -20,7 +20,7 @@ SLOTS = {1: (24, 86), 15: (24, 86), 2: (280, 86), 5: (536, 86),
 SIZE = (240, 124)
 
 
-def menu(data):
+def menu(data, slots=SLOTS):
     result = bytearray(data)
     start = unpack_from('<I', data, 20)[0] + unpack_from('<I', data, 60 + 20*MAIN_SHOT)[0]
     shot = index_layout(data)[3][MAIN_SHOT]
@@ -28,12 +28,12 @@ def menu(data):
     replacements = {}
     for offset, (reference, _) in MAIN_CONTROLS.items():
         event = reference[-1]
-        if event not in SLOTS:
+        if event not in slots:
             continue
         col, row = POSITIONS[event]
         if unpack_from('<5H', shot, offset+12) != (30+388*col, 88+93*row, 352, 84, event):
             raise ValueError('Unexpected sealed control')
-        x, y = SLOTS[event]
+        x, y = slots[event]
         w, h = SIZE
         pack_into('<4H', result, start+offset+12, x, y, w, h)
         for state, ids in enumerate(ART_IDS[col, row]):

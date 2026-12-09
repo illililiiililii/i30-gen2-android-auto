@@ -410,3 +410,5 @@ python tools/verify_gd13my_accel.py --compiler $cc --h264-source build/ce-video-
 사용자 참고 이미지의 통합 홈은 실시간 순정 지도, 현재 소스의 AV 정보와 제어, 하단의 순정 바로가기가 동시에 보이는 화면이다. 별표 빠른 메뉴 및 새 메뉴 버튼 배치는 별도 연구다. 개발 후보를 순정 부팅 기본값이나 설치 매체로 승격하지 않는다. 대상 본체의 RAM·저장공간 및 CPU/GPU 부하, 안전 화면의 선점·복귀에 대한 근거가 필요하다. 지도 뷰포트 연구는 폐기용 APP을 사용하고 기준 APP은 보존한다.
 
 폭 400 진단에서 지도는 왼쪽에 표시됐으나 오른쪽 터치가 지도 선택으로 처리됐다. 재현과 게스트 계측값은 `docs/testing/GD13MY_NATIVE_LAYOUT_PROBE.md`를 참조한다. PC 전용 진단 APP은 `build/native-viewport-observed/app/GD13MY`이고 실기 설치는 HOLD다.
+
+순정 내비 재배치 후보는 `tools/reflow_gd13my_native_pages.py`로 별도 출력한다. WinCE에서 새 목적지 배치와 주소·한글 검색 진입, 시스템 정보, 지도 별표 바로가기 배열을 확인했다. 모든 하위 이벤트와 주야 모드 조합은 추가 검증 대상이다.
