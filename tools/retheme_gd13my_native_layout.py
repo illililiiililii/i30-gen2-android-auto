@@ -8,7 +8,7 @@ from pathlib import Path
 from struct import pack_into, unpack_from
 
 import pefile
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from retheme_gd13my_gcf import (
     AA_MENU_STATES, AA_UI, ARCHIVE_NAMES, AV, AV_CAMERA_RESOURCES, AV_PROTECTED_SHOTS,
@@ -242,15 +242,93 @@ def sound_body(source, surface, right_panel):
     return body
 
 
+def volume_popup(source):
+    width, height = 179, 69
+    if source.size != (5 * width, height) or source.getpixel((0, 0)) != (255, 0, 197):
+        raise ValueError('Unexpected shared volume popup strip')
+    strip = Image.new('RGB', source.size, transparent(source))
+    for state in range(5):
+        x = state * width
+        frame = Image.new('RGB', (width, height), transparent(source))
+        panel(frame, (1, 1, width - 1, height - 1), 10, *NAVY_PANEL)
+        # Retain each native caption and the red mute symbol. The guest
+        # composites the current level separately on the right.
+        bounds = (11, 10, 165 if state == 4 else 120, 59)
+        label = source.crop((x + bounds[0], bounds[1], x + bounds[2], bounds[3]))
+        red, green, blue = label.split()
+        mark = ImageChops.lighter(red, ImageChops.lighter(green, blue))
+        frame.paste(label, bounds[:2], mark.point(lambda v: min(255, max(0, v - 50) * 10)))
+        strip.paste(frame, (x, 0))
+    return strip
+
+
+def sound_arrow(source, direction, size):
+    if source.size != size:
+        raise ValueError(f'Unexpected sound arrow strip: {source.size}')
+    width, height = source.width // 3, source.height
+    strip = Image.new('RGB', source.size)
+    draw = ImageDraw.Draw(strip)
+    for state, (top, bottom, ink) in enumerate((
+        ((176, 200, 224), (149, 175, 201), (16, 36, 57)),
+        ((149, 219, 255), (111, 175, 216), (10, 42, 69)),
+        ((149, 169, 190), (131, 151, 173), (76, 96, 119)),
+    )):
+        x = state * width
+        # These sprites are blitted opaquely onto the center of the button.
+        for row in range(height):
+            fill = tuple(a + (b - a) * row // (height - 1)
+                         for a, b in zip(top, bottom, strict=True))
+            draw.line((x, row, x + width - 1, row), fill=fill)
+        glyph(draw, direction, x + width // 2, height // 2, ink, weight=3)
+    return strip
+
+
+def dmb_search_faces(data, surface):
+    empty = source_bitmap(data, 520)
+    scan = source_bitmap(data, 521)
+    if empty.size != (800, 327) or scan.size != empty.size:
+        raise ValueError('Unexpected original DMB scan backdrops')
+    select = surface.crop((0, 80, 800, 407))
+    panel(select, (12, 16, 787, 311), 14, *NAVY_PANEL)
+
+    progress = select.copy()
+    panel(progress, (122, 133, 679, 207), 9,
+          (21, 39, 61), (10, 22, 39), (58, 90, 126), (82, 118, 155))
+    # The tuning title and channel-deletion warning are baked into the
+    # original scan state. Subtract the matching background for their masks.
+    for bounds in ((40, 38, 268, 100), (135, 218, 681, 264)):
+        label = scan.crop(bounds)
+        red, green, blue = ImageChops.difference(label, empty.crop(bounds)).split()
+        mask = ImageChops.lighter(red, ImageChops.lighter(green, blue))
+        progress.paste(label, bounds[:2], mask.point(lambda v: min(255, max(0, v - 2) * 5)))
+
+    listing = source_bitmap(data, 523)
+    if listing.size != (427, 236):
+        raise ValueError('Unexpected DMB channel-list backdrop')
+    listing = Image.new('RGB', listing.size, (11, 24, 40))
+    panel(listing, (0, 0, 427, 236), 10, *NAVY_PANEL)
+    draw = ImageDraw.Draw(listing)
+    for row in (52, 97, 142, 187):
+        draw.line((11, row, 415, row), fill=(62, 92, 128))
+    return {520: select, 521: progress, 523: listing}
+
+
 def audio_surfaces(data, surface):
     ix, _, _, shots = index_layout(data)
     changes = {}
     ids = dict(RADIO_PRESETS) | {i: i < 46 for i in range(41, 52, 2)}
     sound_panels = {545: 407, 654: 383}
-    for number in {28, *AV_BODY, *ids, *sound_panels}:
+    sound_arrows = {7: ('left', (57, 29)), 8: ('down', (87, 20)),
+                    9: ('right', (57, 29)), 10: ('up', (87, 20)),
+                    16: ('left', (60, 28)), 17: ('right', (60, 28))}
+    search_faces = dmb_search_faces(data, surface)
+    for number in {28, 170, *AV_BODY, *ids, *sound_panels, *sound_arrows, *search_faces}:
         guid = data[ix + number * 20:ix + number * 20 + 16]
         if number in AV_CAMERA_RESOURCES or any(guid in shots[i] for i in AV_PROTECTED_SHOTS):
             raise ValueError(f'Unexpected AV/camera sharing: {number}')
+        if number in search_faces:
+            changes[number] = search_faces[number]
+            continue
         source = source_bitmap(data, number)
         if number in ids:
             output = preset_face(source, ids[number])
@@ -268,6 +346,10 @@ def audio_surfaces(data, surface):
             panel(output, (4, 6, 216, 317), 16, (26, 43, 73), (8, 19, 36), (68, 103, 149), (96, 136, 184))
         elif number in sound_panels:
             output = sound_body(source, surface, sound_panels[number])
+        elif number in sound_arrows:
+            output = sound_arrow(source, *sound_arrows[number])
+        elif number == 170:
+            output = volume_popup(source)
         else:
             output = menu_body(source, surface, AV_BODY[number])
         changes[number] = output
@@ -429,6 +511,7 @@ def main():
     changes[AV] = replace_bitmaps(changes[AV], audio_surfaces(changes[AV], surface))
     phone = {number: menu_body(source_bitmap(changes[PHONE], number), surface, kind)
              for number, kind in PHONE_BODY.items()}
+    phone[252] = volume_popup(source_bitmap(changes[PHONE], 252))
     changes[PHONE] = replace_bitmaps(changes[PHONE], phone)
     changes[SYSTEM] = system_button_pixels(members[SYSTEM], boot)
     # The not-yet-enabled frame is baked into the startup background at the
