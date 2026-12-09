@@ -24,8 +24,8 @@ from gd13my_mmio import ReadOnlyHsMmc
 from gd13my_usb_storage import ReadOnlyUsbStorage
 from inspect_firmware import pe
 from verify_gd13my_accel import ROOT, build, rom_exports
-from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages, NAVIGATION_CONSENT_ENABLED,
-                         NAVIGATION_MENU_ACK, WindowedRun)
+from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages,
+                         NAVIGATION_MENU_ACK, WindowedRun, navigation_consent_enabled)
 
 
 API = ('CreateFileW', 'ReadFile', 'CloseHandle', 'Sleep', 'CreateProcessW', 'WaitForSingleObject',
@@ -111,7 +111,7 @@ class OemMediaRun(WindowedRun):
         marks, serial = self.stock_menu, self.uart.output
         ticks = self.clock_ticks()
         if ('consent_tap' not in marks and b'Showing NAVI AGREE BUTTON' in serial
-                and self.display.scanout_matches(800, 480, NAVIGATION_CONSENT_ENABLED)):
+                and navigation_consent_enabled(self.display)):
             self.send_panel_command(['tap', '400', '430'])
             marks['consent_tap'] = ticks
         if b'BUTTON_PUSH_AGREE_ON' in serial and 'menu' not in marks:

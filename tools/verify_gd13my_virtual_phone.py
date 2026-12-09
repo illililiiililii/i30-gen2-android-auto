@@ -34,9 +34,9 @@ from inspect_ce_pe import inspect as inspect_ce_pe, rom_exports
 from patch_gd13my_display import DISPLAY_HASHES
 from patch_gd13my_settings import NAVIGATION, verify_stock
 from summarize_gd13my_field_log import LOG_LIMIT, summarize as summarize_field_log
-from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages, NAVIGATION_CONSENT_ENABLED,
+from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages,
                          NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET,
-                         TOUCH_SAMPLE_TICKS, WindowedRun)
+                         TOUCH_SAMPLE_TICKS, WindowedRun, navigation_consent_enabled)
 
 sys.path.insert(0, str(kernel.ROOT / 'src'))
 from i30_receiver import schema
@@ -788,7 +788,7 @@ class NativeMenuVideoRun(GuestVideoRun):
         WindowedRun.publish_frame(self)
         if not self.consent_tap_sent and b'Showing NAVI AGREE BUTTON' in self.uart.output:
             # The stock disabled button has grey text at these glyph positions.
-            if self.display.scanout_matches(800, 480, NAVIGATION_CONSENT_ENABLED):
+            if navigation_consent_enabled(self.display):
                 self.tap(400, 430)
                 self.consent_tap_sent = True
         if self.navigation_ready and not self.menu_requested:

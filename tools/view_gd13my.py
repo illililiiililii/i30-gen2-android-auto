@@ -38,9 +38,17 @@ NAVIGATION_RETURN_READY = re.compile(
 NAVIGATION_MENU_ACK = b'CMAP::OnHardKey_NAVIMENU()'
 NAVIGATION_CONSENT_ENABLED = ((367, 420, b'\0\0\0'), (395, 430, b'\0\0\0'), (431, 440, b'\0\0\0'),
                               (400, 409, b'\xce\xd7\xde'), (400, 379, b'\x08\x18\x31'))
+# Both .061 themes draw the same enabled button with black ink. The new
+# warning bitmap changes the panel pixel just above it.
+NAVIGATION_CONSENT_RESTYLED = (*NAVIGATION_CONSENT_ENABLED[:-1], (400, 379, b'\x10\x24\x39'))
 USB_TEST_READY = b'i30 USB attach ready. Connect Samsung phone.'
 USB_TEST_SUCCESS = b'Phone answered the Android Auto version request.\r\n'
 USB_TEST_FAILURE = b'USB accessory found, but the version request failed.\r\n'
+
+
+def navigation_consent_enabled(display):
+    return any(display.scanout_matches(800, 480, pixels) for pixels in (
+        NAVIGATION_CONSENT_ENABLED, NAVIGATION_CONSENT_RESTYLED))
 
 
 class IgnoreViewerMessages:

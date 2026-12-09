@@ -17,11 +17,29 @@ from gd13my_radio import VirtualRadio
 from view_gd13my import (
     AppPartitionOverlay, NAVIGATION_MENU_ACK, PROJECTION_RELEASED, USB_RECOVERY_LIMIT,
     USB_SESSION_READY, USB_TEST_FAILURE, USB_TEST_READY, USB_TEST_SUCCESS, ViewerMessages, WindowedRun,
-    append_rotating_log,
+    append_rotating_log, navigation_consent_enabled,
 )
 
 
 class Gd13myWindowInputTests(unittest.TestCase):
+    def test_automated_consent_matches_both_enabled_warning_themes(self):
+        enabled = {(367, 420): b'\0\0\0', (395, 430): b'\0\0\0',
+                   (431, 440): b'\0\0\0', (400, 409): b'\xce\xd7\xde'}
+        for panel, ink, expected in (
+            (b'\x08\x18\x31', b'\0\0\0', True),
+            (b'\x10\x24\x39', b'\0\0\0', True),
+            (b'\x10\x24\x39', b'\x70\x70\x70', False),
+            (b'\x20\x20\x20', b'\0\0\0', False),
+        ):
+            with self.subTest(panel=panel, ink=ink):
+                pixels = enabled | {(400, 379): panel, (367, 420): ink}
+                display = Mock()
+                display.scanout_matches.side_effect = lambda w, h, samples: (
+                    (w, h) == (800, 480)
+                    and all(pixels.get((x, y)) == rgb for x, y, rgb in samples)
+                )
+                self.assertEqual(navigation_consent_enabled(display), expected)
+
     def test_lcd_and_map_backlogs_collapse_without_dropping_control_messages(self):
         messages = ViewerMessages()
         for index in range(200):
