@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+동의 버튼의 색과 테두리를 순정과 Android Auto의 공통 조작 스타일로 적용했다. 8KiB 클러스터 할당 증가 없이 PC 확인용 APP을 갱신했다. [검증과 해시](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#동의-버튼-계열의-공통-디자인)
+
 순정 볼륨과 음소거 팝업, 음향 방향 화살표와 DMB 검색 화면에 확정 네이비 디자인을 이어서 적용했다. APP 설치 후 용량은 직전과 같다. [검증과 해시](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#볼륨음소거-팝업과-dmb-검색)
 
 순정 음향·USB 업데이트와 Android Auto 대기·설정 화면에 확정 네이비 디자인을 적용했다. 후속 APP의 ARM CRC를 검증했고 실기 설치는 **HOLD**다. [검증과 해시](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#음향업데이트android-auto-화면-후속)

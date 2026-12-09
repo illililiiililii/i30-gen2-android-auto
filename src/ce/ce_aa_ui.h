@@ -19,10 +19,11 @@ uint32_t SetTextColor(CE_HANDLE, uint32_t);
 #endif
 
 enum {
-    I30_UI_BACKGROUND = 0x25140a, I30_UI_HEADER = 0x482c18, I30_UI_RULE = 0x745130,
-    I30_UI_PANEL = 0x3b2718, I30_UI_CONTROL = 0x533721, I30_UI_BORDER = 0x976d49,
-    I30_UI_ACTIVE = 0x824c1e, I30_UI_PRESSED = 0xa66b28, I30_UI_FOCUS = 0xf8c46d,
-    I30_UI_EDGE = 0x936a48, I30_UI_TEXT = 0xfff6ef, I30_UI_MUTED = 0xd9bfa8,
+    I30_UI_BACKGROUND = 0x25140a, I30_UI_HEADER = 0x522e19, I30_UI_RULE = 0x825a36,
+    I30_UI_PANEL = 0x4a2d1a, I30_UI_CONTROL = 0x935524, I30_UI_BORDER = 0xecb06b,
+    I30_UI_CONTROL_LOW = 0x4d2711, I30_UI_ACTIVE = 0xb0692a, I30_UI_ACTIVE_LOW = 0x5e3015,
+    I30_UI_PRESSED = 0xb77837, I30_UI_PRESSED_LOW = 0x733f18, I30_UI_FOCUS = 0xfacb7f,
+    I30_UI_EDGE = 0xfbd39f, I30_UI_TEXT = 0xfff6ef, I30_UI_MUTED = 0xd9bfa8,
     I30_UI_WARNING = 0xa5d0ff,
     I30_UI_CENTER = 1, I30_UI_SINGLE_LINE = 0x24
 };
@@ -40,17 +41,18 @@ static inline CE_HANDLE i30_ui_font(int heading)
     return CreateFontIndirectW(&fonts[!!heading]);
 }
 
+static const int i30_ui_corner_inset[] = {8, 5, 3, 2, 1};
+
 static inline void i30_ui_rounded(CE_HANDLE dc, CeRect rect, uint32_t color)
 {
-    static const int inset[] = {8, 5, 3, 2, 1};
     CE_HANDLE brush = CreateSolidBrush(color);
     if (!brush)
         return;
     CeRect body = {rect.left, rect.top + 5, rect.right, rect.bottom - 5};
     FillRect(dc, &body, brush);
     for (int row = 0; row < 5; ++row) {
-        CeRect edge = {rect.left + inset[row], rect.top + row,
-                       rect.right - inset[row], rect.top + row + 1};
+        CeRect edge = {rect.left + i30_ui_corner_inset[row], rect.top + row,
+                       rect.right - i30_ui_corner_inset[row], rect.top + row + 1};
         FillRect(dc, &edge, brush);
         edge.top = rect.bottom - row - 1;
         edge.bottom = edge.top + 1;
@@ -93,8 +95,37 @@ static inline void i30_ui_title(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *ti
 static inline void i30_ui_panel(CE_HANDLE dc, CeRect rect)
 {
     const CeRect face = {rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1};
-    i30_ui_rounded(dc, rect, I30_UI_BORDER);
+    i30_ui_rounded(dc, rect, I30_UI_RULE);
     i30_ui_rounded(dc, face, I30_UI_PANEL);
+}
+
+static inline void i30_ui_shade_face(CE_HANDLE dc, CeRect face, uint32_t top, uint32_t bottom)
+{
+    enum { BANDS = 8 };
+    const int height = face.bottom - face.top - 10;
+    i30_ui_rounded(dc, face, bottom);
+    if (height <= 0)
+        return;
+    CE_HANDLE cap = CreateSolidBrush(top);
+    if (cap) {
+        for (int row = 0; row < 5; ++row) {
+            const int inset = i30_ui_corner_inset[row];
+            const CeRect edge = {face.left + inset, face.top + row,
+                                 face.right - inset, face.top + row + 1};
+            FillRect(dc, &edge, cap);
+        }
+        DeleteObject(cap);
+    }
+    for (unsigned band = 0; band < BANDS; ++band) {
+        uint32_t color = 0;
+        for (unsigned shift = 0; shift <= 16; shift += 8) {
+            const unsigned upper = (top >> shift) & 255U, lower = (bottom >> shift) & 255U;
+            color |= ((upper * (BANDS - band) + lower * band) / BANDS) << shift;
+        }
+        const CeRect row = {face.left, face.top + 5 + height * (int)band / BANDS, face.right,
+                            face.top + 5 + height * (int)(band + 1) / BANDS};
+        i30_ui_fill(dc, row, color);
+    }
 }
 
 static inline void i30_ui_control(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *label,
@@ -103,7 +134,9 @@ static inline void i30_ui_control(CE_HANDLE dc, CE_HANDLE font, const CE_WCHAR *
     i30_ui_fill(dc, rect, surround);
     i30_ui_rounded(dc, rect, selected || focused ? I30_UI_FOCUS : I30_UI_BORDER);
     CeRect face = {rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1};
-    i30_ui_rounded(dc, face, pressed ? I30_UI_PRESSED : selected ? I30_UI_ACTIVE : I30_UI_CONTROL);
+    i30_ui_shade_face(dc, face,
+                      pressed ? I30_UI_PRESSED : selected ? I30_UI_ACTIVE : I30_UI_CONTROL,
+                      pressed ? I30_UI_PRESSED_LOW : selected ? I30_UI_ACTIVE_LOW : I30_UI_CONTROL_LOW);
     const CeRect edge = {face.left + 10, face.top, face.right - 10, face.top + 1};
     i30_ui_fill(dc, edge, selected || focused ? I30_UI_FOCUS : I30_UI_EDGE);
     i30_ui_text(dc, font, label, face, I30_UI_TEXT, I30_UI_CENTER);

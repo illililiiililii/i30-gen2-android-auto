@@ -1,5 +1,7 @@
 # GD13MY Android Auto 에이전트 인계
 
+첨부 동의 버튼의 네이비 음영과 푸른 테두리를 2열 메뉴와 순정 조작부, Android Auto 화면에 적용했다. NAV·AV·전화 비트맵 454개와 AA UI 모듈 두 개가 변경됐고 터치 레코드와 카메라·USB 자원을 보존했다. APP 125개·ARM CRC를 검증했다. 실기 설치는 **HOLD**다. [공통 디자인](docs/testing/GD13MY_NATIVE_NAVY_LAYOUT.md#동의-버튼-계열의-공통-디자인)
+
 후속 네이비 APP에 순정 볼륨·음소거 팝업, 음향 화살표와 DMB 검색 UI를 적용했다. AV·전화 GCF의 비트맵 11개가 변경됐고 설치 후 용량과 입력 레코드는 직전과 같다. WinCE 표시와 APP 125개·ARM CRC를 검증했다. 전체 OEM 설치·복원과 실기 설치는 **HOLD**다. [팝업과 DMB](docs/testing/GD13MY_NATIVE_NAVY_LAYOUT.md#볼륨음소거-팝업과-dmb-검색)
 
 확정 네이비 디자인의 후속 후보에 순정 음향 설정, S/W 정보의 USB 업데이트 버튼과 AA 연결 대기·설정의 시각 개선을 적용했다. CE UI 모듈 두 개만 다시 빌드하고 USB·TLS 드라이버는 이전과 같다. APP 125개·ARM CRC를 검증했고 8KiB 클러스터 할당 증가는 0바이트다. 새 해시의 OEM 전체 설치·복원과 실기 설치는 **HOLD**다. [후속 후보](docs/testing/GD13MY_NATIVE_NAVY_LAYOUT.md#음향업데이트android-auto-화면-후속)

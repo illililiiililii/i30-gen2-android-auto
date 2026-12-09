@@ -1,5 +1,7 @@
 # 다음 작업
 
+공통 네이비 디자인의 최종 해시로 OEM USB 설치·콜드 부팅·일반 순정 복원을 검증한다. [새 후보](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#동의-버튼-계열의-공통-디자인)
+
 볼륨·DMB 후속 후보의 새 해시로 전체 OEM USB 적용·일반 순정 복원을 검증한다. 실제 DMB 방송 잠금과 통화 음량은 실기 검증이 필요하다. [팝업 후속 후보](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#볼륨음소거-팝업과-dmb-검색)
 
 네이비 후속 APP의 전체 OEM 설치·USB 없는 콜드 부팅·일반 순정 복원을 검증한다. 순정 볼륨·음소거 오버레이의 그리기 경로를 확인한다. [후속 후보](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#음향업데이트android-auto-화면-후속)

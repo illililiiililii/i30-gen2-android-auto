@@ -97,6 +97,39 @@ AA_PALETTE = palette((
     ramp((50, 71, 88), (72, 94, 119), (44, 66, 97)),
 ))
 
+# Normal, pressed, disabled and selected. Each face has two gradient stops,
+# an outline and an inset highlight. Some OEM renderers hard-code black ink.
+CONSENT_DARK = (
+    ((36, 85, 147), (17, 39, 77), (107, 176, 236), (159, 211, 251)),
+    ((55, 120, 183), (24, 63, 115), (142, 213, 252), (194, 232, 255)),
+    ((32, 54, 84), (17, 34, 59), (68, 109, 151), (106, 146, 188)),
+    ((42, 105, 176), (21, 48, 94), (127, 203, 250), (185, 224, 252)),
+)
+CONSENT_LIGHT = (
+    ((127, 183, 235), (77, 133, 190), (153, 203, 248), (201, 232, 255)),
+    ((151, 209, 253), (88, 152, 214), (163, 219, 255), (217, 244, 255)),
+    ((131, 159, 188), (99, 132, 166), (146, 178, 210), (177, 202, 227)),
+    ((152, 212, 255), (85, 157, 222), (156, 221, 255), (216, 246, 255)),
+)
+CONSENT_WELLS = WELL_PALETTE | palette((
+    ramp(PANEL, (27, 49, 81), (15, 30, 53)),
+    ramp(BORDER, (73, 115, 163), (52, 81, 120)),
+))
+CONSENT_CONTROLS = CONSENT_WELLS | palette(
+    ramp(source, *ends)
+    for states, faces in ((DARK, CONSENT_DARK), (LIGHT, CONSENT_LIGHT))
+    for (fill, border, _), (top, bottom, rim, inset) in zip(states, faces, strict=True)
+    for source, ends in ((fill, (top, bottom)), (border, (inset, rim)))
+)
+CONSENT_MENU = MAIN_PALETTE | palette((
+    ramp((24, 41, 61), *CONSENT_DARK[0][:2]),
+    ramp((41, 65, 92), CONSENT_DARK[0][3], CONSENT_DARK[0][2]),
+    ramp((36, 76, 126), *CONSENT_DARK[1][:2]),
+    ramp((127, 189, 241), CONSENT_DARK[1][3], CONSENT_DARK[1][2]),
+    ramp((14, 27, 42), *CONSENT_DARK[2][:2]),
+    ramp((26, 44, 63), CONSENT_DARK[2][3], CONSENT_DARK[2][2]),
+))
+
 
 def recolor(words, width, height, pitch, shades, cool_focus=False):
     if shades.keys() & UNTOUCHED_WORDS:
@@ -171,7 +204,7 @@ def resource_palette(path, number):
     return None
 
 
-def style_gcf(data, path):
+def style_gcf(data, path, *, consent_faces=False):
     index, count, resource_start, shots = index_layout(data)
     themed = bytearray(data)
     changed, camera = [], []
@@ -195,6 +228,14 @@ def style_gcf(data, path):
         if warning:
             words = warning_surround(words, width, height, pitch)
         else:
+            if consent_faces:
+                if shades is LIGHT_PALETTE:
+                    info_panel = path == NAV and number in NAV_INPUT
+                    shades = CONSENT_WELLS if info_panel else CONSENT_CONTROLS
+                elif shades is MAIN_PALETTE:
+                    shades = CONSENT_MENU
+                elif shades is WELL_PALETTE:
+                    shades = CONSENT_WELLS
             recolor(words, width, height, pitch, shades, cool_focus=path == NAV and number == 209)
         pixels = words.tobytes()
         if pixels != data[start:end]:

@@ -8,14 +8,14 @@ from pathlib import Path
 from struct import pack_into, unpack_from
 
 import pefile
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 from retheme_gd13my_gcf import (
     AA_MENU_STATES, AA_UI, ARCHIVE_NAMES, AV, AV_CAMERA_RESOURCES, AV_PROTECTED_SHOTS,
     MAIN_CAPTIONS, MAIN_CONTROLS, MAIN_SHOT, NAV, PHONE, app_files,
     bitmap_layout, index_layout, read_ce_app, repack, validate_output_scope,
 )
-from retheme_gd13my_native_navy import SEALED, style_gcf
+from retheme_gd13my_native_navy import CONSENT_DARK, CONSENT_LIGHT, SEALED, style_gcf
 from retheme_gd13my_remaining_ui import (
     AV_BODY, BOOT_WARNING, DESTINATION, DESTINATION_SHOT, NAV_TABS, PHONE_BODY,
     RADIO_PRESETS, bitmap_words, decode, glyph, transparent,
@@ -35,7 +35,7 @@ ART_IDS = {
 }
 POSITIONS = {1: (0, 0), 15: (0, 0), 2: (1, 0), 4: (0, 1), 3: (1, 1), 31: (0, 2), 5: (1, 2)}
 WIDTH, HEIGHT = 352, 84
-NAVY_PANEL = ((35, 58, 89), (16, 29, 51), (74, 109, 152), (110, 151, 198))
+NAVY_PANEL = ((32, 55, 91), (15, 29, 53), (75, 116, 165), (111, 152, 201))
 
 
 def load_art(name, size):
@@ -129,17 +129,18 @@ def replace_bitmaps(data, replacements, *, menu=False):
     return bytes(result[:base] + output)
 
 
-def panel(image, box, radius, top, bottom, rim, inset):
+def panel(image, box, radius, top, bottom, rim, inset, *, diagonal=False):
     x, y, right, lower = box
     width, height = right - x, lower - y
-    surface = Image.new('RGB', (width, height))
-    draw = ImageDraw.Draw(surface)
-    for row in range(height):
-        color = tuple(a + (b - a) * row // max(1, height - 1)
-                      for a, b in zip(top, bottom, strict=True))
-        draw.line((0, row, width - 1, row), fill=color)
+    ramp = Image.linear_gradient('L')
+    shading = ramp.resize((width, height))
+    if diagonal:
+        across = ramp.transpose(Image.Transpose.ROTATE_90).resize((width, height))
+        shading = Image.blend(shading, across, 0.56)
+    surface = ImageOps.colorize(shading, top, bottom)
     mask = Image.new('L', (width, height))
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, width - 1, height - 1), radius, fill=255)
+    draw = ImageDraw.Draw(surface)
     draw.rounded_rectangle((0, 0, width - 1, height - 1), radius, outline=rim)
     draw.line((radius + 2, 2, width - radius - 3, 2), fill=inset)
     image.paste(surface, (x, y), mask)
@@ -157,13 +158,8 @@ def source_bitmap(data, number):
 def tab_face(source, state):
     image = Image.new('RGB', source.size, transparent(source))
     w, h = image.size
-    active = state in (1, 3)
     # WinCE supplies black text on these controls.
-    if active:
-        colors = (163, 226, 255), (95, 160, 218), (102, 200, 254), (211, 246, 255)
-    else:
-        colors = (184, 202, 223), (115, 140, 169), (143, 173, 209), (209, 225, 242)
-    panel(image, (1, 1, w-1, h-1), 10, *colors)
+    panel(image, (1, 1, w-1, h-1), min(12, h // 5), *CONSENT_LIGHT[state], diagonal=True)
     return image
 
 
@@ -184,14 +180,14 @@ def update_buttons(data):
 def search_dropdowns(data):
     changes = {}
     # The six native variants alternate down/up for each visual state.
-    for first, active, ink in ((2057, False, (88, 111, 137)),
-                               (2059, False, (15, 33, 53)),
-                               (2061, True, (12, 39, 65))):
+    for first, state, ink in ((2057, 2, (70, 93, 119)),
+                              (2059, 0, (15, 33, 53)),
+                              (2061, 1, (12, 39, 65))):
         for number, direction in ((first, 'down'), (first + 1, 'up')):
             source = source_bitmap(data, number)
             if source.size != (79, 57) or source.getpixel((0, 0)) != (255, 0, 197):
                 raise ValueError('Unexpected search dropdown bitmap')
-            face = tab_face(source, int(active))
+            face = tab_face(source, state)
             glyph(ImageDraw.Draw(face), direction, 39, 28, ink, weight=4)
             changes[number] = face
     return changes
@@ -203,10 +199,7 @@ def preset_face(source, left):
     image = Image.new('RGB', source.size, transparent(source))
     for state in range(4):
         x = state * step
-        active = state in (1, 3)
-        colors = ((42, 97, 153), (16, 42, 76), (92, 184, 246), (132, 209, 255)) if active else (
-            (42, 63, 93), (14, 25, 43), (70, 112, 156), (117, 151, 190))
-        panel(image, (x+10, 15, x+step-11, h-16), 35, *colors)
+        panel(image, (x+10, 15, x+step-11, h-16), 35, *CONSENT_DARK[state], diagonal=True)
         cx = x + (step - 56 if left else 56)
         panel(image, (cx-25, h//2-25, cx+25, h//2+25), 23,
               (65, 108, 151), (26, 53, 86), (99, 150, 201), (139, 178, 222))
@@ -250,7 +243,7 @@ def volume_popup(source):
     for state in range(5):
         x = state * width
         frame = Image.new('RGB', (width, height), transparent(source))
-        panel(frame, (1, 1, width - 1, height - 1), 10, *NAVY_PANEL)
+        panel(frame, (1, 1, width - 1, height - 1), 10, *CONSENT_DARK[0], diagonal=True)
         # Retain each native caption and the red mute symbol. The guest
         # composites the current level separately on the right.
         bounds = (11, 10, 165 if state == 4 else 120, 59)
@@ -268,15 +261,12 @@ def sound_arrow(source, direction, size):
     width, height = source.width // 3, source.height
     strip = Image.new('RGB', source.size)
     draw = ImageDraw.Draw(strip)
-    for state, (top, bottom, ink) in enumerate((
-        ((176, 200, 224), (149, 175, 201), (16, 36, 57)),
-        ((149, 219, 255), (111, 175, 216), (10, 42, 69)),
-        ((149, 169, 190), (131, 151, 173), (76, 96, 119)),
-    )):
+    for state, ink in enumerate(((16, 36, 57), (10, 42, 69), (70, 93, 119))):
+        top, bottom = CONSENT_LIGHT[state][:2]
         x = state * width
         # These sprites are blitted opaquely onto the center of the button.
         for row in range(height):
-            fill = tuple(a + (b - a) * row // (height - 1)
+            fill = tuple(a + (b - a) * (height - 1 + 2 * row) // (4 * (height - 1))
                          for a, b in zip(top, bottom, strict=True))
             draw.line((x, row, x + width - 1, row), fill=fill)
         glyph(draw, direction, x + width // 2, height // 2, ink, weight=3)
@@ -356,7 +346,7 @@ def audio_surfaces(data, surface):
     return changes
 
 
-def destination_tiles(data):
+def destination_tiles(data, surface):
     ix, _, _, shots = index_layout(data)
     changes = {}
     for offset, native, (x, y), states, icon in DESTINATION:
@@ -370,21 +360,22 @@ def destination_tiles(data):
             source = source_bitmap(data, number)
             if source.getpixel((0, 0)) != (8, 20, 32):
                 raise ValueError('Unexpected destination tile backdrop')
-            # Both destination views share these faces at different positions.
-            # The renderer supplies the caption, including dark pressed text.
-            image = Image.new('RGB', source.size, (8, 20, 32))
+            # The foreground and backdrop are separate LCD planes here.
+            # A keyed corner can expose map pixels, so composite the face
+            # over its destination-menu background before encoding.
+            image = surface.crop((x, y, x + source.width, y + source.height))
             face, badge, ink = (
-                (NAVY_PANEL, ((69, 125, 173), (25, 54, 85), (100, 153, 198), (138, 181, 218)),
+                (CONSENT_DARK[0], ((69, 125, 173), (25, 54, 85), (100, 153, 198), (138, 181, 218)),
                  (234, 246, 255)),
-                (((142, 214, 251), (87, 157, 207), (141, 216, 251), (199, 242, 255)),
+                (CONSENT_LIGHT[1],
                  ((192, 235, 255), (115, 181, 225), (161, 218, 247), (222, 249, 255)),
                  (16, 42, 64)),
-                (((28, 47, 71), (16, 29, 46), (43, 70, 103), (62, 94, 127)),
+                (CONSENT_DARK[2],
                  ((48, 76, 106), (24, 44, 69), (61, 95, 131), (86, 119, 154)),
                  (135, 163, 193)),
             )[state]
-            panel(image, (1, 1, 219, 89), 13, *face)
-            panel(image, (13, 22, 56, 68), 10, *badge)
+            panel(image, (1, 1, 219, 89), 15, *face, diagonal=True)
+            panel(image, (13, 22, 56, 68), 10, *badge, diagonal=True)
             glyph(ImageDraw.Draw(image), icon, 34, 45, ink)
             changes[number] = image
     return changes
@@ -493,9 +484,10 @@ def main():
     menu = load_art('menu', (704, 996))
     boot = load_art('boot', (800, 639))
     surface = load_art('surface', (800, 480))
-    changes = {path: style_gcf(members[path], path)[0] for path in (NAV, AV, PHONE)}
+    changes = {path: style_gcf(members[path], path, consent_faces=True)[0]
+               for path in (NAV, AV, PHONE)}
     nav = ({973: surface, 974: surface} | system_tiles(changes[NAV], surface)
-           | destination_tiles(changes[NAV]) | navigation_surfaces(surface)
+           | destination_tiles(changes[NAV], surface) | navigation_surfaces(surface)
            | search_dropdowns(changes[NAV]) | update_buttons(changes[NAV]))
     for (col, row), states in ART_IDS.items():
         for kind, numbers in enumerate(states):
