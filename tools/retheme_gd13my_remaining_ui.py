@@ -81,12 +81,14 @@ NAV_KEYS = {
         ((1403, 1404, 1402), (0, 1, 3)), ((1406, 1407, 1405), (0, 1, 3)),
         ((1416, 1417, 1415), (0, 1, 3)), ((1419, 1420, 1418), (0, 1, 3)),
         ((1435, 1436, 1434), (0, 1, 3)), ((2068, 2069, 2070), (0, 1, 3)),
+        ((1634, 1635, 1633), (0, 1, 3)), ((1637, 1638, 1636), (0, 1, 3)),
     ) for i, state in zip(group, states, strict=True)},
 }
 NAV_TABS = {1399: 0, 1400: 1, 1398: 3}
 NAV_LIST = {0: 0, 1: 1, 2: 0, 3: 1, 145: 1, 146: 0, 201: 1, 202: 0,
             834: 0, 835: 1, 836: 3, 1016: 1, 1023: 0, 1170: 3, 1171: 0,
-            1172: 1, 1897: 3, 1898: 0, 1899: 1, 2064: 3, 2065: 0, 2066: 1}
+            1172: 1, 1446: 3, 1447: 0, 1448: 1, 1897: 3, 1898: 0, 1899: 1,
+            2064: 3, 2065: 0, 2066: 1}
 NAV_INPUT = {132, 136, 137, 142, 143, 144, 199, 200, 816, 817, 824, 867, 869,
              1006, 1205, 1206, 1280, 1281, 1297, 1401, 1413, 1414, 1421, 1424, 1431, 1432,
              1433, 1999, 2054, 2103}
@@ -183,12 +185,6 @@ def glyph(draw, name, x, y, ink, weight=3):
         line((-2, 7), (-2, -11), (10, -9), (10, 3))
         circle(-7, 7, 5)
         circle(5, 4, 5)
-    elif name == 'radio':
-        draw.rectangle((x - 15, y - 7, x + 15, y + 11), outline=ink, width=weight)
-        line((-14, -7), (9, -15))
-        circle(8, 2, 4)
-        line((-10, -1), (-2, -1))
-        line((-10, 5), (-2, 5))
     elif name == 'locate':
         circle(0, 0, 12)
         for a, b in (((0, -16), (0, -8)), ((0, 8), (0, 16)),
@@ -381,6 +377,21 @@ def route_summary(source):
     return result
 
 
+def route_details(source):
+    if source.size != (800, 480):
+        raise ValueError('Unexpected native route-information backdrop')
+    result = Image.new('RGB', source.size, CANVAS)
+    draw = ImageDraw.Draw(result)
+    draw.rectangle((0, 0, 799, 80), fill=HEADER)
+    draw.line((0, 80, 799, 80), fill=BORDER)
+    # The WinCE view places the road axis, directional symbols, and distance
+    # text over these original rectangles.
+    rounded(draw, (142, 89, 190, 469), 7, HEADER, BORDER)
+    for top in (90, 219, 348):
+        rounded(draw, (197, top, 611, top + 57), 8, PANEL, BORDER)
+    return result
+
+
 def destination(source, state, icon):
     result = Image.new('RGB', source.size, CANVAS)
     draw = ImageDraw.Draw(result)
@@ -456,6 +467,8 @@ def nav_resource(number, source):
         return route_summary(source)
     if number == 1322:
         return well(source)
+    if number == 2044:
+        return route_details(source)
     if number == 1028:
         return footer(source)
     if number in (584, 590):
@@ -540,10 +553,13 @@ def service_list(source):
 
 
 def service_arrow(source, icon):
-    result = Image.new('RGB', source.size, transparent(source))
+    # AV blits each small arrow cell as an opaque RGB565 rectangle. The
+    # final WinCE scanout exposed stale pixels when a key filled the cell.
+    result = Image.new('RGB', source.size)
     draw = ImageDraw.Draw(result)
     w = source.width // 4
     for state in range(4):
+        draw.rectangle((state * w, 0, (state + 1) * w - 1, source.height - 1), fill=LIGHT[state][0])
         glyph(draw, icon, state * w + w // 2, source.height // 2, LIGHT[state][2])
     return result
 
@@ -559,8 +575,10 @@ def entertainment_resource(path, number, source):
         if number == 28:
             result = Image.new('RGB', source.size, CANVAS)
             draw = ImageDraw.Draw(result)
-            rounded(draw, (16, 17, 203, 306), 14, (17, 33, 51), BORDER)
-            glyph(draw, 'radio', 110, 158, ACCENT)
+            # The native tuner places a variable-width frequency and its unit
+            # across this area. Keep the upper band clear of the live digits.
+            draw.line((34, 112, 185, 112), fill=BORDER)
+            draw.line((34, 234, 185, 234), fill=BORDER)
             return result
         if number in (29, 31, 37):
             return Image.new('RGB', source.size, CANVAS)
