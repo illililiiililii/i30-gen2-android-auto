@@ -41,3 +41,20 @@ python tools/refine_gd13my_av_clock.py build/native-hmi-icons-release/app/GD13MY
 | APP.spd.000 | `3e714797ad159aff0c75c2908a63f59b4b19d4f5dd2ac1fad8d5da34fc08265f` |
 
 800×480 WinCE 콜드 부팅 뒤 DMB TV, FM 1, AM을 차례로 열어 캡슐 외곽선과 순정 시간 표시가 세 화면에서 정상적으로 출력되는 것을 확인했다. 기존 네이비·GCF 회귀 5개 중 4개가 통과했고 원본 경로 조건의 기존 1개는 건너뛰었다. 전체 OEM 설치 및 순정 복원은 이번 변경에서 재실행하지 않았다. 실기 설치는 **HOLD**다.
+
+## 지도·AV 시계와 라디오 프리셋
+
+`2bbd278`을 기준으로 지도 GCF의 1096번 시계 배경을 AV 시계와 같은 네이비 알약형으로 교체했다. AV의 AM·PM 리소스 381, 383번은 .061이 43×27 영역을 불투명하게 그리는 것을 실제 LCD에서 확인해 알약형의 동일 위치 바탕을 넣고 원래 글자 모양을 옅은 청색으로 살렸다. GDDMedia.exe에 공통 시계 자원 381~383의 GUID가 연속으로 들어 있다. 라디오 프리셋 12개 상태 스트립에서 번호 뒤 상자를 없애고 원래 번호 위치와 네 상태 순서를 유지했다.
+
+```powershell
+python tools/refine_gd13my_capsules.py build/native-av-clock-release/app/GD13MY build/native-capsules-release/app/GD13MY
+```
+
+최종 APP 125개를 별도 PC 이미지에서 바이트 단위로 대조했다. NAV 한 장과 AV 14장의 픽셀만 변경됐으며 저장 공간 할당은 동일하다. 압축 APP은 30,220바이트 늘었다. ARM의 CRC 및 APP 전용 디스패치와 GCF 회귀 4개를 확인했다. 기존 원본 경로 조건의 시험 1개는 건너뛰었다.
+
+| 파일 | SHA-256 |
+| --- | --- |
+| APP.hdr | `3a6f38159590ebba263d00af50feb2f36d2c72bfe676b03674082ec9ad20c347` |
+| APP.spd.000 | `b507890f67089fbbbded079b5c6d268d44a29d151eef6599f91a0aaccde3b9b0` |
+
+800×480 WinCE에서 지도 왼쪽 위 시계, DMB TV, FM 1과 AM, AUX 미디어의 영상 위 조작 화면을 확인했다. FM 1번 프리셋을 터치해 94.5 MHz와 선택 외곽선이 표시됐다. AUX는 PC에서 순정 MICOM 소스 코드 0xC0을 전달하고 기존 시험 영상 표면을 사용해 확인했다. iPod·USB·Bluetooth 재생 화면 및 PM 시간대의 실제 LCD 재현은 남아 있다. 새 후보의 전체 OEM 설치·복원은 재실행하지 않았고 실기 설치는 **HOLD**다.

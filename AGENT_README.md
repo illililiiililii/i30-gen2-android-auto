@@ -1,5 +1,7 @@
 # GD13MY Android Auto 에이전트 인계
 
+지도 시계와 라디오 프리셋에 네이비 알약형을 적용하고 AV 시계의 AM·PM을 글자만 남긴 PC 후보는 `build/native-capsules-release/app/GD13MY`에 있다. APP 125개, 순정 ARM CRC와 설치 용량 보존을 확인했다. 실기 설치는 **HOLD**다. [시계와 프리셋](docs/testing/GD13MY_NATIVE_ICONS.md#지도av-시계와-라디오-프리셋)
+
 FM·AM과 DMB의 공통 시계를 알약형으로 바꾼 PC 후보는 `build/native-av-clock-release/app/GD13MY`에 있다. AV 배경 비트맵 한 장만 교체했고 APP 125개와 순정 ARM CRC를 확인했다. 실기 설치는 **HOLD**다. [시계 변경과 재현](docs/testing/GD13MY_NATIVE_ICONS.md#라디오dmb-상단-시계)
 
 순정 네이티브 아이콘 후속 후보에서 NAV·AV·전화 비트맵 143개를 갱신했다. APP 125개, 순정 ARM CRC와 터치·투명색 보존을 확인했다. 전화 오류 보호와 DMB 제어는 PC 옵션으로 관리하며 실기 설치는 **HOLD**다. [아이콘과 재현 범위](docs/testing/GD13MY_NATIVE_ICONS.md)
