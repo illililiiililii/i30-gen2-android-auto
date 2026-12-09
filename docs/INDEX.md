@@ -1,5 +1,7 @@
 # GD13MY 문서 색인
 
+- [네이티브 아이콘 갱신·전화 및 DMB 벤치 검증](testing/GD13MY_NATIVE_ICONS.md)
+
 - [Hallmark 디자인 원칙과 WinCE 네이티브 UI 검증](testing/GD13MY_NATIVE_HMI_HALLMARK.md)
 
 [GD13MY .061 첫 실기 후보·USB 구성·독립 복구 판정](testing/GD13MY_FIRST_UNIT_GATE.md)

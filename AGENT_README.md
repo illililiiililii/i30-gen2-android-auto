@@ -1,5 +1,7 @@
 # GD13MY Android Auto 에이전트 인계
 
+순정 네이티브 아이콘 후속 후보에서 NAV·AV·전화 비트맵 143개를 갱신했다. APP 125개, 순정 ARM CRC와 터치·투명색 보존을 확인했다. 전화 오류 보호와 DMB 제어는 PC 옵션으로 관리하며 실기 설치는 **HOLD**다. [아이콘과 재현 범위](docs/testing/GD13MY_NATIVE_ICONS.md)
+
 Hallmark를 프로젝트에 고정하고 `DESIGN.md` 기준을 추가했다. 실제 ARM UI 후보에서 NAV·AV·전화 비트맵 387개와 AA UI 두 모듈을 갱신했다. APP 125개 대조와 순정 ARM CRC 검사를 통과했고 전화 등 일부 상태는 실제 렌더 미확인이다. 실기 설치는 **HOLD**다. [화면별 범위](docs/testing/GD13MY_NATIVE_HMI_HALLMARK.md)
 
 첨부 동의 버튼의 네이비 음영과 푸른 테두리를 2열 메뉴와 순정 조작부, Android Auto 화면에 적용했다. NAV·AV·전화 비트맵 454개와 AA UI 모듈 두 개가 변경됐고 터치 레코드와 카메라·USB 자원을 보존했다. APP 125개·ARM CRC를 검증했다. 실기 설치는 **HOLD**다. [공통 디자인](docs/testing/GD13MY_NATIVE_NAVY_LAYOUT.md#동의-버튼-계열의-공통-디자인)

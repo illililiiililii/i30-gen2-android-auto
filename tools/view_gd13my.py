@@ -242,7 +242,7 @@ class WindowedRun(KernelRun):
                  controls=None, projection=None, auto_calibrate=False, boot_trace=False, usb_clock_units=None,
                  live_png=False, musb=None, micom_version=None, rtc=None, virtual_gps=False,
                  virtual_bluetooth=False, virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False,
-                 virtual_dmb=False, dmb_transport=b'', gps_protocol='nmea'):
+                 virtual_dmb=False, dmb_transport=b'', gps_protocol='nmea', dmb_connected=True):
         self.touch = TouchController()
         self.gps_uart = None
         self.gps_protocol = gps_protocol
@@ -274,6 +274,8 @@ class WindowedRun(KernelRun):
             from gd13my_dmb_tuner import IncDmbTuner
 
             self.dmb = {0x40: IncDmbTuner(transport=dmb_transport), 0x41: IncDmbTuner(primary=False)}
+            for tuner in self.dmb.values():
+                tuner.configure(dmb_connected)
         super().__init__(image, 'gd13my', 'boot', guest_exceptions=True, virtual_timer=True,
                          card=card, display=True, timer_irq=True, boot_trace=boot_trace, touch=self.touch,
                          omap_public_rom=omap_public_rom, musb=phone_port.controller if phone_port else musb,
@@ -806,7 +808,7 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
          live_png=False, sample_performance=False, guest_audio_settings=None, host_filetime=False,
          host_gl_backend=None, guest_rtc=False, virtual_gps=False, virtual_bluetooth=False, vid1_host_backend=None,
          virtual_camera=False, gps_pulses_per_km=4000, virtual_radio=False, virtual_dmb=False, dmb_transport=b'',
-         gps_protocol='nmea'):
+         gps_protocol='nmea', dmb_connected=True, stock_phone_event_guard=False):
     phone_port = None
     try:
         if boot_clock_units is not None:
@@ -866,7 +868,13 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                                   rtc=rtc, virtual_gps=virtual_gps, virtual_bluetooth=virtual_bluetooth,
                                   virtual_camera=virtual_camera, gps_pulses_per_km=gps_pulses_per_km,
                                   virtual_radio=virtual_radio, virtual_dmb=virtual_dmb,
-                                  dmb_transport=dmb_transport, gps_protocol=gps_protocol)
+                                  dmb_transport=dmb_transport, gps_protocol=gps_protocol,
+                                  dmb_connected=dmb_connected)
+                rejected_phone_events = None
+                if stock_phone_event_guard:
+                    from gd13my_guest_phone_guard import install_phone_event_guard
+
+                    rejected_phone_events = install_phone_event_guard(run)
                 if host_filetime:
                     from gd13my_guest_clock import install_test_filetime
 
@@ -949,6 +957,8 @@ def boot(image, disk, seconds, messages, pointer, menu_button, closing, output, 
                     else:
                         report['virtual_gps']['nmea_sentences'] = run.gnss.transmitted
                     report['vehicle_sensors'] = run.vehicle_sensors.report()
+                if rejected_phone_events is not None:
+                    report['stock_phone_null_events'] = dict(rejected_phone_events)
                 if run.bluetooth is not None:
                     report['virtual_bluetooth'] = run.bluetooth.status()
                     if bluetooth_radios is not None:
@@ -1006,6 +1016,10 @@ def main():
     parser.add_argument('--virtual-radio', action='store_true',
                         help='Attach a virtual FM/AM tuner with MICOM status and tuning')
     parser.add_argument('--virtual-dmb', action='store_true', help='Attach the synthetic INC T-DMB ensemble')
+    parser.add_argument('--dmb-connected-at-boot', action='store_true',
+                        help='Connect the virtual tuner before WinCE probes the hardware')
+    parser.add_argument('--guard-stock-phone-null-event', action='store_true',
+                        help='Ignore a verified stock phone UI null event in this PC session')
     parser.add_argument('--dmb-ts', type=Path, help='Send a 188-byte-packet countdown MPEG-TS through the virtual tuner')
     parser.add_argument('--save-state', type=Path, help='Keep guest DiskA and DiskA3 writes in a separate state database')
     parser.add_argument('--live-png', action='store_true', help='Write each changed LCD frame as a diagnostic PNG')
@@ -1058,6 +1072,8 @@ def main():
         parser.error('--gps-pulses-per-km must be between 1 and 20000')
     if args.gps_protocol == 'gnb' and not args.virtual_gps:
         parser.error('--gps-protocol gnb requires --virtual-gps')
+    if args.dmb_connected_at_boot and not args.virtual_dmb:
+        parser.error('--dmb-connected-at-boot requires --virtual-dmb')
     dmb_transport = b''
     if args.dmb_ts:
         if not args.virtual_dmb:
@@ -1277,7 +1293,9 @@ def main():
                     'virtual_bluetooth': args.virtual_bluetooth, 'vid1_host_backend': vid1_backend,
                     'virtual_camera': args.virtual_camera, 'gps_pulses_per_km': args.gps_pulses_per_km,
                     'virtual_radio': args.virtual_radio, 'virtual_dmb': args.virtual_dmb,
-                    'dmb_transport': dmb_transport, 'gps_protocol': active_gps_protocol},
+                    'dmb_transport': dmb_transport, 'gps_protocol': active_gps_protocol,
+                    'dmb_connected': dmb_input.get() if args.virtual_dmb else False,
+                    'stock_phone_event_guard': args.guard_stock_phone_null_event},
             daemon=True,
         )
         ignition_on.configure(state='disabled')
@@ -1295,8 +1313,6 @@ def main():
             bluetooth_host.set('Windows 어댑터 확인 중')
         if args.virtual_camera:
             camera_input.set(True)
-        if args.virtual_dmb:
-            panel.put(('dmb-input', dmb_input.get()))
         if args.virtual_radio:
             radio_status.set('가상 라디오 · 초기화 대기')
             if guest_audio_settings is not None:
@@ -1645,7 +1661,7 @@ def main():
             tk.Checkbutton(radio_bar, text='시험 방송 오디오', variable=radio_monitor,
                            command=lambda: queue_panel(('radio-audio', radio_monitor.get()))).pack(side='left', padx=4)
     if args.virtual_dmb:
-        dmb_input = tk.BooleanVar(value=False)
+        dmb_input = tk.BooleanVar(value=args.dmb_connected_at_boot)
         dmb_status = tk.StringVar(value='가상 DMB · 초기화 대기')
         dmb_bar = tk.Frame(root)
         dmb_bar.pack(fill='x', padx=8)
