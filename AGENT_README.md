@@ -1,6 +1,6 @@
 # GD13MY Android Auto 에이전트 인계
 
-`experiment/native-ui-completion`은 `4d83c63`에서 분기한 별도 PC 후보이다. 목적지 메뉴 8개 이벤트를 3열로 옮겼고 지도·검색·경로·내비 설정·AV·전화 GCF와 부팅 경고 바탕을 작업했다. APP 125개의 길이와 후방카메라 원본 픽셀을 보존했다. 실폰은 USB AOA로 열거됐으나 AAP 버전 요청에 응답하지 않았다. 실기 설치는 **HOLD**다. [화면별 검증과 최종 후보 해시](docs/testing/GD13MY_REMAINING_UI.md)
+`experiment/native-ui-completion`은 `4d83c63`에서 분기한 별도 PC 후보이다. 목적지 메뉴 8개 이벤트를 3열로 옮겼고 지도·검색·경로·내비 설정·AV·전화 GCF와 부팅 경고 바탕을 작업했다. APP 125개의 길이와 후방카메라 원본 리소스를 보존했다. 최종 해시로 가상폰 두 세션, 후방카메라 선점·복귀, OEM APP 125개 적용·콜드 부팅과 공식 APP 119개 복원·콜드 부팅을 확인했다. 실폰은 USB AOA로 열거됐으나 AAP 버전 요청에 응답하지 않았다. 실기 설치는 **HOLD**다. [화면별 검증과 최종 후보 해시](docs/testing/GD13MY_REMAINING_UI.md)
 
 `experiment/native-ui-renewal`은 `10c4c38`에서 분기한 별도 PC 후보이다. ccNC의 기능 그리드와 One UI 6의 조작 그룹을 참고해 3열 순정 메뉴, 344×62 AA 진입 버튼, AA 설정·연결 화면을 구성했다. GCF에 맞춰 ARM 터치 처리기의 AA 영역을 갱신했다. 최종 해시로 가상폰 두 세션의 TLS·최종 LCD·PCM과 후진 선점·복귀, OEM APP 125개 설치·콜드 부팅 및 공식 APP 119개 복원·개조 파일 6개 제거를 확인했다. 새 OEM USB 44개와 독립 복구 USB 57개를 해시 대조했다. 기존 승인 APP과 Windows 기본 런처 프로필을 보존한다. 실폰 재검증과 독립 복구의 실기 진입은 남아 있으며 실제 설치는 **HOLD**다. [디자인 기준과 후보 검증](docs/testing/GD13MY_COCKPIT_UI.md)
 
