@@ -32,6 +32,7 @@
 
 - [TFAT16 비상 복구와 순정 메뉴 장애 격리](testing/GD13MY_TFAT16_RECOVERY.md)
 
+- [GD13MY 네이비 순정 자원 후보](testing/GD13MY_NATIVE_NAVY.md)
 - [순정 메뉴 누름 표시, 실폰 TLS 및 TFAT 배치 검증](testing/GD13MY_NATIVE_MENU_TLS_TFAT.md)
 
 - [내비 메뉴 버튼 및 물리 스마트폰 USB 후속](testing/GD13MY_MENU_USB_FOLLOWUP.md)

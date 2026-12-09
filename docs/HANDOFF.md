@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+네이비 시각 자원 후보는 `experiment/native-navy`에서 재개한다. 기존 `797c6b0` APP과 작업 트리는 보존하고 별도 APP을 생성했다. [재현과 검사](testing/GD13MY_NATIVE_NAVY.md)
+
 나머지 순정 UI 작업은 `experiment/native-ui-completion` 브랜치에서 재개한다. APP 아카이브는 `build/gd13my-ui-native-completion-hold-final/app/GD13MY`에 있다. 이 채팅의 `work/gd13my-ui-remainder/release-4/`에는 44개 OEM USB와 검증 결과를 보관한다. PC 실폰 시험 이미지는 배포 APP과 별도로 유지한다. [빌드와 근거](testing/GD13MY_REMAINING_UI.md)
 
 읽기 전용 WinCE 사전 검사 EXE는 `build/gd13my-field-preflight-6aee-lcd/`에 있다. 영상 계측 전용 ARM 빌드는 `build/gd13my-6aee-final-field-diagnostic/`에 있으며 동결 배포본과 별도로 보관했다. 로컬 `work/gd13my-field-6aee/`에는 OEM 준비·적용의 FAT 최대 사용량과 폐기용 공간 부족·단편화 시험이 있다. [용량·TLS·실기 게이트](testing/GD13MY_FIELD_INSTALL_PREFLIGHT.md)
