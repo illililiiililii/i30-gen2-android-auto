@@ -2,8 +2,8 @@
 from struct import pack_into, unpack_from
 
 from PIL import Image, ImageDraw
-from refine_gd13my_hmi_faces import feature, gradient, NAVY
-from refine_gd13my_native_icons import DESTINATION_NAMES
+from refine_gd13my_hmi_faces import feature, gradient, NAVY, PAPER
+from refine_gd13my_native_icons import DESTINATION_NAMES, icon
 from retheme_gd13my_gcf import index_layout
 from retheme_gd13my_native_layout import DESTINATION, replace_bitmaps, source_bitmap
 from retheme_gd13my_remaining_ui import transparent
@@ -106,6 +106,92 @@ def quick_panel(data):
         art[number] = out
     return replace_bitmaps(bytes(result),art,resize_owners=(shot_id,))
 
+
+def address_picker(data):
+    shot_id = 109
+    shot = index_layout(data)[3][shot_id]
+    start = unpack_from('<I', data, 20)[0] + unpack_from('<I', data, 60 + 20*shot_id)[0]
+    result = bytearray(data)
+    width, height = 366, 96
+    replacements = {2083: Image.new('RGB', (1, 1), transparent(source_bitmap(data, 2083)))}
+    banner = (96, 86, 628, 92, 27)
+    if unpack_from('<5H', shot, 0x58d) != banner or shot[0x581] != 12:
+        raise ValueError('Unexpected address page ornament')
+    pack_into('<4H', result, start+0x58d, 0, 479, 1, 1)
+
+    controls = (
+        (0x239, (106,203,297,67,13), (24,132), 2156, 'street-address'),
+        (0x30e, (419,203,297,67,24), (410,132), 2160, 'street-search'),
+        (0x3e3, (106,296,297,67,25), (24,246), 2164, 'home'),
+        (0x4b8, (419,296,297,67,26), (410,246), 2168, 'parcel'),
+    )
+    for offset,old,position,first,symbol in controls:
+        if unpack_from('<5H', shot, offset) != old:
+            raise ValueError('Unexpected native address event')
+        caption = offset+0x4a
+        if shot[caption:caption+3] != b'\x09\x3c\x00' or unpack_from('<4I',shot,caption+7) != (60,0,297,67):
+            raise ValueError('Unexpected address action caption')
+        pack_into('<4H', result, start+offset, *position, width, height)
+        pack_into('<4I', result, start+caption+7, 78, 0, width-14, height)
+        count = 3 if first == 2168 else 4
+        for state,number in zip((2,0,1,3)[:count],range(first,first+count),strict=True):
+            colors = PAPER[state]
+            face = gradient((width,height), colors)
+            bounds = (0,0,width-1,height-1)
+            mask = Image.new('L',face.size)
+            ImageDraw.Draw(mask).rounded_rectangle(bounds,14,fill=255)
+            ImageDraw.Draw(face).rounded_rectangle(bounds,14,outline=colors[2])
+            key = transparent(source_bitmap(data,number))
+            art = Image.new('RGB',face.size,key)
+            art.paste(face,(0,0),mask)
+            icon(art,symbol,(38,height//2),32,(78,100,119) if state == 2 else (23,50,76))
+            replacements[number] = art
+    # OEM's additional frame for the first action uses the same capture rectangle.
+    replacements[2155] = replacements[2158]
+    return replace_bitmaps(bytes(result), replacements, resize_owners=(shot_id,))
+
+
+def version_page(data):
+    shot_id = 103
+    shot = index_layout(data)[3][shot_id]
+    start = unpack_from('<I', data, 20)[0] + unpack_from('<I', data, 60 + 20*shot_id)[0]
+    result = bytearray(data)
+    for label,value in ((0x427,0x466),(0x53b,0x57a),(0x64f,0x68e),(0x763,0x7a2)):
+        if unpack_from('<4I',shot,label+7) != (15,0,550,29) or unpack_from('<4I',shot,value+7) != (273,0,700,29):
+            raise ValueError('Unexpected software version fields')
+        pack_into('<4I',result,start+label+7,18,0,249,29)
+        pack_into('<4I',result,start+value+7,269,0,742,29)
+
+    matte = source_bitmap(data,974)
+    draw = ImageDraw.Draw(matte)
+    draw.rounded_rectangle((23,98,776,275),12,fill='#142538',outline='#466781')
+    for y in (142,186,230):
+        draw.line((37,y,762,y), fill='#314e67')
+    draw.rounded_rectangle((23,288,776,397),12,fill='#121e2c')
+    return replace_bitmaps(bytes(result), {2042: matte})
+
+
+def configuration_tabs(data):
+    pages = {
+        50: ((0x1baa,148),(0x1c7f,149),(0x1d54,150),(0x26fb,163)),
+        51: ((0x8d6,39),(0x9ab,40),(0xa80,41),(0x150c,54)),
+        52: ((0x1111,71),(0x11e6,72),(0xb2,73),(0x1f4e,88)),
+        91: ((0x429,3),(0x4fe,4),(0x5d3,5),(0x8e8,9)),
+    }
+    shots = index_layout(data)[3]
+    result = bytearray(data)
+    for shot_id, tabs in pages.items():
+        start = unpack_from('<I', data, 20)[0] + unpack_from('<I', data, 60 + 20*shot_id)[0]
+        for column,(offset,event) in enumerate(tabs):
+            old = (24+159*column,87,154,57,event)
+            if unpack_from('<5H',shots[shot_id],offset) != old:
+                raise ValueError('Unexpected navigation settings tab')
+            pack_into('<4H',result,start+offset,24+190*column,87,182,57)
+    replacements = {number: source_bitmap(data,number).resize((182,57),Image.Resampling.NEAREST)
+                    for number in (1398,1399,1400)}
+    return replace_bitmaps(bytes(result),replacements,resize_owners=tuple(pages))
+
+
 def reflow_navigation(data):
     from probe_gd13my_native_layout import SLOTS, menu
 
@@ -113,7 +199,8 @@ def reflow_navigation(data):
     # Group them below the three always-available navigation functions.
     slots = dict(SLOTS)
     slots.update({3: (24, 86), 1: (536, 228), 15: (536, 228)})
-    return quick_panel(system_page(reflow_pickers(menu(data, slots))))
+    reflowed = quick_panel(system_page(reflow_pickers(menu(data, slots))))
+    return configuration_tabs(version_page(address_picker(reflowed)))
 
 
 def main():

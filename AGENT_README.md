@@ -412,3 +412,9 @@ python tools/verify_gd13my_accel.py --compiler $cc --h264-source build/ce-video-
 폭 400 진단에서 지도는 왼쪽에 표시됐으나 오른쪽 터치가 지도 선택으로 처리됐다. 재현과 게스트 계측값은 `docs/testing/GD13MY_NATIVE_LAYOUT_PROBE.md`를 참조한다. PC 전용 진단 APP은 `build/native-viewport-observed/app/GD13MY`이고 실기 설치는 HOLD다.
 
 순정 내비 재배치 후보는 `tools/reflow_gd13my_native_pages.py`로 별도 출력한다. WinCE에서 새 목적지 배치와 주소·한글 검색 진입, 시스템 정보, 지도 별표 바로가기 배열을 확인했다. 모든 하위 이벤트와 주야 모드 조합은 추가 검증 대상이다.
+
+## 통합 홈 개발 재개 지점
+
+[WinCE 통합 홈 시험](docs/testing/GD13MY_NATIVE_HOME_TRIAL.md)에서 왼쪽 실시간 순정 지도, 탭으로 전체 지도 복귀, FM1·FM2·AM과 DMB·iPod 소스, 순정 라디오 동작과 가상 후방 선점을 확인했다. PC 개발 APP 빌더는 `tools/build_gd13my_home_trial.py`이고 정상 후보 `0e72c4f`를 보존한다. CPU·GPU와 독립 복구의 실기 근거가 확보될 때까지 설치는 HOLD다.
+
+최신 PC 검증 APP은 `build/native-home-stable/app/GD13MY`에 있다. 초기 동의와 현위치 지도 표시가 완료된 뒤 지도 시계 한 번으로 시험 홈을 연다. 홈의 두 바로가기는 전체 메뉴와 목적지를 열고, 마이 메뉴는 순정 지도 별표로 연다. 새 주소 선택, 소프트웨어 정보, 내비 설정 탭과 FM·AM 프리셋은 각각의 순정 이벤트를 보존한다. 후보 FAT와 APP 멤버 125개, OEM ARM 무결성과 설치·복원 시험 범위는 위 시험 문서에서 확인한다.

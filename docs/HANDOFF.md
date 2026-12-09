@@ -1,6 +1,8 @@
 # 최신 인계 진입점
 
-최신 PC 후보는 `experiment/native-navy` 작업 트리의 `build/native-faces-lcd/app/GD13MY`다. [기준 해시, 재생성 명령 및 WinCE 확인 범위](testing/GD13MY_NATIVE_FACES.md)
+통합 홈의 최신 PC 검증 후보는 `experiment/native-navy` 작업 트리의 `build/native-home-stable/app/GD13MY`다. 시험 FAT는 `D:/gd13my-h264-neon/build/gd13my-home-pc-trials/home-stable.img`에 둔다. 순정 화면을 띄운 뒤 현위치 지도 시계를 눌러 진입한다. 한 번에 게스트 하나, 순정 경고의 활성 확인, 실기 설치 HOLD를 적용한다. [APP 재현과 검증](testing/GD13MY_NATIVE_HOME_TRIAL.md)
+
+정상 기준 PC 후보는 `experiment/native-navy` 작업 트리의 `build/native-faces-lcd/app/GD13MY`다. [기준 해시, 재생성 명령 및 WinCE 확인 범위](testing/GD13MY_NATIVE_FACES.md)
 
 공통 버튼 디자인의 PC 후보는 `experiment/native-navy`의 `build/native-navy-consent-polished/app/GD13MY`에 있다. 기존 승인 후보는 별도로 보존한다. [공통 디자인과 검증](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#동의-버튼-계열의-공통-디자인)
 

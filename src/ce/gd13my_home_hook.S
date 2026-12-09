@@ -1,0 +1,111 @@
+.syntax unified
+.arch armv4t
+.arm
+.text
+.global _start
+.global home_viewport
+_start:
+    ldr     ip, =home_state
+    ldr     ip, [ip]
+    cmp     ip, #0
+    bne     existing_menu
+    push    {r0-r3,r5,lr}
+    mov     r5, sp
+    bic     sp, sp, #7
+    ldr     r0, [sb]
+    ldr     r1, [sb, #4]
+    ldr     r2, [sb, #12]
+    mov     r3, fp
+    bl      i30_home_message
+    mov     sp, r5
+    cmp     r0, #0
+    pop     {r0-r3,r5,lr}
+    beq     existing_menu
+    mvn     r7, #0
+    b       stock_consumed
+home_viewport:
+    ldr     ip, =home_state
+    ldr     ip, [ip]
+    mov     r7, r2
+    cmp     ip, #1
+    cmpeq   r0, #0
+    cmpeq   r1, #0
+    cmpeq   r2, #800
+    cmpeq   r3, #480
+    moveq   r7, #400
+    moveq   r1, #86
+    ldreq   r6, =334
+    tst     r6, r6
+    b       stock_viewport_resume
+
+.global home_preprocess
+home_preprocess:
+    push    {r0-r3,r5,lr}
+    mov     r5, sp
+    bic     sp, sp, #7
+    mov     r0, sb
+    bl      i30_home_preprocess
+    mov     sp, r5
+    cmp     r0, #0
+    pop     {r0-r3,r5,lr}
+    mvnne   r7, #0
+    bne     stock_consumed
+    ldr     r2, [sb, #4]
+    b       stock_preprocess_resume
+/* Use the live shot-0 CMAP instance and the two stock hard-key handlers. */
+.global stock_home_navigation
+stock_home_navigation:
+    mov     r1, r0
+    ldr     ip, =0x7baa40
+    ldr     r2, [ip, #0x24]
+    cmp     r2, #0
+    ldrne   r2, [r2, #0xc]
+    cmp     r2, #0
+    ldrne   r2, [r2, #0x34]
+    cmp     r2, #0
+    ldrne   r2, [r2]
+    cmp     r2, #0
+    bxeq    lr
+    ldr     r3, [r2]
+    ldr     ip, =0x3075e8
+    cmp     r3, ip
+    bxne    lr
+    mov     r0, r2
+    cmp     r1, #2
+    beq     stock_menu_key
+    cmp     r1, #3
+    beq     stock_destination_key
+    bx      lr
+.global stock_home_map_window
+stock_home_map_window:
+    ldr     ip, =0x7baa40
+    ldr     r0, [ip, #0x24]
+    cmp     r0, #0
+    ldrne   r0, [r0, #0xc]
+    cmp     r0, #0
+    bxeq    lr
+    mov     r1, #0
+    b       stock_shot_window
+.global stock_home_refresh_map
+stock_home_refresh_map:
+    ldr     ip, =0x7baa40
+    ldr     r0, [ip, #0x24]
+    cmp     r0, #0
+    bxeq    lr
+    ldr     ip, =0x4dd88c
+    ldr     r2, [ip]
+    cmp     r0, r2
+    bxne    lr
+    mov     r1, #0
+    b       stock_update_map
+
+.global stock_home_active_shot
+stock_home_active_shot:
+    ldr     ip, =0x7baa40
+    ldr     r0, [ip, #0x24]
+    cmp     r0, #0
+    ldrne   r0, [r0, #0xc]
+    cmp     r0, #0
+    mvneq   r0, #0
+    bxeq    lr
+    b       stock_active_shot

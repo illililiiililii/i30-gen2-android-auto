@@ -390,7 +390,7 @@ def theme_gcf(data, path):
     return bytes(result), {'changed_resources': changed, 'preserved_camera_resources': preserved}
 
 
-def repack(header, payload, replacements):
+def repack(header, payload, replacements, *, resize=()):
     inventory = dict(app_files(header, payload))
     rebuilt = bytearray(header)
     packed = bytearray()
@@ -398,7 +398,8 @@ def repack(header, payload, replacements):
     for (path, original), (_, _, _, entry, chunks) in zip(
             inventory.items(), read_members(header, payload), strict=True):
         new = replacements.get(path)
-        if new is not None and path not in AA_UI and path not in (NAV, NAVI_EXE) and len(new) != len(original):
+        if (new is not None and path not in AA_UI and path not in (NAV, NAVI_EXE)
+                and path not in resize and len(new) != len(original)):
             raise ValueError(f'Theme must preserve installed allocation: {path}')
         if new is not None:
             unpacked_delta += len(new) - len(original)

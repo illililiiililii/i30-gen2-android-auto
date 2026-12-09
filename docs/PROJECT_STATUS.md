@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+통합 홈 PC 시험에서 살아 있는 순정 지도와 AV 소스, 순정 라디오 명령, 후방 우선권과 지도 복귀를 확인했다. 주소 검색과 네 개 내비 설정 탭, FM·AM 프리셋의 실제 컨트롤을 재배치했다. 정상 기준은 `0e72c4f`다. 실제 본체 설치는 **HOLD**다. [WinCE 화면 및 APP 검증](testing/GD13MY_NATIVE_HOME_TRIAL.md)
+
 메뉴·검색·지도 조작부와 AV·전화 상태를 개선한 PC 후보의 APP 125개 및 ARM CRC 검증을 마쳤다. [화면별 결과](testing/GD13MY_NATIVE_FACES.md)
 
 동의 버튼의 색과 테두리를 순정과 Android Auto의 공통 조작 스타일로 적용했다. 8KiB 클러스터 할당 증가 없이 PC 확인용 APP을 갱신했다. [검증과 해시](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#동의-버튼-계열의-공통-디자인)

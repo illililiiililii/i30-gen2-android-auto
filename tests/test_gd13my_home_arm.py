@@ -1,0 +1,335 @@
+"""Run the home input veneer and projection argument logic as ARM code."""
+from pathlib import Path
+from struct import pack, unpack_from
+import os
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+from build_gd13my_home_trial import NAVI_EXE, AV_EXE, API, patch_navigation, patch_av
+from inspect_ce_pe import rom_exports
+from retheme_gd13my_gcf import ARCHIVE_NAMES, app_files
+import pefile
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_CODE
+from unicorn.arm_const import (
+    UC_ARM_REG_CPSR, UC_ARM_REG_FP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0,
+    UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R6, UC_ARM_REG_R7, UC_ARM_REG_SB, UC_ARM_REG_R8,
+    UC_ARM_REG_SP,
+)
+
+BASE = ROOT / 'build/native-faces-lcd/app/GD13MY'
+COMPILER = os.environ.get('GD13MY_HOME_CC')
+EXPORTS = os.environ.get('GD13MY_HOME_EXPORTS')
+STOP = 0x410000
+STACK = 0x420000
+MESSAGE = STACK + 0x100
+MAP = 0x700
+PANEL = 0x701
+
+
+def word(cpu, addr):
+    return unpack_from('<I',cpu.mem_read(addr,4))[0]
+
+
+@unittest.skipUnless(COMPILER and EXPORTS and (BASE/'APP.hdr').exists(),
+                     'Requires sealed APP, GD13MY_HOME_CC and GD13MY_HOME_EXPORTS')
+class HomeArmTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        stock = dict(app_files(*[(BASE / n).read_bytes() for n in ARCHIVE_NAMES]))[NAVI_EXE]
+        cls.pe = pefile.PE(data=patch_navigation(stock, Path(COMPILER), rom_exports(Path(EXPORTS))))
+
+    def setUp(self):
+        self.cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+        self.cpu.mem_map(0x10000, self.pe.OPTIONAL_HEADER.SizeOfImage)
+        for s in self.pe.sections:
+            self.cpu.mem_write(0x10000 + s.VirtualAddress,s.get_data())
+        imports = self.pe.DIRECTORY_ENTRY_IMPORT[-1].imports
+        self.state = imports[-1].address + 8
+        self.fake_api = dict(zip(API,(STOP + 4 * (i + 1) for i in range(len(API))),strict=True))
+        # This scratch memory lies in the mapped image's unused BSS rather than a stock execution path.
+        for s,addr in zip(imports,self.fake_api.values(),strict=True):
+            self.cpu.mem_write(s.address,pack('<I',addr))
+        self.api_names = {va:k for k,va in self.fake_api.items()}
+        self.foreground = MAP
+        self.tick = 200
+        self.cpu.hook_add(UC_HOOK_CODE,self.at_code)
+
+    def at_code(self,cpu,pc,size,arg):
+        self.last = pc
+        if pc in (0xc65000,0xabdf4,0x17de00,0xab520):
+            cpu.emu_stop()
+            return
+        if pc in (0xb5930,0x18ee4):
+            cpu.reg_write(UC_ARM_REG_R0,0)
+            cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR))
+            return
+        if pc == 0xb58ac:
+            cpu.reg_write(UC_ARM_REG_R0,12)
+            cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR))
+            return
+        api = self.api_names.get(pc)
+        if api is None:
+            return
+        if api == 'WaitForSingleObject':
+            self.wait_count += 1
+            self.wait_code = 258 if self.wait_count % 2 == 0 else 0
+        out = {'GetForegroundWindow':self.foreground,'CreateEventW':0x55,'GetLastError':183,
+               'WaitForSingleObject':self.wait_code,'CloseHandle':1,'FindWindowW':0,
+               'InvalidateRect':1,'DestroyWindow':1,'OutputDebugStringW':0,'GetTickCount':self.tick}.get(api)
+        if out is None:
+            raise AssertionError(api)
+        cpu.reg_write(UC_ARM_REG_R0,out)
+        cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR))
+
+    def msg(self,m,x,y,*,window=MAP,shot=12,preprocess=False):
+        self.wait_code = 0
+        self.wait_count = 0
+        # Always use a fresh CPSR and an aligned scratch stack, as the stock .061 UI thread does.
+        self.cpu.reg_write(UC_ARM_REG_CPSR,0x10)
+        self.cpu.reg_write(UC_ARM_REG_SP,STACK+0x1000)
+        self.cpu.reg_write(UC_ARM_REG_SB, MESSAGE)
+        self.cpu.reg_write(UC_ARM_REG_FP,shot)
+        self.cpu.mem_write(MESSAGE,pack('<5I',window,m,0,(x&65535)|((y&65535)<<16),0))
+        active = word(self.cpu,self.state)
+        if active:
+            self.cpu.mem_write(0x7baa64,pack('<I',STACK+0x40))
+            self.cpu.mem_write(STACK+0x4c,pack('<I',STACK+0x60))
+        self.cpu.emu_start(0xab51c if active or preprocess else 0xab8d8,0,count=6000)
+        return self.last, word(self.cpu,MESSAGE),word(self.cpu,MESSAGE+12)&65535
+
+    def active(self):
+        self.cpu.mem_write(self.state,pack('<10I',1,MAP,PANEL,0,0,0,0,0,MAP,0))
+
+    def test_full_map_receives_right_contact_as_before(self):
+        self.assertEqual(self.msg(0x201,610,235),(0xc65000,MAP,610))
+        self.assertEqual(self.msg(0x202,610,235),(0xc65000,MAP,610))
+
+    def test_right_gesture_stays_in_panel_until_release(self):
+        self.active()
+        self.assertEqual(self.msg(0x201,610,235,window=PANEL)[0],0xabdf4)
+        self.assertEqual(self.msg(0x200,398,235)[0],0xabdf4)
+        self.assertEqual(self.msg(0x202,398,235)[0],0xabdf4)
+
+    def test_map_preview_contact_stays_out_of_stock_map(self):
+        self.active()
+        self.assertEqual(self.msg(0x201,399,235)[0],0xabdf4)
+        # Drag across the split, cancelling the preview click before release.
+        self.assertEqual(self.msg(0x200,410,235,window=PANEL)[0],0xabdf4)
+        self.assertEqual(self.msg(0x202,410,235,window=PANEL)[0],0xabdf4)
+        # Native stock input sees no down even on the last pixel of the preview.
+        self.assertEqual(self.msg(0x201,399,235)[0],0xabdf4)
+
+    def test_preview_tap_closes_home_before_stock_map_receives_input(self):
+        self.active()
+        self.assertEqual(self.msg(0x201,180,225)[0],0xabdf4)
+        self.assertEqual(self.msg(0x202,180,225)[0],0xabdf4)
+        self.assertEqual(word(self.cpu,self.state),0)
+        self.assertEqual(self.msg(0x201,180,225)[0],0xc65000)
+
+    def test_preview_pan_does_not_open_the_map(self):
+        self.active()
+        self.assertEqual(self.msg(0x201,180,225)[0],0xabdf4)
+        self.assertEqual(self.msg(0x200,230,227)[0],0xabdf4)
+        self.assertEqual(self.msg(0x202,230,227)[0],0xabdf4)
+        self.assertEqual(word(self.cpu,self.state),1)
+
+    def test_preemption_waits_until_the_stock_map_is_foreground(self):
+        self.active()
+        self.foreground = PANEL + 1
+        self.assertEqual(self.msg(0x201,720,420,window=PANEL)[0],0xabdf4)
+        self.assertEqual(word(self.cpu,self.state),0)
+        self.assertEqual(word(self.cpu,self.state+64),MAP)
+        self.tick += 150
+        self.assertEqual(self.msg(15,0,0,window=self.foreground,preprocess=True)[0],0xab520)
+        self.assertEqual(word(self.cpu,self.state+64),MAP)
+        self.foreground = MAP
+        self.tick += 150
+        self.assertEqual(self.msg(15,0,0,preprocess=True)[0],0xab520)
+        self.assertEqual(word(self.cpu,self.state+64),0)
+
+    def test_projection_preserves_stock_width_when_inactive(self):
+        for active,width in ((0,800),(1,400),(0,800)):
+            self.cpu.mem_write(self.state,pack('<I',active))
+            self.cpu.reg_write(UC_ARM_REG_R0,0)
+            self.cpu.reg_write(UC_ARM_REG_R1,0)
+            self.cpu.reg_write(UC_ARM_REG_R2,800)
+            self.cpu.reg_write(UC_ARM_REG_R3,480)
+            self.cpu.reg_write(UC_ARM_REG_R6,480)
+            self.cpu.emu_start(0x17ddfc,0,count=18)
+            self.assertEqual(self.last,0x17de00)
+            self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R7),width)
+            self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R1),86 if active else 0)
+            self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R6),334 if active else 480)
+
+@unittest.skipUnless(COMPILER and EXPORTS and (BASE/'APP.hdr').exists(),
+                     'Requires sealed APP, GD13MY_HOME_CC and GD13MY_HOME_EXPORTS')
+class AvBridgeArmTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        stock = dict(app_files(*[(BASE / n).read_bytes() for n in ARCHIVE_NAMES]))[AV_EXE]
+        exports = rom_exports(Path(EXPORTS))
+        cls.pe = pefile.PE(data=patch_av(stock, Path(COMPILER), exports))
+        names = {v: k for k, v in exports.items()}
+        cls.imports = {names[imp.ordinal]:imp.address
+                       for imp in cls.pe.DIRECTORY_ENTRY_IMPORT[-1].imports}
+
+    def setUp(self):
+        self.cpu = cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+        cpu.mem_map(0x10000,self.pe.OPTIONAL_HEADER.SizeOfImage)
+        for sec in self.pe.sections:
+            cpu.mem_write(0x10000+sec.VirtualAddress,sec.get_data())
+        cpu.mem_map(STOP,0x1000)
+        cpu.mem_map(STACK,0x2000)
+        cpu.mem_write(STACK+8,pack('<I',PANEL))
+        self.fake = {}
+        self.source = 0x81
+        self.band = 0x81
+        self.published = []
+        self.seek = []
+        self.waits = 0
+        self.tick = 500
+        self.drive = 0
+        self.ipod_connection = 0
+        self.ipod_seek = []
+        self.routes = {
+            'GetModuleHandleW':lambda:0x600,
+            'GetProcAddressW':self.get_symbol,
+            'GetTickCount':lambda:self.tick,
+            'CreateFileMappingW':lambda:0x601,
+            'MapViewOfFile':lambda:STACK,
+            'CloseHandle':lambda:1,
+            'FindWindowW':lambda:PANEL,
+            'PostMessageW':self.post,
+            'lSystemGetCurDevID':lambda:self.source,
+            'lRadioGetBand':lambda:self.band,
+            'lRadioGetRadioStatusData':lambda:STACK+0x100,
+            'lRadioGetPresetPointer':lambda:STACK+0x200,
+            'lRadioSeekDown':lambda:self.seek.append(-1) or 0,
+            'lRadioSeekUp':lambda:self.seek.append(1) or 0,
+            'lSystemRequestDispChange':lambda:0,
+            'lSystemGetDriveState':lambda:self.drive,
+            'lIPODGetConnectStatus':lambda:self.ipod_connection,
+            'lIPODPrev':lambda:self.ipod_seek.append(-1) or 0,
+            'lIPODNext':lambda:self.ipod_seek.append(1) or 0,
+            'lAuxGetFlagConnect':lambda:0,
+            'InterlockedExchange':self.exchange,
+            'CreateEventW':lambda:0x50,
+            'GetLastError':lambda:183,
+            'RegisterClassW':self.register_listener,
+            'CreateWindowExW':lambda:0x610,
+            'WaitForSingleObject':self.stock_latch,
+        }
+        for i, name in enumerate(self.routes,1):
+            stub = STOP + 4*i
+            self.fake[name] = stub
+            if name in self.imports:
+                cpu.mem_write(self.imports[name],pack('<I',stub))
+        self.stubs = {addr:name for name,addr in self.fake.items()}
+        cpu.hook_add(UC_HOOK_CODE,self.call_stub)
+
+    def get_symbol(self):
+        address = self.cpu.reg_read(UC_ARM_REG_R1)
+        name = self.cpu.mem_read(address,64).decode('utf-16le').split(chr(0),1)[0]
+        return self.fake[name]
+
+    def register_listener(self):
+        cls = self.cpu.reg_read(UC_ARM_REG_R0)
+        self.listener_proc = word(self.cpu,cls+4)
+        return 1
+
+    def exchange(self):
+        address = self.cpu.reg_read(UC_ARM_REG_R0)
+        prior = word(self.cpu,address)
+        self.cpu.mem_write(address,pack('<I',self.cpu.reg_read(UC_ARM_REG_R1)))
+        return prior
+
+    def stock_latch(self):
+        self.waits += 1
+        return 0 if self.waits % 2 else 258
+
+    def post(self):
+        self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R0),PANEL)
+        self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R1),0x8051)
+        self.published.append(self.cpu.reg_read(UC_ARM_REG_R2))
+        return 1
+
+    def call_stub(self,cpu,pc,size,args):
+        if pc in (0x25f50,STOP):
+            cpu.emu_stop()
+        elif pc in self.stubs:
+            cpu.reg_write(UC_ARM_REG_R0,self.routes[self.stubs[pc]]())
+            cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR))
+
+    def sample(self,freq,presets):
+        self.cpu.mem_write(STACK+0x100,pack('<I',freq))
+        self.cpu.mem_write(STACK+0x200,pack('<6I',*presets))
+        self.cpu.reg_write(UC_ARM_REG_SP,STACK+0x1000)
+        self.cpu.reg_write(UC_ARM_REG_R8,41)
+        self.cpu.emu_start(0x25f4c,0,count=6000)
+        self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R0),41)
+        return word(self.cpu,STACK)
+
+    def wake_listener(self, owner):
+        for reg,value in ((UC_ARM_REG_R0,0x610),(UC_ARM_REG_R1,0x8052),(UC_ARM_REG_R2,owner),
+                          (UC_ARM_REG_R3,0),(UC_ARM_REG_LR,STOP),(UC_ARM_REG_SP,STACK+0x1000)):
+            self.cpu.reg_write(reg,value)
+        self.cpu.emu_start(self.listener_proc,0,count=6000)
+
+    def test_broadcasts_actual_changed_radio_and_clears_on_source_switch(self):
+        expected = (0x81<<16) | (1<<24) | 9450
+        self.assertEqual(self.sample(9450,[9450,9670,0,0,0,0]),expected)
+        self.assertEqual(self.sample(9450,[9450,9670,0,0,0,0]),expected)
+        self.assertEqual(self.published,[expected])
+        self.source = 0x71
+        self.band = 0x71
+        am = (0x71<<16) | (2<<24) | 999
+        self.assertEqual(self.sample(999,[810,999,0,0,0,0]),am)
+        self.source = 0xa5
+        self.assertEqual(self.sample(999,[810,999,0,0,0,0]),0)
+        self.assertEqual(self.published,[expected,am,0])
+
+    def test_seek_runs_once_for_current_home_and_expires_on_preemption(self):
+        self.sample(9450,[9450,0,0,0,0,0])
+        # ABI between the two CE applications: owner, timestamp, command.
+        self.cpu.mem_write(STACK+8,pack('<III',PANEL,500,2))
+        self.sample(9450,[9450,0,0,0,0,0])
+        self.sample(9450,[9450,0,0,0,0,0])
+        self.assertEqual(self.seek,[1])
+        self.cpu.mem_write(STACK+8,pack('<III',PANEL+1,500,1))
+        self.sample(9450,[9450,0,0,0,0,0])
+        self.assertEqual(self.seek,[1])
+
+    def test_listening_window_drains_only_its_current_home_request(self):
+        self.sample(9450,[9450,0,0,0,0,0])
+        self.cpu.mem_write(STACK+8,pack('<III',PANEL,500,2))
+        self.wake_listener(PANEL+1)
+        self.assertEqual(self.seek,[])
+        self.wake_listener(PANEL)
+        self.wake_listener(PANEL)
+        self.assertEqual(self.seek,[1])
+
+    def test_seek_rejects_expired_request_and_driving(self):
+        self.sample(9450,[9450,0,0,0,0,0])
+        self.tick = 2500
+        self.cpu.mem_write(STACK+8,pack('<III',PANEL,500,1))
+        self.sample(9450,[9450,0,0,0,0,0])
+        self.drive = 1
+        self.cpu.mem_write(STACK+8,pack('<III',PANEL,2500,1))
+        self.sample(9450,[9450,0,0,0,0,0])
+        self.assertEqual(self.seek,[])
+
+    def test_ipod_skip_reads_the_native_connected_state(self):
+        self.source = 0xa5
+        self.sample(0,[0]*6)
+        self.assertEqual(word(self.cpu,STACK+4),0x30a)
+        self.cpu.mem_write(STACK+8,pack('<III',PANEL,500,2))
+        self.sample(0,[0]*6)
+        self.assertEqual(self.ipod_seek,[])
+        self.ipod_connection = 2
+        self.cpu.mem_write(STACK+8,pack('<III',PANEL,500,2))
+        self.sample(0,[0]*6)
+        self.assertEqual(word(self.cpu,STACK+4),0x307)
+        self.assertEqual(self.ipod_seek,[1])
+        self.assertEqual(self.seek,[])
