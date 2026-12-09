@@ -1,5 +1,7 @@
 # GD13MY Android Auto 에이전트 인계
 
+별도 `experiment/native-navy` PC 후보에 승인된 네이비 2열 메인 메뉴와 부팅 경고를 적용했다. 부팅 경고 바깥 여백은 상하 각각 25px이고 동의 버튼과 실제 터치 영역을 12px 올렸다. 작은 버튼은 모서리 라운드, Android Auto 진입과 FM 프리셋은 알약형을 적용했다. 지도 도구막대, 목적지·경로, 내비 설정, AV·전화와 정보 화면에 순정 GCF 자원을 사용한다. APP 125개를 검증했고 기준 대비 설치 후 파일은 2,112바이트 줄었다. 새 해시는 PC WinCE 화면과 순정 ARM CRC까지 검증했다. 새 해시의 OEM 전체 적용과 일반 순정 복원, 실기 설치는 **HOLD**다. [최종 해시와 검증 범위](docs/testing/GD13MY_NATIVE_NAVY_LAYOUT.md)
+
 네이비 디자인은 별도 `experiment/native-navy` PC 후보로 관리한다. 네 개의 UI 자원 파일만 바꿔 APP 설치 후 크기, 기존 터치 및 순정 경고 문구, 후방카메라 보호 자원을 보존했다. 최종 APP 125개의 OEM 적용, USB 없는 콜드 부팅 및 공식 119개 복원과 순정 메뉴 복귀를 확인했다. 실기 설치는 **HOLD**다. [빌드와 검증](docs/testing/GD13MY_NATIVE_NAVY.md)
 
 `experiment/native-ui-completion`은 `4d83c63`에서 분기한 별도 PC 후보이다. 목적지 메뉴 8개 이벤트를 3열로 옮겼고 지도·검색·경로·내비 설정·AV·전화 GCF와 부팅 경고 바탕을 작업했다. APP 125개의 길이와 후방카메라 원본 리소스를 보존했다. 최종 해시로 가상폰 두 세션, 후방카메라 선점·복귀, OEM APP 125개 적용·콜드 부팅과 공식 APP 119개 복원·콜드 부팅을 확인했다. 실폰은 USB AOA로 열거됐으나 AAP 버전 요청에 응답하지 않았다. 실기 설치는 **HOLD**다. [화면별 검증과 최종 후보 해시](docs/testing/GD13MY_REMAINING_UI.md)

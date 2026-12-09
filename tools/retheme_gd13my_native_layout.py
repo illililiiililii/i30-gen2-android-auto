@@ -1,0 +1,324 @@
+"""Apply the approved navy artwork and two-column layout to the .061 PC APP."""
+
+import argparse
+from array import array
+from hashlib import sha256
+import json
+from pathlib import Path
+from struct import pack_into, unpack_from
+
+import pefile
+from PIL import Image, ImageDraw
+
+from retheme_gd13my_gcf import (
+    AA_MENU_STATES, ARCHIVE_NAMES, AV, AV_CAMERA_RESOURCES, AV_PROTECTED_SHOTS,
+    MAIN_CAPTIONS, MAIN_CONTROLS, MAIN_SHOT, NAV, PHONE, app_files,
+    bitmap_layout, index_layout, repack, rgb565, validate_output_scope,
+)
+from retheme_gd13my_native_navy import SEALED, style_gcf
+from retheme_gd13my_remaining_ui import (
+    BOOT_WARNING, NAV_TABS, RADIO_PRESETS, bitmap_words, decode, transparent,
+)
+
+ART = Path(__file__).with_name('nv61_art')
+SYSTEM = '/Application/uComH_New.exe'
+CONSENT_ORIGIN = (336, 393)
+ART_IDS = {
+    # Native normal, pressed and disabled IDs for each approved menu position.
+    (0, 0): ((186, 188), (187, 189), (883, 882)),
+    (1, 0): ((209,), (210,), (889,)),
+    (0, 1): ((1272,), (1270,), (1271,)),
+    (1, 1): ((1278,), (1276,), (1277,)),
+    (0, 2): ((1275,), (1273,), (1274,)),
+    (1, 2): ((211,), (212,), (892,)),
+}
+POSITIONS = {1: (0, 0), 15: (0, 0), 2: (1, 0), 4: (0, 1), 3: (1, 1), 31: (0, 2), 5: (1, 2)}
+WIDTH, HEIGHT = 352, 84
+
+
+def load_art(name, size):
+    with Image.open(ART / (name + '.png')) as image:
+        if image.size != size:
+            raise ValueError(f'Unexpected artwork dimensions: {name}')
+        return image.convert('RGB')
+
+
+def map_menu(result, original):
+    shot = index_layout(original)[3][MAIN_SHOT]
+    start = unpack_from('<I', original, 20)[0]
+    start += unpack_from('<I', original, 44 + MAIN_SHOT * 20 + 16)[0]
+    for offset, (reference, rect) in MAIN_CONTROLS.items():
+        event = reference[-1]
+        existing = unpack_from('<5H', shot, offset + 12)
+        if existing != rect + (event,):
+            raise ValueError(f'Unexpected native menu event: {existing}')
+        if event in POSITIONS:
+            col, row = POSITIONS[event]
+            pack_into('<4H', result, start + offset + 12, 30 + 388 * col, 88 + 93 * row, WIDTH, HEIGHT)
+    captions = set()
+    for offset in range(len(shot) - 63):
+        if shot[offset:offset + 3] != b'\x09\x3c\0':
+            continue
+        caption = shot[offset + 52:offset + 60].decode('utf-16le', errors='replace')
+        if caption not in MAIN_CAPTIONS:
+            continue
+        # Preserve the original caption ID, style and font. The bookmark
+        # controller anchors its caption at the left edge of the rectangle.
+        end = {'1625': 240, '1627': 220}.get(caption, 202)
+        pack_into('<4I', result, start + offset + 7, 98, 19, end, 66)
+        captions.add(caption)
+    if captions != MAIN_CAPTIONS:
+        raise ValueError('Unexpected native main menu caption set')
+
+
+def pixel_bytes(image, pitch):
+    words = bitmap_words(image)
+    if image.width == pitch:
+        return words.tobytes()
+    padded = array('H', [0]) * (pitch * image.height)
+    for row in range(image.height):
+        padded[row * pitch:row * pitch + image.width] = words[row * image.width:(row + 1) * image.width]
+    return padded.tobytes()
+
+
+def replace_bitmaps(data, replacements, *, menu=False):
+    index, count, base, shots = index_layout(data)
+    result = bytearray(data)
+    if menu:
+        map_menu(result, data)
+    locations = [(base + unpack_from('<I', data, index + 20 * number + 16)[0], number)
+                 for number in range(count)]
+    if len(set(offset for offset, _ in locations)) != count:
+        raise ValueError('Expected distinct native GCF resource slots')
+    output = bytearray()
+    cursor = base
+    shift = 0
+    for offset, number in sorted(locations):
+        directory = index + 20 * number + 16
+        pack_into('<I', result, directory, offset + shift - base)
+        if number not in replacements:
+            continue
+        first, last, w, h, pitch = bitmap_layout(data, offset)
+        artwork = replacements[number]
+        end = offset + 7 + unpack_from('<I', data, offset + 3)[0]
+        output.extend(data[cursor:offset])
+        if (w, h) == artwork.size:
+            original = array('H')
+            original.frombytes(data[first:last])
+            words = bitmap_words(artwork)
+            for row in range(h):
+                original[row * pitch:row * pitch + w] = words[row * w:(row + 1) * w]
+            output.extend(data[offset:first] + original.tobytes() + data[last:end])
+        else:
+            if not menu or [i for i, shot in enumerate(shots) if data[directory-16:directory] in shot] != [MAIN_SHOT]:
+                raise ValueError(f'Resize outside the main-menu controls: {number}')
+            width, height = artwork.size
+            pixels = pixel_bytes(artwork, (width + 1) & ~1)
+            header = bytearray(data[offset:first])
+            size = len(header) + len(pixels) + end - last
+            pack_into('<IHH', header, 3, size - 7, width, height)
+            pack_into('<I', header, 13, size - 11)
+            pack_into('<ii', header, 29, width, height)
+            pack_into('<I', header, 45, len(pixels))
+            output.extend(header + pixels + data[last:end])
+            shift += size - (end - offset)
+        cursor = end
+    output.extend(data[cursor:])
+    return bytes(result[:base] + output)
+
+
+def panel(image, box, radius, top, bottom, rim, inset):
+    x, y, right, lower = box
+    width, height = right - x, lower - y
+    surface = Image.new('RGB', (width, height))
+    draw = ImageDraw.Draw(surface)
+    for row in range(height):
+        color = tuple(a + (b - a) * row // max(1, height - 1)
+                      for a, b in zip(top, bottom, strict=True))
+        draw.line((0, row, width - 1, row), fill=color)
+    mask = Image.new('L', (width, height))
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, width - 1, height - 1), radius, fill=255)
+    draw.rounded_rectangle((0, 0, width - 1, height - 1), radius, outline=rim)
+    draw.line((radius + 2, 2, width - radius - 3, 2), fill=inset)
+    image.paste(surface, (x, y), mask)
+
+
+def source_bitmap(data, number):
+    ix, _, base, _ = index_layout(data)
+    entry = base + unpack_from('<I', data, ix + 20 * number + 16)[0]
+    start, end, width, height, pitch = bitmap_layout(data, entry)
+    pixels = array('H')
+    pixels.frombytes(data[start:end])
+    return decode(pixels, width, height, pitch)
+
+
+def tab_face(source, state):
+    image = Image.new('RGB', source.size, transparent(source))
+    w, h = image.size
+    active = state in (1, 3)
+    # WinCE supplies black text on these controls.
+    if active:
+        colors = (163, 226, 255), (95, 160, 218), (102, 200, 254), (211, 246, 255)
+    else:
+        colors = (184, 202, 223), (115, 140, 169), (143, 173, 209), (209, 225, 242)
+    panel(image, (1, 1, w-1, h-1), 10, *colors)
+    return image
+
+
+def preset_face(source, left):
+    step = source.width // 4
+    h = source.height
+    image = Image.new('RGB', source.size, transparent(source))
+    for state in range(4):
+        x = state * step
+        active = state in (1, 3)
+        colors = ((42, 97, 153), (16, 42, 76), (92, 184, 246), (132, 209, 255)) if active else (
+            (42, 63, 93), (14, 25, 43), (70, 112, 156), (117, 151, 190))
+        panel(image, (x+10, 15, x+step-11, h-16), 35, *colors)
+        cx = x + (step - 56 if left else 56)
+        panel(image, (cx-25, h//2-25, cx+25, h//2+25), 23,
+              (65, 108, 151), (26, 53, 86), (99, 150, 201), (139, 178, 222))
+    return image
+
+
+def audio_surfaces(data, surface):
+    ix, _, _, shots = index_layout(data)
+    changes = {}
+    ids = dict(RADIO_PRESETS) | {i: i < 46 for i in range(41, 52, 2)}
+    for number in {24, 28, *ids}:
+        guid = data[ix + number * 20:ix + number * 20 + 16]
+        if number in AV_CAMERA_RESOURCES or any(guid in shots[i] for i in AV_PROTECTED_SHOTS):
+            raise ValueError(f'Unexpected AV/camera sharing: {number}')
+        source = source_bitmap(data, number)
+        if number in ids:
+            output = preset_face(source, ids[number])
+        elif number == 24:
+            output = surface.crop((0, 80, 800, 407))
+            panel(output, (30, 88, 770, 303), 17, (29, 47, 78), (13, 25, 46), (68, 103, 149), (97, 139, 181))
+            draw = ImageDraw.Draw(output)
+            c = 400
+            draw.ellipse((c-5, 185, c+5, 195), outline=(127, 183, 229), width=2)
+            draw.line((c, 196, c-15, 231, c+15, 231, c, 196), fill=(127, 183, 229), width=2)
+            draw.arc((c-24, 168, c+24, 212), 127, 233, fill=(95, 160, 218), width=3)
+            draw.arc((c-24, 168, c+24, 212), -53, 53, fill=(95, 160, 218), width=3)
+        else:
+            output = surface.crop((290, 80, 510, 407))
+            panel(output, (4, 6, 216, 317), 16, (26, 43, 73), (8, 19, 36), (68, 103, 149), (96, 136, 184))
+        changes[number] = output
+    return changes
+
+
+def system_tiles(data, surface):
+    ix, _, _, shots = index_layout(data)
+    shot_number = 46
+    shot = shots[shot_number]
+    changes = {}
+    for states, offset, rect in (
+        ((184, 185, 887), 0xd30, (46, 216, 298, 108, 2)),
+        ((194, 195, 891), 0xc5b, (455, 216, 298, 108, 3)),
+    ):
+        if unpack_from('<5H', shot, offset) != rect:
+            raise ValueError('Unexpected system information tile placement')
+        x, y, width, height, _ = rect
+        for number in states:
+            guid = data[ix + 20 * number:ix + 20 * number + 16]
+            if [i for i, owner in enumerate(shots) if guid in owner] != [shot_number]:
+                raise ValueError('Unexpected system information tile sharing')
+            face = source_bitmap(data, number)
+            if face.size != (width, height) or face.getpixel((0, 0)) != (8, 20, 32):
+                raise ValueError('Unexpected system information tile backdrop')
+            # This shot blits the complete bitmap. Replace only the edge
+            # pixels of the opaque outer matte with the matching screen pixels.
+            rgb = face.tobytes()
+            matte = bytes((8, 20, 32))
+            mask = Image.frombytes('L', face.size, bytes(
+                rgb[i:i + 3] == matte for i in range(0, len(rgb), 3)))
+            for edge in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)):
+                ImageDraw.floodfill(mask, edge, 255)
+            face.paste(surface.crop((x, y, x + width, y + height)), mask=mask.point(
+                lambda value: 255 if value == 255 else 0))
+            changes[number] = face
+    return changes
+
+def system_button_pixels(data, atlas):
+    if sha256(data).hexdigest() != 'be9fbee622233b65a6f6c5775cee98fa93017ccf115ab53beb181a2ca6b3c029':
+        raise ValueError('Unexpected .061 system manager control resources')
+    pe = pefile.PE(data=data)
+    result = bytearray(data)
+    # This .061 branch creates the 129x53 child control using DIBs 101/102.
+    # Change only its y argument so the visible button and hit area move together.
+    position = pe.get_offset_from_rva(0x1528)
+    if unpack_from('<I', data, position)[0] != 0xe3833095:
+        raise ValueError('Unexpected .061 consent positioning instruction')
+    pack_into('<I', result, position, 0xe3833000 | (CONSENT_ORIGIN[1] - 0x100))
+    directory = next(r for r in pe.DIRECTORY_ENTRY_RESOURCE.entries if r.id == 2)
+    for resource, height, frame in ((101, 53, 0), (102, 51, 1)):
+        slot = next(v for v in directory.directory.entries if v.id == resource)
+        if len(slot.directory.entries) != 1:
+            raise ValueError('Unexpected localized boot-button variants')
+        info = slot.directory.entries[0].data.struct
+        offset = pe.get_offset_from_rva(info.OffsetToData)
+        if unpack_from('<IiiHHI', data, offset) != (40, 129, height, 1, 24, 0):
+            raise ValueError('Unexpected .061 boot-button DIB header')
+        row_bytes = (129 * 3 + 3) & ~3
+        if info.Size != 40 + row_bytes * height:
+            raise ValueError('Unexpected .061 boot-button DIB extent')
+        y = 480 + 53 * frame
+        art = atlas.crop((0, y, 129, y+height)).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+        rgb = art.tobytes('raw', 'BGR')
+        for row in range(height):
+            start = offset + 40 + row * row_bytes
+            result[start:start + 129*3] = rgb[row*129*3:(row+1)*129*3]
+    return bytes(result)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('baseline', type=Path)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    target = validate_output_scope(args.output)
+    hdr, volume = ((args.baseline / name).read_bytes() for name in ARCHIVE_NAMES)
+    if (sha256(hdr).hexdigest(), sha256(volume).hexdigest()) != SEALED:
+        raise ValueError('Expected the sealed 797c6b0 APP')
+    members = dict(app_files(hdr, volume))
+    menu = load_art('menu', (704, 996))
+    boot = load_art('boot', (800, 639))
+    surface = load_art('surface', (800, 480))
+    changes = {path: style_gcf(members[path], path)[0] for path in (NAV, AV, PHONE)}
+    nav = {973: surface, 974: surface} | system_tiles(changes[NAV], surface)
+    for (col, row), states in ART_IDS.items():
+        for kind, numbers in enumerate(states):
+            x, y = col * WIDTH, kind * 270 + row * 90
+            for number in numbers:
+                nav[number] = menu.crop((x, y, x+WIDTH, y+HEIGHT))
+    for k, number in enumerate(AA_MENU_STATES):
+        y = 810 + k * 62
+        nav[number] = menu.crop((0, y, 344, y+62))
+    for number, state in NAV_TABS.items():
+        nav[number] = tab_face(source_bitmap(changes[NAV], number), state)
+    changes[NAV] = replace_bitmaps(changes[NAV], nav, menu=True)
+    changes[AV] = replace_bitmaps(changes[AV], audio_surfaces(changes[AV], surface))
+    changes[SYSTEM] = system_button_pixels(members[SYSTEM], boot)
+    # The not-yet-enabled frame is baked into the startup background at the
+    # same native button origin. Ready and pressed states come from SysMag.
+    warning = boot.crop((0, 0, 800, 480))
+    warning.paste(boot.crop((0, 586, 129, 639)), CONSENT_ORIGIN)
+    old_boot = members[BOOT_WARNING]
+    if len(old_boot) != 70 + 800 * 480 * 2 or unpack_from('<iiHHI', old_boot, 18) != (800, 480, 1, 16, 3):
+        raise ValueError('Unexpected boot BMP container')
+    changes[BOOT_WARNING] = old_boot[:70] + bitmap_words(warning).tobytes()
+    pair = repack(hdr, volume, changes)
+    target.mkdir(parents=True, exist_ok=False)
+    for name, content in zip(ARCHIVE_NAMES, pair, strict=True):
+        (target / name).write_bytes(content)
+    print(json.dumps({
+        'installed_bytes_delta': sum(len(data) - len(members[path]) for path, data in changes.items()),
+        'compressed_bytes_delta': len(pair[1]) - len(volume),
+        'members': list(changes),
+        'package_sha256': {name: sha256(blob).hexdigest() for name, blob in zip(ARCHIVE_NAMES, pair, strict=True)},
+    }, indent=2))
+
+
+if __name__ == '__main__':
+    main()

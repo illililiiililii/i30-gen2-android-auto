@@ -41,6 +41,10 @@ NAVIGATION_CONSENT_ENABLED = ((367, 420, b'\0\0\0'), (395, 430, b'\0\0\0'), (431
 # Both .061 themes draw the same enabled button with black ink. The new
 # warning bitmap changes the panel pixel just above it.
 NAVIGATION_CONSENT_RESTYLED = (*NAVIGATION_CONSENT_ENABLED[:-1], (400, 379, b'\x10\x24\x39'))
+# Strict ready-state signature from the WinCE scanout of the centered navy layout.
+NAVIGATION_CONSENT_NAVY = ((350, 394, b'\x7b\xbe\xff'), (368, 400, b'\x18\x49\x84'),
+                           (433, 412, b'\xf7\xfb\xff'), (355, 419, b'\x18\x41\x7b'),
+                           (390, 358, b'\x10\x1c\x31'))
 USB_TEST_READY = b'i30 USB attach ready. Connect Samsung phone.'
 USB_TEST_SUCCESS = b'Phone answered the Android Auto version request.\r\n'
 USB_TEST_FAILURE = b'USB accessory found, but the version request failed.\r\n'
@@ -48,7 +52,7 @@ USB_TEST_FAILURE = b'USB accessory found, but the version request failed.\r\n'
 
 def navigation_consent_enabled(display):
     return any(display.scanout_matches(800, 480, pixels) for pixels in (
-        NAVIGATION_CONSENT_ENABLED, NAVIGATION_CONSENT_RESTYLED))
+        NAVIGATION_CONSENT_ENABLED, NAVIGATION_CONSENT_RESTYLED, NAVIGATION_CONSENT_NAVY))
 
 
 class IgnoreViewerMessages:
