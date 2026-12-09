@@ -1,6 +1,6 @@
 # GD13MY Android Auto 에이전트 인계
 
-네이비 디자인은 별도 `experiment/native-navy` PC 후보로 관리한다. 네 개의 UI 자원 파일만 바꿔 APP 설치 후 크기, 기존 터치 및 순정 경고 문구, 후방카메라 보호 자원을 보존했다. 실기 설치는 **HOLD**다. [빌드와 검증](docs/testing/GD13MY_NATIVE_NAVY.md)
+네이비 디자인은 별도 `experiment/native-navy` PC 후보로 관리한다. 네 개의 UI 자원 파일만 바꿔 APP 설치 후 크기, 기존 터치 및 순정 경고 문구, 후방카메라 보호 자원을 보존했다. 최종 APP 125개의 OEM 적용, USB 없는 콜드 부팅 및 공식 119개 복원과 순정 메뉴 복귀를 확인했다. 실기 설치는 **HOLD**다. [빌드와 검증](docs/testing/GD13MY_NATIVE_NAVY.md)
 
 `experiment/native-ui-completion`은 `4d83c63`에서 분기한 별도 PC 후보이다. 목적지 메뉴 8개 이벤트를 3열로 옮겼고 지도·검색·경로·내비 설정·AV·전화 GCF와 부팅 경고 바탕을 작업했다. APP 125개의 길이와 후방카메라 원본 리소스를 보존했다. 최종 해시로 가상폰 두 세션, 후방카메라 선점·복귀, OEM APP 125개 적용·콜드 부팅과 공식 APP 119개 복원·콜드 부팅을 확인했다. 실폰은 USB AOA로 열거됐으나 AAP 버전 요청에 응답하지 않았다. 실기 설치는 **HOLD**다. [화면별 검증과 최종 후보 해시](docs/testing/GD13MY_REMAINING_UI.md)
 
