@@ -45,6 +45,10 @@ NAVIGATION_CONSENT_RESTYLED = (*NAVIGATION_CONSENT_ENABLED[:-1], (400, 379, b'\x
 NAVIGATION_CONSENT_NAVY = ((350, 394, b'\x7b\xbe\xff'), (368, 400, b'\x18\x49\x84'),
                            (433, 412, b'\xf7\xfb\xff'), (355, 419, b'\x18\x41\x7b'),
                            (390, 358, b'\x10\x1c\x31'))
+NAVIGATION_CONSENT_NAVY_APPROVED = ((368, 390, b'\x18\x49\x84'), (433, 402, b'\xf7\xfb\xff'),
+                                    (355, 409, b'\x18\x41\x7b'), (398, 398, b'\xbd\xe7\xff'),
+                                    (390, 358, b'\x10\x1c\x31'))
+NAVIGATION_CONSENT_TAP = (400, 420)
 USB_TEST_READY = b'i30 USB attach ready. Connect Samsung phone.'
 USB_TEST_SUCCESS = b'Phone answered the Android Auto version request.\r\n'
 USB_TEST_FAILURE = b'USB accessory found, but the version request failed.\r\n'
@@ -52,7 +56,8 @@ USB_TEST_FAILURE = b'USB accessory found, but the version request failed.\r\n'
 
 def navigation_consent_enabled(display):
     return any(display.scanout_matches(800, 480, pixels) for pixels in (
-        NAVIGATION_CONSENT_ENABLED, NAVIGATION_CONSENT_RESTYLED, NAVIGATION_CONSENT_NAVY))
+        NAVIGATION_CONSENT_ENABLED, NAVIGATION_CONSENT_RESTYLED,
+        NAVIGATION_CONSENT_NAVY, NAVIGATION_CONSENT_NAVY_APPROVED))
 
 
 class IgnoreViewerMessages:

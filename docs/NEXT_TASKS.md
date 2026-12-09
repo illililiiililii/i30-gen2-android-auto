@@ -1,5 +1,7 @@
 # 다음 작업
 
+확정 네이비 APP의 새 해시로 OEM 전체 적용, USB 없는 콜드 부팅 및 일반 순정 복원을 검증한다. [최종 해시](testing/GD13MY_NATIVE_NAVY_LAYOUT.md#확정-디자인의-하위-화면-적용)
+
 네이비 후보의 실기 화면 대비와 주·야간 밝기, 기존 AA 투사와 후방 선점은 승인된 벤치 테스트에서 확인한다. [네이비 후보](testing/GD13MY_NATIVE_NAVY.md)
 
 후속 UI 후보는 실제 삼성폰의 정상 USB 모드에서 AOA 전환부터 새 TLS와 영상까지, 케이블 재연결과 세션 재실행까지 확인해야 한다. DMB 실제 채널·영상, Bluetooth 페어링, USB·AUX 미디어와 순정 음향·볼륨 팝업의 전체 상태 검증을 남긴다. [PC 화면별 검증](testing/GD13MY_REMAINING_UI.md)

@@ -13,16 +13,17 @@ from PIL import Image, ImageDraw
 from retheme_gd13my_gcf import (
     AA_MENU_STATES, ARCHIVE_NAMES, AV, AV_CAMERA_RESOURCES, AV_PROTECTED_SHOTS,
     MAIN_CAPTIONS, MAIN_CONTROLS, MAIN_SHOT, NAV, PHONE, app_files,
-    bitmap_layout, index_layout, repack, rgb565, validate_output_scope,
+    bitmap_layout, index_layout, repack, validate_output_scope,
 )
 from retheme_gd13my_native_navy import SEALED, style_gcf
 from retheme_gd13my_remaining_ui import (
-    BOOT_WARNING, NAV_TABS, RADIO_PRESETS, bitmap_words, decode, transparent,
+    AV_BODY, BOOT_WARNING, DESTINATION, DESTINATION_SHOT, NAV_TABS, PHONE_BODY,
+    RADIO_PRESETS, bitmap_words, decode, glyph, transparent,
 )
 
 ART = Path(__file__).with_name('nv61_art')
 SYSTEM = '/Application/uComH_New.exe'
-CONSENT_ORIGIN = (336, 393)
+CONSENT_ORIGIN = (336, 383)
 ART_IDS = {
     # Native normal, pressed and disabled IDs for each approved menu position.
     (0, 0): ((186, 188), (187, 189), (883, 882)),
@@ -34,6 +35,7 @@ ART_IDS = {
 }
 POSITIONS = {1: (0, 0), 15: (0, 0), 2: (1, 0), 4: (0, 1), 3: (1, 1), 31: (0, 2), 5: (1, 2)}
 WIDTH, HEIGHT = 352, 84
+NAVY_PANEL = ((35, 58, 89), (16, 29, 51), (74, 109, 152), (110, 151, 198))
 
 
 def load_art(name, size):
@@ -165,6 +167,22 @@ def tab_face(source, state):
     return image
 
 
+def search_dropdowns(data):
+    changes = {}
+    # The six native variants alternate down/up for each visual state.
+    for first, active, ink in ((2057, False, (88, 111, 137)),
+                               (2059, False, (15, 33, 53)),
+                               (2061, True, (12, 39, 65))):
+        for number, direction in ((first, 'down'), (first + 1, 'up')):
+            source = source_bitmap(data, number)
+            if source.size != (79, 57) or source.getpixel((0, 0)) != (255, 0, 197):
+                raise ValueError('Unexpected search dropdown bitmap')
+            face = tab_face(source, int(active))
+            glyph(ImageDraw.Draw(face), direction, 39, 28, ink, weight=4)
+            changes[number] = face
+    return changes
+
+
 def preset_face(source, left):
     step = source.width // 4
     h = source.height
@@ -181,11 +199,25 @@ def preset_face(source, left):
     return image
 
 
+def menu_body(source, surface, kind):
+    if source.size != (800, 327):
+        raise ValueError(f'Unexpected media body size: {source.size}')
+    body = surface.crop((0, 80, 800, 407))
+    if kind == 'media':
+        panel(body, (230, 74, 570, 300), 15, *NAVY_PANEL)
+        glyph(ImageDraw.Draw(body), 'media', 400, 114, (103, 163, 213))
+    elif kind == 'phone':
+        panel(body, (25, 16, 775, 311), 14, *NAVY_PANEL)
+    elif kind == 'list':
+        panel(body, (17, 10, 783, 315), 10, *NAVY_PANEL)
+    return body
+
+
 def audio_surfaces(data, surface):
     ix, _, _, shots = index_layout(data)
     changes = {}
     ids = dict(RADIO_PRESETS) | {i: i < 46 for i in range(41, 52, 2)}
-    for number in {24, 28, *ids}:
+    for number in {28, *AV_BODY, *ids}:
         guid = data[ix + number * 20:ix + number * 20 + 16]
         if number in AV_CAMERA_RESOURCES or any(guid in shots[i] for i in AV_PROTECTED_SHOTS):
             raise ValueError(f'Unexpected AV/camera sharing: {number}')
@@ -201,10 +233,70 @@ def audio_surfaces(data, surface):
             draw.line((c, 196, c-15, 231, c+15, 231, c, 196), fill=(127, 183, 229), width=2)
             draw.arc((c-24, 168, c+24, 212), 127, 233, fill=(95, 160, 218), width=3)
             draw.arc((c-24, 168, c+24, 212), -53, 53, fill=(95, 160, 218), width=3)
-        else:
+        elif number == 28:
             output = surface.crop((290, 80, 510, 407))
             panel(output, (4, 6, 216, 317), 16, (26, 43, 73), (8, 19, 36), (68, 103, 149), (96, 136, 184))
+        else:
+            output = menu_body(source, surface, AV_BODY[number])
         changes[number] = output
+    return changes
+
+
+def destination_tiles(data):
+    ix, _, _, shots = index_layout(data)
+    changes = {}
+    for offset, native, (x, y), states, icon in DESTINATION:
+        bounds = (x, y, 220, 90, native[-1])
+        if unpack_from('<hhHHI', shots[DESTINATION_SHOT], offset + 12) != bounds:
+            raise ValueError('Unexpected destination button placement')
+        for state, number in enumerate(states):
+            guid = data[ix + 20 * number:ix + 20 * number + 16]
+            if [i for i, shot in enumerate(shots) if guid in shot] != [DESTINATION_SHOT, 29]:
+                raise ValueError('Unexpected destination tile sharing')
+            source = source_bitmap(data, number)
+            if source.getpixel((0, 0)) != (8, 20, 32):
+                raise ValueError('Unexpected destination tile backdrop')
+            # Both destination views share these faces at different positions.
+            # The renderer supplies the caption, including dark pressed text.
+            image = Image.new('RGB', source.size, (8, 20, 32))
+            face, badge, ink = (
+                (NAVY_PANEL, ((69, 125, 173), (25, 54, 85), (100, 153, 198), (138, 181, 218)),
+                 (234, 246, 255)),
+                (((142, 214, 251), (87, 157, 207), (141, 216, 251), (199, 242, 255)),
+                 ((192, 235, 255), (115, 181, 225), (161, 218, 247), (222, 249, 255)),
+                 (16, 42, 64)),
+                (((28, 47, 71), (16, 29, 46), (43, 70, 103), (62, 94, 127)),
+                 ((48, 76, 106), (24, 44, 69), (61, 95, 131), (86, 119, 154)),
+                 (135, 163, 193)),
+            )[state]
+            panel(image, (1, 1, 219, 89), 13, *face)
+            panel(image, (13, 22, 56, 68), 10, *badge)
+            glyph(ImageDraw.Draw(image), icon, 34, 45, ink)
+            changes[number] = image
+    return changes
+
+
+def navigation_surfaces(surface):
+    # Match the existing split lists and route overlays. Keep map and text
+    # rectangles fixed so native drawing and touch routing still agree.
+    layouts = {
+        1393: ((8, 88, 395, 474), (403, 88, 793, 474)),
+        1445: (),
+        2042: ((23, 98, 777, 399),),
+        2043: ((8, 88, 406, 474),),
+        2044: ((142, 89, 191, 470), *((197, y, 612, y + 58) for y in (90, 219, 348))),
+    }
+    changes = {}
+    for number, boxes in layouts.items():
+        image = surface.copy()
+        for box in boxes:
+            panel(image, box, 8, *NAVY_PANEL)
+        if number == 2042:
+            draw = ImageDraw.Draw(image)
+            for y in (142, 186, 230, 274):
+                draw.line((24, y, 775, y), fill=(67, 96, 133))
+            draw.line((262, 99, 262, 273), fill=(67, 96, 133))
+        changes[number] = image
     return changes
 
 
@@ -239,6 +331,7 @@ def system_tiles(data, surface):
                 lambda value: 255 if value == 255 else 0))
             changes[number] = face
     return changes
+
 
 def system_button_pixels(data, atlas):
     if sha256(data).hexdigest() != 'be9fbee622233b65a6f6c5775cee98fa93017ccf115ab53beb181a2ca6b3c029':
@@ -286,7 +379,9 @@ def main():
     boot = load_art('boot', (800, 639))
     surface = load_art('surface', (800, 480))
     changes = {path: style_gcf(members[path], path)[0] for path in (NAV, AV, PHONE)}
-    nav = {973: surface, 974: surface} | system_tiles(changes[NAV], surface)
+    nav = ({973: surface, 974: surface} | system_tiles(changes[NAV], surface)
+           | destination_tiles(changes[NAV]) | navigation_surfaces(surface)
+           | search_dropdowns(changes[NAV]))
     for (col, row), states in ART_IDS.items():
         for kind, numbers in enumerate(states):
             x, y = col * WIDTH, kind * 270 + row * 90
@@ -299,6 +394,9 @@ def main():
         nav[number] = tab_face(source_bitmap(changes[NAV], number), state)
     changes[NAV] = replace_bitmaps(changes[NAV], nav, menu=True)
     changes[AV] = replace_bitmaps(changes[AV], audio_surfaces(changes[AV], surface))
+    phone = {number: menu_body(source_bitmap(changes[PHONE], number), surface, kind)
+             for number, kind in PHONE_BODY.items()}
+    changes[PHONE] = replace_bitmaps(changes[PHONE], phone)
     changes[SYSTEM] = system_button_pixels(members[SYSTEM], boot)
     # The not-yet-enabled frame is baked into the startup background at the
     # same native button origin. Ready and pressed states come from SysMag.
