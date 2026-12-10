@@ -2,7 +2,7 @@
 
 ## 최신 통합 홈 PC 후보
 
-`build/native-home-settings-r4/app/GD13MY`는 통합 홈 v4를 보존한 별도 설정 개발 후보이다. 내비의 네 탭, 시스템정보 GPS·S/W, 순정 음향, Bluetooth 자산과 Android Auto 화면을 갱신했다. NAV GCF의 실제 탭·완료·시스템 버튼과 Android Auto의 픽셀·터치 좌표를 함께 변경했다. 125개 멤버와 ARM 설정 저장·취소를 대조했다. 최신 렌더링 및 OEM 결과는 아래 문서에서 확인한다. 실기 설치 **HOLD**. [설정 화면 변경과 검증](docs/testing/GD13MY_SETTINGS_RENEWAL.md)
+`build/native-home-settings-r5/app/GD13MY`는 통합 홈 v4를 보존한 별도 설정 개발 후보이다. 내비의 네 탭과 안내 하위 설정, 시스템정보 GPS·S/W, 순정 음향, Bluetooth 자산과 Android Auto 화면을 갱신했다. NAV GCF의 실제 탭·완료·시스템 버튼과 Android Auto의 픽셀·터치 좌표를 함께 변경했다. 125개 멤버와 ARM 설정 저장·취소를 대조했다. 최신 렌더링 및 OEM 결과는 아래 문서에서 확인한다. 실기 설치 **HOLD**. [설정 화면 변경과 검증](docs/testing/GD13MY_SETTINGS_RENEWAL.md)
 
 `8d597c5`의 별도 APP은 `build/native-home-qualification-v4/app/GD13MY`다. 지도 400px와 소스별 미디어를 유지하고 우측 패널과 버튼을 승인된 네이비 디자인으로 통일했다. 면책 동의 버튼과 실제 터치를 15px 올렸다. 내비설정 → 기타 → 시계 버튼 기능에서 기본 시계나 홈을 선택한다. WinCE에서 실제 MICOM과 같은 짧은 패킷이 전체 지도·FM에서 홈을 열었으며 길게 누르기와 후방 우선권을 보존했다. WinCE 지도·홈 왕복 12회에서 지연 증가를 관측했다. 실기 설치는 **HOLD**다. [화면·성능·설치 적합성 근거](docs/testing/GD13MY_HOME_QUALIFICATION.md)
 

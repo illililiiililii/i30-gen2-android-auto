@@ -162,6 +162,32 @@ def software_information():
     return image
 
 
+def gps_information(source):
+    image = settings_canvas()
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((34, 97, 767, 458), 13, fill=SURFACE, outline=EDGE)
+    draw.line((420, 116, 420, 436), fill=EDGE)
+    # The stock satellite markers are drawn over this fixed globe at runtime.
+    globe = (64, 108, 392, 453)
+    globe_mask = Image.new('L', (globe[2] - globe[0], globe[3] - globe[1]))
+    ImageDraw.Draw(globe_mask).ellipse((8, 8, 317, 336), fill=255)
+    image.paste(source.crop(globe), globe[:2], globe_mask)
+    for name, box in (((500, 173, 552, 208), (469, 212, 723, 257)),
+                      ((500, 261, 552, 296), (469, 298, 723, 428))):
+        ink = ImageOps.grayscale(source.crop(name)).point(lambda p: max(0, min(255, (p-90)*3)))
+        image.paste((236, 245, 255), name, ink)
+        draw.rounded_rectangle((475, name[1] + 11, 480, name[1] + 19), 2, fill=ACCENT)
+        draw.rounded_rectangle(box, 7, fill='#0e1c2c', outline=EDGE)
+    return image
+
+
+def guidance_preferences():
+    image = settings_canvas()
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((29, 102, 771, 391), 13, fill=SURFACE, outline=EDGE)
+    return image
+
+
 def navigation_settings(data):
     _, _, _, shots = index_layout(data)
     result = bytearray(data)
@@ -188,12 +214,14 @@ def navigation_settings(data):
         offset, event = controls[-1]
         move_control(result, start, shots[page], offset, (658, 412, 129, 53, event), (656, 409, 129, 53))
     data = replace_bitmaps(bytes(result), system_art, resize_owners=(46,))
-    data = isolated_art(data, matte, (974, (50, 51, 52)), (973, (46,)))
+    data = isolated_art(data, matte, (974, (47, 50, 51, 52)), (973, (46,)))
+    data = isolated_art(data, gps_information(source_bitmap(data, 2041)), (2041, (48,)))
     data = isolated_art(data, software_information(), (2042, (103,)))
+    data = isolated_art(data, guidance_preferences(), (1445, (112,)))
     for number, artwork in nav_setting_art(data).items():
         directory, _, _, owners = index_layout(data)
         guid = data[directory + number*20:directory + number*20+16]
-        referenced = tuple(i for i in SETTINGS if guid in owners[i])
+        referenced = tuple(i for i in (*SETTINGS, 97, 112) if guid in owners[i])
         if referenced:
             data = isolated_art(data, artwork, (number, referenced))
     return data
