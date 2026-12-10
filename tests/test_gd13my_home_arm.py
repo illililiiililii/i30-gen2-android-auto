@@ -54,6 +54,7 @@ class HomeArmTests(unittest.TestCase):
         self.api_names = {va:k for k,va in self.fake_api.items()}
         self.foreground = MAP
         self.tick = 200
+        self.camera = False
         self.cpu.hook_add(UC_HOOK_CODE,self.at_code)
 
     def at_code(self,cpu,pc,size,arg):
@@ -72,28 +73,30 @@ class HomeArmTests(unittest.TestCase):
         api = self.api_names.get(pc)
         if api is None:
             return
-        if api == 'WaitForSingleObject':
-            self.wait_count += 1
-            self.wait_code = 258 if self.wait_count % 2 == 0 else 0
-        out = {'GetForegroundWindow':self.foreground,'CreateEventW':0x55,'GetLastError':183,
-               'WaitForSingleObject':self.wait_code,'CloseHandle':1,'FindWindowW':0,
-               'InvalidateRect':1,'DestroyWindow':1,'OutputDebugStringW':0,'GetTickCount':self.tick}.get(api)
-        if out is None:
+        if api == 'CreateEventW':
+            name = cpu.mem_read(cpu.reg_read(UC_ARM_REG_R3), 96).decode('utf-16le', errors='replace')
+            result = 0x56 if 'StockCamera' in name else 0x55
+        elif api == 'WaitForSingleObject':
+            result = 258 if cpu.reg_read(UC_ARM_REG_R0) == 0x56 and not self.camera else 0
+        else:
+            result = {'GetForegroundWindow':self.foreground,'GetLastError':183,
+                      'CloseHandle':1,'FindWindowW':0,'GetParent':0,'GetWindowThreadProcessId':0,
+                      'GetClientRect':0,'InvalidateRect':1,'DestroyWindow':1,'OutputDebugStringW':0,
+                      'GetTickCount':self.tick}.get(api)
+        if result is None:
             raise AssertionError(api)
-        cpu.reg_write(UC_ARM_REG_R0,out)
+        cpu.reg_write(UC_ARM_REG_R0,result)
         cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR))
 
-    def msg(self,m,x,y,*,window=MAP,shot=12,preprocess=False):
-        self.wait_code = 0
-        self.wait_count = 0
+    def msg(self,m,x,y,*,window=MAP,shot=12,preprocess=False,wparam=0):
         # Always use a fresh CPSR and an aligned scratch stack, as the stock .061 UI thread does.
         self.cpu.reg_write(UC_ARM_REG_CPSR,0x10)
         self.cpu.reg_write(UC_ARM_REG_SP,STACK+0x1000)
         self.cpu.reg_write(UC_ARM_REG_SB, MESSAGE)
         self.cpu.reg_write(UC_ARM_REG_FP,shot)
-        self.cpu.mem_write(MESSAGE,pack('<5I',window,m,0,(x&65535)|((y&65535)<<16),0))
+        self.cpu.mem_write(MESSAGE,pack('<5I',window,m,wparam,(x&65535)|((y&65535)<<16),0))
         active = word(self.cpu,self.state)
-        if active:
+        if active or preprocess:
             self.cpu.mem_write(0x7baa64,pack('<I',STACK+0x40))
             self.cpu.mem_write(STACK+0x4c,pack('<I',STACK+0x60))
         self.cpu.emu_start(0xab51c if active or preprocess else 0xab8d8,0,count=6000)
@@ -149,6 +152,23 @@ class HomeArmTests(unittest.TestCase):
         self.assertEqual(self.msg(15,0,0,preprocess=True)[0],0xab520)
         self.assertEqual(word(self.cpu,self.state+64),0)
 
+    def test_preemption_consumes_touch_already_targeted_at_the_underlying_map(self):
+        self.active()
+        self.camera = True
+        self.foreground = PANEL + 1
+        self.assertEqual(self.msg(0x201,220,253,window=MAP)[0],0xabdf4)
+        self.assertEqual(word(self.cpu,self.state),0)
+        self.assertEqual(word(self.cpu,self.state+64),MAP)
+
+    def test_map_favourites_touch_is_scoped_to_the_live_map_and_display(self):
+        self.cpu.mem_write(self.state+80,pack('<I',MAP))
+        self.cpu.mem_write(self.state+88,pack('<I',self.tick))
+        self.assertEqual(self.msg(0x201,53,32,preprocess=True,wparam=0x80000001)[0],0xab520)
+        self.assertEqual(word(self.cpu,MESSAGE+8),1)
+        self.camera = True
+        self.assertEqual(self.msg(0x202,53,32,preprocess=True,wparam=0x80000000)[0],0xabdf4)
+        self.assertEqual(word(self.cpu,self.state+80),0)
+
     def test_projection_preserves_stock_width_when_inactive(self):
         for active,width in ((0,800),(1,400),(0,800)):
             self.cpu.mem_write(self.state,pack('<I',active))
@@ -192,7 +212,12 @@ class AvBridgeArmTests(unittest.TestCase):
         self.tick = 500
         self.drive = 0
         self.ipod_connection = 0
+        self.ipod_status_received = 0
+        self.ipod_playback = 0
+        self.ipod_toggle = 0
         self.ipod_seek = []
+        self.usb_status = 0
+        self.usb_toggle = 0
         self.routes = {
             'GetModuleHandleW':lambda:0x600,
             'GetProcAddressW':self.get_symbol,
@@ -211,8 +236,14 @@ class AvBridgeArmTests(unittest.TestCase):
             'lSystemRequestDispChange':lambda:0,
             'lSystemGetDriveState':lambda:self.drive,
             'lIPODGetConnectStatus':lambda:self.ipod_connection,
+            'lIPODGetIsStatusReceived':lambda:self.ipod_status_received,
+            'lIPODGetPlayStatus':lambda:self.ipod_playback,
+            'lIPODGetTitle':lambda:STACK+0x300,
+            'lIPODPlay':self.toggle_ipod,
             'lIPODPrev':lambda:self.ipod_seek.append(-1) or 0,
             'lIPODNext':lambda:self.ipod_seek.append(1) or 0,
+            'lUSBmmGetPlayStatus':lambda:self.usb_status,
+            'lUSBmmPause':self.toggle_usb,
             'lAuxGetFlagConnect':lambda:0,
             'InterlockedExchange':self.exchange,
             'CreateEventW':lambda:0x50,
@@ -248,6 +279,20 @@ class AvBridgeArmTests(unittest.TestCase):
     def stock_latch(self):
         self.waits += 1
         return 0 if self.waits % 2 else 258
+
+    def toggle_ipod(self):
+        self.ipod_toggle += 1
+        return 0
+
+    def toggle_usb(self):
+        self.usb_toggle += 1
+        return 0
+
+    def command(self, owner, tick, command, context=None):
+        if context is None:
+            context = (word(self.cpu,STACK) & 0x00ff0000) | (word(self.cpu,STACK+4) & 0x700)
+        self.cpu.mem_write(STACK+8,pack('<III',owner,tick,command))
+        self.cpu.mem_write(STACK+156,pack('<I',context))
 
     def post(self):
         self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R0),PANEL)
@@ -293,17 +338,17 @@ class AvBridgeArmTests(unittest.TestCase):
     def test_seek_runs_once_for_current_home_and_expires_on_preemption(self):
         self.sample(9450,[9450,0,0,0,0,0])
         # ABI between the two CE applications: owner, timestamp, command.
-        self.cpu.mem_write(STACK+8,pack('<III',PANEL,500,2))
+        self.command(PANEL,500,2)
         self.sample(9450,[9450,0,0,0,0,0])
         self.sample(9450,[9450,0,0,0,0,0])
         self.assertEqual(self.seek,[1])
-        self.cpu.mem_write(STACK+8,pack('<III',PANEL+1,500,1))
+        self.command(PANEL+1,500,1)
         self.sample(9450,[9450,0,0,0,0,0])
         self.assertEqual(self.seek,[1])
 
     def test_listening_window_drains_only_its_current_home_request(self):
         self.sample(9450,[9450,0,0,0,0,0])
-        self.cpu.mem_write(STACK+8,pack('<III',PANEL,500,2))
+        self.command(PANEL,500,2)
         self.wake_listener(PANEL+1)
         self.assertEqual(self.seek,[])
         self.wake_listener(PANEL)
@@ -313,10 +358,10 @@ class AvBridgeArmTests(unittest.TestCase):
     def test_seek_rejects_expired_request_and_driving(self):
         self.sample(9450,[9450,0,0,0,0,0])
         self.tick = 2500
-        self.cpu.mem_write(STACK+8,pack('<III',PANEL,500,1))
+        self.command(PANEL,500,1)
         self.sample(9450,[9450,0,0,0,0,0])
         self.drive = 1
-        self.cpu.mem_write(STACK+8,pack('<III',PANEL,2500,1))
+        self.command(PANEL,2500,1)
         self.sample(9450,[9450,0,0,0,0,0])
         self.assertEqual(self.seek,[])
 
@@ -324,12 +369,46 @@ class AvBridgeArmTests(unittest.TestCase):
         self.source = 0xa5
         self.sample(0,[0]*6)
         self.assertEqual(word(self.cpu,STACK+4),0x30a)
-        self.cpu.mem_write(STACK+8,pack('<III',PANEL,500,2))
+        self.command(PANEL,500,2)
         self.sample(0,[0]*6)
         self.assertEqual(self.ipod_seek,[])
         self.ipod_connection = 2
-        self.cpu.mem_write(STACK+8,pack('<III',PANEL,500,2))
+        self.command(PANEL,500,2)
         self.sample(0,[0]*6)
         self.assertEqual(word(self.cpu,STACK+4),0x307)
         self.assertEqual(self.ipod_seek,[1])
         self.assertEqual(self.seek,[])
+
+    def test_connected_ipod_publishes_bounded_title_and_uses_its_play_pause(self):
+        self.source = 0xa5
+        self.ipod_connection = 2
+        self.ipod_status_received = 1
+        self.ipod_playback = 1
+        self.cpu.mem_write(STACK+0x300, ('곡' * 80 + '\0').encode('utf-16le'))
+        self.sample(0,[0]*6)
+        self.assertEqual(word(self.cpu,STACK+4),0x337)
+        title = self.cpu.mem_read(STACK+28,128).decode('utf-16le')
+        self.assertEqual(title, '곡'*63+'\0')
+        self.command(PANEL,500,4)
+        self.wake_listener(PANEL)
+        self.wake_listener(PANEL)
+        self.assertEqual(self.ipod_toggle,1)
+        self.command(PANEL,500,4)
+        self.source = 0x81
+        self.sample(9450,[0]*6)
+        self.assertEqual(self.ipod_toggle,1)
+        self.assertEqual(self.cpu.mem_read(STACK+28,2), b'\0\0')
+
+    def test_usb_toggle_is_available_only_during_stock_playback_or_pause(self):
+        self.source = 0xa1
+        self.sample(0,[0]*6)
+        self.assertEqual(word(self.cpu,STACK+4),0x202)
+        self.command(PANEL,500,4)
+        self.wake_listener(PANEL)
+        self.assertEqual(self.usb_toggle,0)
+        self.usb_status = 2
+        self.sample(0,[0]*6)
+        self.assertEqual(word(self.cpu,STACK+4),0x236)
+        self.command(PANEL,500,4)
+        self.wake_listener(PANEL)
+        self.assertEqual(self.usb_toggle,1)

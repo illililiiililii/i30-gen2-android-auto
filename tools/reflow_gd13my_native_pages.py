@@ -192,6 +192,21 @@ def configuration_tabs(data):
     return replace_bitmaps(bytes(result),replacements,resize_owners=tuple(pages))
 
 
+def search_result_rows(data):
+    """Keep both native result captions inside the 68-pixel result row."""
+    shot_id = 17
+    shot = index_layout(data)[3][shot_id]
+    start = unpack_from('<I', data, 20)[0] + unpack_from('<I', data, 60 + 20*shot_id)[0]
+    result = bytearray(data)
+    for title, description in ((0x1434,0x1473),(0x1a58,0x1a97),(0x1c30,0x1c6f),(0x1e08,0x1e47)):
+        if (unpack_from('<4I',shot,title+7) != (51,0,390,45) or
+                unpack_from('<4I',shot,description+7) != (51,35,390,71)):
+            raise ValueError('Unexpected native search result captions')
+        pack_into('<4I',result,start+title+7,48,2,390,36)
+        pack_into('<4I',result,start+description+7,48,34,390,65)
+    return bytes(result)
+
+
 def reflow_navigation(data):
     from probe_gd13my_native_layout import SLOTS, menu
 
@@ -200,7 +215,8 @@ def reflow_navigation(data):
     slots = dict(SLOTS)
     slots.update({3: (24, 86), 1: (536, 228), 15: (536, 228)})
     reflowed = quick_panel(system_page(reflow_pickers(menu(data, slots))))
-    return configuration_tabs(version_page(address_picker(reflowed)))
+    rich_pages = configuration_tabs(version_page(address_picker(reflowed)))
+    return search_result_rows(rich_pages)
 
 
 def main():

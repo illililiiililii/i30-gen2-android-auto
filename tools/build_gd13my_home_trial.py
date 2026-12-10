@@ -29,6 +29,7 @@ API = (
     'CreateFileMappingW', 'MapViewOfFile', 'UnmapViewOfFile',
     'InterlockedExchange', 'InterlockedCompareExchange',
     'CreateRectRgn', 'CombineRgn', 'SetWindowRgn', 'GetTextExtentExPointW', 'PostMessageW',
+    'RegOpenKeyExW', 'RegCreateKeyExW', 'RegQueryValueExW', 'RegSetValueExW', 'RegCloseKey',
 )
 
 

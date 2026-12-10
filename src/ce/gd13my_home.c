@@ -22,14 +22,25 @@ int CombineRgn(CE_HANDLE,CE_HANDLE,CE_HANDLE,int);
 int SetWindowRgn(CE_HANDLE,CE_HANDLE,int);
 int GetTextExtentExPointW(CE_HANDLE, const CE_WCHAR *, int, int, int *, int *, CePoint *);
 void OutputDebugStringW(const CE_WCHAR *);
+int32_t RegOpenKeyExW(CE_HANDLE, const CE_WCHAR *, uint32_t, uint32_t, CE_HANDLE *);
+int32_t RegCreateKeyExW(CE_HANDLE, const CE_WCHAR *, uint32_t, CE_WCHAR *, uint32_t,
+                       uint32_t, void *, CE_HANDLE *, uint32_t *);
+int32_t RegQueryValueExW(CE_HANDLE, const CE_WCHAR *, uint32_t *, uint32_t *, void *, uint32_t *);
+int32_t RegSetValueExW(CE_HANDLE, const CE_WCHAR *, uint32_t, uint32_t, const void *, uint32_t);
+int32_t RegCloseKey(CE_HANDLE);
 
 enum {
     WM_DESTROY = 2, WM_PAINT = 15, WM_CANCELMODE = 31, WM_MOUSEACTIVATE = 33,
     WM_MOUSEMOVE = 0x200, WM_DOWN = 0x201, WM_UP = 0x202, WM_CAPTURECHANGED = 0x215,
     MAP_WIDTH = 400, HOME_HEIGHT = 480, SCREEN_WIDTH = 800, MAP_TAP_SLOP = 20,
     PREVIEW_TOP = 60, PREVIEW_BOTTOM = 394,
-    OWNER_NONE = 0, OWNER_PANEL, OWNER_ENTRY, OWNER_BLOCK
+    OWNER_NONE = 0, OWNER_PANEL, OWNER_ENTRY, OWNER_BLOCK,
+    ENTRY_X = 104, ENTRY_Y = 7, ENTRY_WIDTH = 76, ENTRY_HEIGHT = 54,
+    QUICK_ACTION = 7, STARTUP_ACTION = 8, PLAY_ACTION = 9, QUICK_POINT = (32 << 16) | 53,
+    REG_DWORD = 4, TEXT_END_ELLIPSIS = 0x8000
 };
+#define HOME_QUICK_TOUCH 0x80000000U
+#define HOME_USER_REGISTRY ((CE_HANDLE)0x80000001U)
 
 typedef struct {
     uint32_t active; /* Also read by the viewport trampoline. */
@@ -43,11 +54,19 @@ typedef struct {
     unsigned radio_controls;
     int down_x, down_y;
     CE_HANDLE restore_map;
+    CE_HANDLE restore_input, entry, entry_owner, quick_input;
+    uint32_t entry_tick, quick_tick;
+    int entry_pressed, reopen_home;
+    int32_t title_version;
+    unsigned startup_checked, prefer_home;
 } HomeState;
 _Static_assert(sizeof(HomeState) <= 128, "Home state exceeds the PE reservation");
 extern HomeState home_state;
 
 static const CE_WCHAR home_class[] = I30_HOME_PANEL_CLASS;
+static const CE_WCHAR entry_class[] = L"I30.GD13MY.Home.Entry.1";
+static const CE_WCHAR startup_key[] = L"Software\\I30\\GD13MY\\Home";
+static const CE_WCHAR startup_value[] = L"StartOnHome";
 static const CE_WCHAR projection_class[] = L"I30.GD13MY.NavigationProjection.1";
 void stock_home_navigation(unsigned action);
 CE_HANDLE stock_home_map_window(void);
@@ -55,12 +74,16 @@ void stock_home_refresh_map(void);
 unsigned stock_home_active_shot(void);
 static const CeRect shortcuts[] = {
     {0, PREVIEW_TOP, MAP_WIDTH, HOME_HEIGHT},
-    {424, 374, 592, 456},
-    {608, 374, 776, 456},
+    {424, 374, 536, 456},
+    {544, 374, 656, 456},
     {516, 287, 592, 343},
     {608, 287, 684, 343},
     {414, 78, 788, 280},
+    {664, 374, 776, 456},
+    {601, 8, 776, 52},
+    {562, 287, 638, 343},
 };
+static const CeRect media_seek[] = {{470,287,546,343},{654,287,730,343}};
 static const CE_WCHAR *const shortcut_labels[] = {
     L"전체 메뉴", L"목적지",
 };
@@ -71,14 +94,54 @@ static const uint16_t icons[][12] = {
     {0x000,0x010,0x00c,0x006,0x003,0x0ff,0x0ff,0x003,0x006,0x00c,0x010,0x000}, /* Next */
     {0x000,0x03e,0x00e,0x01a,0x732,0x460,0x4c0,0x402,0x402,0x402,0x7fe,0x000}, /* Open */
     {0x000,0x080,0x0c0,0x060,0x030,0x018,0x018,0x030,0x060,0x0c0,0x080,0x000}, /* Expand */
+    {0x000,0x3fc,0x204,0x204,0x204,0x204,0x204,0x264,0x2f4,0x39c,0x30c,0x000}, /* Favourites */
+    {0x000,0x060,0x0f0,0x198,0x30c,0x606,0xe07,0x25c,0x254,0x254,0x3fc,0x000}, /* Home */
+    {0x000,0x300,0x380,0x3e0,0x3f8,0x3fe,0x3fe,0x3f8,0x3e0,0x380,0x300,0x000}, /* Play */
+    {0x000,0x000,0x30c,0x30c,0x30c,0x30c,0x30c,0x30c,0x30c,0x30c,0x000,0x000}, /* Pause */
 };
 static const CeRect header = {0, 0, SCREEN_WIDTH, PREVIEW_TOP};
 static const CeRect radio_rect = {414, 78, 788, 361};
 static const CeRect map_footer = {0, PREVIEW_BOTTOM, MAP_WIDTH, HOME_HEIGHT};
+
+static int selected_startup(void)
+{
+    CE_HANDLE key;
+    if (RegOpenKeyExW(HOME_USER_REGISTRY, startup_key, 0, 0, &key))
+        return 0;
+    uint32_t value = 0, type = 0, size = sizeof(value);
+    const int ok = !RegQueryValueExW(key,startup_value,0,&type,&value,&size) &&
+                   type == REG_DWORD && size == sizeof(value);
+    RegCloseKey(key);
+    return ok && value == 1;
+}
+
+static void toggle_startup(void)
+{
+    CE_HANDLE key;
+    uint32_t disposition;
+    if (RegCreateKeyExW(HOME_USER_REGISTRY,startup_key,0,0,0,0,0,&key,&disposition))
+        return;
+    const uint32_t next = !home_state.prefer_home;
+    if (!RegSetValueExW(key,startup_value,0,REG_DWORD,&next,sizeof(next))) {
+        home_state.prefer_home = next;
+        InvalidateRect(home_state.panel,&shortcuts[STARTUP_ACTION-1],0);
+    }
+    RegCloseKey(key);
+}
+
+static const CeRect *button_bounds(unsigned button)
+{
+    if ((home_state.radio_controls & HOME_AV_CAN_PLAY_PAUSE) && (button == 3 || button == 4))
+        return &media_seek[button-3];
+    return &shortcuts[button];
+}
+
 static int enabled(unsigned button)
 {
-    if (button < 3)
+    if (button < 3 || button == QUICK_ACTION - 1 || button == STARTUP_ACTION - 1)
         return 1;
+    if (button == PLAY_ACTION - 1)
+        return !!(home_state.radio_controls & HOME_AV_CAN_PLAY_PAUSE);
     if (button < 5)
         return !!(home_state.radio_controls & HOME_AV_CAN_SEEK);
     return !!(home_state.radio_controls & HOME_AV_CAN_OPEN);
@@ -126,6 +189,24 @@ static void paint_icon(CE_HANDLE dc, unsigned kind, int x, int y, uint32_t color
     DeleteObject(brush);
 }
 
+static void read_media_title(CE_WCHAR *title)
+{
+    const volatile HomeRadioState *shared = home_state.radio_state;
+    title[0] = 0;
+    if (!shared || shared->controls != home_state.radio_controls)
+        return;
+    const uint32_t version = (uint32_t)shared->title_version;
+    if (version & 1U)
+        return;
+    unsigned i = 0;
+    for (; i < HOME_AV_TITLE_CAPACITY-1; ++i)
+        if (!(title[i] = shared->title[i]))
+            break;
+    title[i] = 0;
+    if ((uint32_t)shared->title_version != version || shared->controls != home_state.radio_controls)
+        title[0] = 0;
+}
+
 static void paint_av(CE_HANDLE dc)
 {
     const unsigned band = (home_state.radio >> 16) & 255U;
@@ -135,13 +216,24 @@ static void paint_av(CE_HANDLE dc)
         static const CE_WCHAR *const source_names[] = {0,L"DMB",L"USB",L"iPod",L"AUX",L"Bluetooth"};
         unsigned source = (home_state.radio_controls & HOME_AV_SOURCE_MASK) >> 8;
         if (source && source < sizeof(source_names)/sizeof(*source_names)) {
-            i30_ui_text(dc, home_state.body, L"현재 AV 소스", (CeRect){432,105,758,146},I30_UI_MUTED,0);
-            i30_ui_text(dc, home_state.heading, source_names[source],
-                        (CeRect){432,151,758,221}, I30_UI_TEXT, 0);
-            const CE_WCHAR *status = home_state.radio_controls & HOME_AV_MEDIA_READY ? L"연결됨" :
-                                     home_state.radio_controls & HOME_AV_MEDIA_WAITING ? L"연결 대기" : 0;
-            if (status)
-                i30_ui_text(dc, home_state.body, status,(CeRect){432,231,758,266},I30_UI_MUTED,0);
+            const unsigned controls = home_state.radio_controls;
+            CE_WCHAR title[HOME_AV_TITLE_CAPACITY];
+            read_media_title(title);
+            const CE_WCHAR *status = controls & HOME_AV_PLAYING ? L"재생 중" :
+                                     controls & HOME_AV_PAUSED ? L"일시 정지" :
+                                     controls & HOME_AV_STOPPED ? L"정지" :
+                                     controls & HOME_AV_MEDIA_READY ? L"연결됨" :
+                                     controls & HOME_AV_MEDIA_WAITING ? L"연결 대기" : 0;
+            if (title[0] || status) {
+                i30_ui_text(dc,home_state.body,source_names[source],(CeRect){432,105,758,146},I30_UI_MUTED,0);
+                i30_ui_text(dc,home_state.heading,title[0] ? title : status,
+                            (CeRect){432,151,770,221},I30_UI_TEXT,TEXT_END_ELLIPSIS);
+                if (title[0] && status)
+                    i30_ui_text(dc,home_state.body,status,(CeRect){432,231,758,266},I30_UI_MUTED,0);
+            } else {
+                i30_ui_text(dc,home_state.heading,source_names[source],
+                            (CeRect){432,149,770,220},I30_UI_TEXT,TEXT_END_ELLIPSIS);
+            }
         } else {
             i30_ui_text(dc, home_state.body, L"AV 상태를 확인할 수 없습니다",
                         (CeRect){432, 129, 766, 190}, I30_UI_MUTED, 0);
@@ -203,7 +295,7 @@ static void paint_header(CE_HANDLE dc)
 
 static void paint_shortcut(CE_HANDLE dc, unsigned button, unsigned symbol, const CE_WCHAR *label)
 {
-    const CeRect rect = shortcuts[button];
+    const CeRect rect = *button_bounds(button);
     const int pressed = home_state.pressed == (int)button + 1;
     const uint32_t ink = enabled(button) ? I30_UI_TEXT : I30_UI_MUTED;
     i30_ui_rounded(dc,rect,pressed ? I30_UI_FOCUS : I30_UI_RULE);
@@ -229,6 +321,11 @@ static void paint(CE_HANDLE window)
     i30_ui_fill(dc, (CeRect){0, 0, SCREEN_WIDTH, HOME_HEIGHT}, I30_UI_BACKGROUND);
     i30_ui_fill(dc, (CeRect){MAP_WIDTH, PREVIEW_TOP, MAP_WIDTH + 1, HOME_HEIGHT}, I30_UI_RULE);
     paint_header(dc);
+    const CeRect startup = shortcuts[STARTUP_ACTION-1];
+    i30_ui_rounded(dc,startup,home_state.pressed == STARTUP_ACTION ? I30_UI_FOCUS : I30_UI_RULE);
+    i30_ui_rounded(dc,(CeRect){startup.left+1,startup.top+1,startup.right-1,startup.bottom-1},I30_UI_PANEL);
+    i30_ui_text(dc,home_state.body,home_state.prefer_home ? L"시작 화면  홈" : L"시작 화면  지도",
+                startup,I30_UI_TEXT,I30_UI_CENTER);
     i30_ui_fill(dc, (CeRect){0, PREVIEW_BOTTOM, MAP_WIDTH, PREVIEW_BOTTOM+1}, I30_UI_RULE);
     if (home_state.pressed == 1)
         i30_ui_fill(dc, map_footer, I30_UI_PANEL);
@@ -241,9 +338,12 @@ static void paint(CE_HANDLE window)
     i30_ui_fill(dc,(CeRect){424,360,776,361},I30_UI_RULE);
     for (unsigned i = 1; i <= 2; ++i)
         paint_shortcut(dc,i,i-1,shortcut_labels[i-1]);
+    paint_shortcut(dc,QUICK_ACTION-1,6,L"마이 메뉴");
     for (unsigned i = 3; i <= 4; ++i)
         if (enabled(i))
             paint_shortcut(dc,i,i-1,0);
+    if (enabled(PLAY_ACTION-1))
+        paint_shortcut(dc,PLAY_ACTION-1,home_state.radio_controls & HOME_AV_PLAYING ? 9 : 8,0);
     if (enabled(5))
         paint_icon(dc,4,764,100,I30_UI_MUTED);
     EndPaint(window, &ps);
@@ -266,6 +366,7 @@ static void close_home(int refresh_map)
     state->active = 0;
     state->radio = 0;
     state->radio_controls = 0;
+    state->title_version = 0;
     if (state->radio_state) {
         InterlockedExchange(&state->radio_state->command,0);
         state->radio_state->window = 0;
@@ -302,10 +403,22 @@ static int32_t panel_proc(CE_HANDLE window, uint32_t msg, uint32_t wparam, int32
         const unsigned sample = valid_radio(wparam);
         const unsigned controls = (unsigned)lparam & (HOME_AV_CAN_SEEK | HOME_AV_CAN_OPEN |
                                   HOME_AV_MEDIA_READY | HOME_AV_MEDIA_WAITING |
+                                  HOME_AV_CAN_PLAY_PAUSE | HOME_AV_PLAYING | HOME_AV_PAUSED | HOME_AV_STOPPED |
                                   HOME_AV_SOURCE_MASK);
-        if (home_state.radio != sample || home_state.radio_controls != controls) {
+        const int32_t version = home_state.radio_state ? home_state.radio_state->title_version : 0;
+        if (home_state.radio != sample || home_state.radio_controls != controls ||
+            home_state.title_version != version) {
+            if (home_state.pressed >= 4 && home_state.pressed != QUICK_ACTION &&
+                home_state.pressed != STARTUP_ACTION &&
+                (home_source_context(home_state.radio, home_state.radio_controls) !=
+                 home_source_context(sample, controls) ||
+                 (home_state.radio_controls ^ controls) & (HOME_AV_CAN_SEEK | HOME_AV_CAN_OPEN | HOME_AV_CAN_PLAY_PAUSE))) {
+                home_state.pressed = 0;
+                home_state.gesture = OWNER_NONE;
+            }
             home_state.radio_controls = controls;
             home_state.radio = sample;
+            home_state.title_version = version;
             if (sample)
                 OutputDebugStringW(L"I30_HOME radio snapshot received\r\n");
             InvalidateRect(window, &radio_rect, 0);
@@ -332,6 +445,17 @@ static int display_allowed(CE_HANDLE map)
     return map && (foreground == map || (home_state.panel && foreground == home_state.panel)) &&
            i30_stock_display_safe() &&
            !FindWindowW(projection_class, 0);
+}
+
+static int stock_camera_active(void)
+{
+    CE_HANDLE event = CreateEventW(0, 1, 0, I30_STOCK_CAMERA_ACTIVE);
+    if (!event)
+        return 0;
+    const int active = GetLastError() == CE_ERROR_ALREADY_EXISTS &&
+                       WaitForSingleObject(event, 0) == CE_WAIT_OBJECT_0;
+    CloseHandle(event);
+    return active;
 }
 
 static CE_HANDLE map_owner(CE_HANDLE input)
@@ -370,8 +494,6 @@ static void connect_radio(HomeState *state)
     }
     state->radio_mapping = mapping;
     state->radio_state = shared;
-    state->radio = valid_radio(shared->sample);
-    state->radio_controls = shared->controls;
     shared->window = (uint32_t)(uintptr_t)state->panel;
     if (shared->listener)
         PostMessageW((CE_HANDLE)(uintptr_t)shared->listener, I30_HOME_RADIO_REQUEST, shared->window, 0);
@@ -384,7 +506,9 @@ static void radio_command(unsigned button)
         !enabled(button) || shared->command)
         return;
     shared->request_tick = GetTickCount();
-    if (!InterlockedCompareExchange(&shared->command, (int32_t)button - 2, 0) &&
+    shared->request_context = home_source_context(home_state.radio, home_state.radio_controls);
+    const int32_t command = button == PLAY_ACTION - 1 ? HOME_AV_PLAY_PAUSE : (int32_t)button - 2;
+    if (!InterlockedCompareExchange(&shared->command, command, 0) &&
         !PostMessageW((CE_HANDLE)(uintptr_t)shared->listener, I30_HOME_RADIO_REQUEST, shared->window, 0))
         InterlockedExchange(&shared->command, 0);
 }
@@ -406,6 +530,15 @@ static int clip_home(CE_HANDLE window)
         DeleteObject(region);
     return ok;
 }
+static void close_entry(void)
+{
+    CE_HANDLE entry = home_state.entry;
+    home_state.entry = 0;
+    home_state.entry_pressed = 0;
+    if (entry)
+        DestroyWindow(entry);
+}
+
 static void open_home(CE_HANDLE input)
 {
     CE_HANDLE map = map_owner(input);
@@ -428,6 +561,7 @@ static void open_home(CE_HANDLE input)
     }
 
     HomeState *state = &home_state;
+    close_entry();
     state->map = map;
     state->map_input = input;
     state->restore_map = 0;
@@ -455,10 +589,105 @@ static void open_home(CE_HANDLE input)
     OutputDebugStringW(L"I30_HOME enter\r\n");
 }
 
+static int32_t entry_proc(CE_HANDLE window, uint32_t msg, uint32_t wparam, int32_t lparam)
+{
+    HomeState *state = &home_state;
+    const CeRect local = {0, 0, ENTRY_WIDTH, ENTRY_HEIGHT};
+    switch (msg) {
+    case WM_PAINT: {
+        HomePaint ps;
+        CE_HANDLE dc = BeginPaint(window, &ps);
+        if (dc) {
+            i30_ui_fill(dc, local, I30_UI_BACKGROUND);
+            i30_ui_rounded(dc, local, state->entry_pressed ? I30_UI_FOCUS : I30_UI_RULE);
+            const CeRect inside_frame = {1,1,ENTRY_WIDTH-1,ENTRY_HEIGHT-1};
+            i30_ui_rounded(dc, inside_frame, state->entry_pressed ? I30_UI_HEADER : I30_UI_PANEL);
+            paint_icon(dc,7,ENTRY_WIDTH/2+12,ENTRY_HEIGHT/2-12,I30_UI_TEXT);
+            EndPaint(window, &ps);
+        }
+        return 0;
+    }
+    case WM_MOUSEACTIVATE:
+        return 3;
+    case WM_DOWN:
+        state->entry_pressed = display_allowed(state->entry_owner);
+        InvalidateRect(window, 0, 0);
+        return 0;
+    case WM_UP: {
+        const int pressed = state->entry_pressed;
+        state->entry_pressed = 0;
+        InvalidateRect(window, 0, 0);
+        if (pressed && inside(local,(int16_t)lparam,(int16_t)((uint32_t)lparam >> 16)) &&
+            stock_home_active_shot() == 12)
+            open_home(state->entry_owner);
+        return 0;
+    }
+    case WM_DESTROY:
+        if (state->entry == window)
+            state->entry = 0;
+        /* fall through */
+    case WM_CANCELMODE:
+    case WM_CAPTURECHANGED:
+        state->entry_pressed = 0;
+        break;
+    }
+    return DefWindowProcW(window, msg, wparam, lparam);
+}
+
+static void update_entry(CE_HANDLE message_window)
+{
+    HomeState *state = &home_state;
+    const int selected = stock_home_active_shot() == 12;
+    if (state->entry) {
+        if (!selected || !display_allowed(state->entry_owner))
+            close_entry();
+        return;
+    }
+    CE_HANDLE owner = selected ? map_owner(message_window) : 0;
+    if (selected && !owner)
+        owner = map_owner(stock_home_map_window());
+    if (!display_allowed(owner))
+        return;
+    CePoint origin = {0,0};
+    CeRect bounds;
+    if (!GetClientRect(owner, &bounds) || bounds.right != SCREEN_WIDTH ||
+        bounds.bottom != HOME_HEIGHT || !ClientToScreen(owner, &origin))
+        return;
+    if (!state->startup_checked) {
+        state->startup_checked = 1;
+        state->prefer_home = selected_startup();
+        if (state->prefer_home) {
+            open_home(owner);
+            if (state->active)
+                return;
+        }
+    }
+    CE_HANDLE module = GetModuleHandleW(0);
+    HomeWindowClass cls = {0, entry_proc, 0, 0, module, 0, 0, 0, 0, entry_class};
+    if (!RegisterClassW(&cls) && GetLastError() != 1410U)
+        return;
+    state->entry_owner = owner;
+    state->entry = CreateWindowExW(0x08000000U, entry_class, L"홈", 0x84000000U,
+        origin.x + ENTRY_X, origin.y + ENTRY_Y, ENTRY_WIDTH, ENTRY_HEIGHT, owner, 0, module, 0);
+    if (state->entry && !SetWindowPos(state->entry, 0, origin.x+ENTRY_X, origin.y+ENTRY_Y,
+                                    ENTRY_WIDTH, ENTRY_HEIGHT, 0x250U))
+        close_entry();
+}
+
+static void open_stock_favourites(CE_HANDLE input)
+{
+    HomeState *state = &home_state;
+    state->quick_input = input;
+    state->quick_tick = GetTickCount();
+    if (!PostMessageW(input, WM_DOWN, HOME_QUICK_TOUCH | 1, QUICK_POINT) ||
+        !PostMessageW(input, WM_UP, HOME_QUICK_TOUCH, QUICK_POINT))
+        state->quick_input = 0;
+}
+
 static int hit_shortcut(int x, int y)
 {
     for (unsigned i = 0; i < sizeof(shortcuts) / sizeof(*shortcuts); ++i)
-        if (enabled(i) && inside(shortcuts[i], x, y))
+        if (enabled(i) && inside(*button_bounds(i), x, y))
             return (int)i + 1;
     return 0;
 }
@@ -468,7 +697,7 @@ int i30_home_message(CE_HANDLE window, uint32_t msg, uint32_t position, uint32_t
     HomeState *state = &home_state;
     if (msg == WM_CANCELMODE || msg == WM_CAPTURECHANGED) {
         if (state->pressed)
-            InvalidateRect(state->panel, &shortcuts[(unsigned)state->pressed - 1], 0);
+            InvalidateRect(state->panel, button_bounds((unsigned)state->pressed - 1), 0);
         state->gesture = OWNER_NONE;
         state->pressed = 0;
         return 0;
@@ -478,7 +707,7 @@ int i30_home_message(CE_HANDLE window, uint32_t msg, uint32_t position, uint32_t
     const int x = (int16_t)position, y = (int16_t)(position >> 16);
 
     if (!state->active) {
-        const int inside_clock = shot == 12 &&
+        const int inside_clock = shot == 12 && !state->entry &&
                                  inside((CeRect){8,64,94,108},x,y);
         if (msg == WM_DOWN && inside_clock && display_allowed(map_owner(window)))
             state->gesture = OWNER_ENTRY;
@@ -502,7 +731,7 @@ int i30_home_message(CE_HANDLE window, uint32_t msg, uint32_t position, uint32_t
         state->down_x = x;
         state->down_y = y;
         if (state->pressed)
-            InvalidateRect(state->panel, &shortcuts[(unsigned)state->pressed - 1], 0);
+            InvalidateRect(state->panel, button_bounds((unsigned)state->pressed - 1), 0);
     } else if (state->gesture == OWNER_PANEL) {
         const int action = state->pressed;
         const int dx = x - state->down_x, dy = y - state->down_y;
@@ -512,11 +741,18 @@ int i30_home_message(CE_HANDLE window, uint32_t msg, uint32_t position, uint32_t
         if (msg == WM_UP || !within) {
             state->pressed = 0;
             if (action)
-                InvalidateRect(state->panel, &shortcuts[(unsigned)action - 1], 0);
+                InvalidateRect(state->panel, button_bounds((unsigned)action - 1), 0);
         }
         if (msg == WM_UP) {
             state->gesture = OWNER_NONE;
-            if (within && action >= 4) {
+            if (within && action == STARTUP_ACTION) {
+                toggle_startup();
+            } else if (within && action == QUICK_ACTION) {
+                CE_HANDLE input = state->map_input;
+                close_home(1);
+                if (input && stock_home_active_shot() == 12 && display_allowed(map_owner(input)))
+                    open_stock_favourites(input);
+            } else if (within && action >= 4) {
                 radio_command((unsigned)action-1);
             } else if (within) {
                 close_home(1);
@@ -532,38 +768,67 @@ int i30_home_message(CE_HANDLE window, uint32_t msg, uint32_t position, uint32_t
 int i30_home_preprocess(uint32_t *message)
 {
     HomeState *state = &home_state;
+    const CE_HANDLE window = (CE_HANDLE)(uintptr_t)message[0];
+    const uint32_t msg = message[1];
+    const int touch = msg >= WM_MOUSEMOVE && msg <= WM_UP;
     if (!state->active) {
-        if (state->restore_map && GetTickCount() - state->check_tick >= 100) {
-            state->check_tick = GetTickCount();
-            if (GetForegroundWindow() == state->restore_map && stock_home_active_shot() == 12 &&
-                i30_stock_display_safe()) {
+        if ((msg == WM_DOWN || msg == WM_UP) && (message[2] & HOME_QUICK_TOUCH) &&
+            message[3] == QUICK_POINT) {
+            const int valid = state->quick_input == window && GetTickCount() - state->quick_tick <= 1000 &&
+                              stock_home_active_shot() == 12 && display_allowed(map_owner(window));
+            if (!valid || msg == WM_UP)
+                state->quick_input = 0;
+            message[2] &= ~HOME_QUICK_TOUCH;
+            return !valid;
+        }
+        const uint32_t tick = GetTickCount();
+        if (state->restore_map && tick - state->check_tick >= 100) {
+            state->check_tick = tick;
+            if (!state->reopen_home)
+                state->reopen_home = stock_camera_active() || !!FindWindowW(projection_class, 0);
+            CE_HANDLE map = stock_home_active_shot() == 12 ? map_owner(state->restore_map) : 0;
+            if (!map && state->reopen_home && stock_home_active_shot() == 12)
+                map = map_owner(stock_home_map_window());
+            if (display_allowed(map)) {
+                CE_HANDLE input = state->restore_input;
+                const int reopen = state->reopen_home;
                 state->restore_map = 0;
-                refresh_map_view();
+                state->restore_input = 0;
+                state->reopen_home = 0;
+                if (reopen)
+                    open_home(map_owner(input) == map ? input : map);
+                if (!state->active)
+                    refresh_map_view();
             }
         }
+        if (state->entry && window == state->entry) {
+            DispatchMessageW(message);
+            return 1;
+        }
+        if (!state->active && tick - state->entry_tick >= 300) {
+            state->entry_tick = tick;
+            update_entry(window);
+        }
+        if (state->active && touch)
+            return 1;
         return 0;
     }
     const uint32_t tick = GetTickCount();
     const unsigned shot = stock_home_active_shot();
-    const CE_HANDLE window = (CE_HANDLE)(uintptr_t)message[0];
     const int panel_target = window == state->panel;
-    const uint32_t msg = message[1];
-    if (shot != 12) {
-        state->restore_map = state->map;
-        close_home(0);
-        return panel_target;
-    }
-    if (msg == WM_DOWN || msg == WM_UP || tick - state->check_tick >= 100) {
+    if (shot != 12 || msg == WM_DOWN || msg == WM_UP || tick - state->check_tick >= 100) {
         state->check_tick = tick;
-        if (!display_allowed(state->map)) {
+        if (shot != 12 || !display_allowed(state->map)) {
+            const int home_touch = touch && (window == state->map || window == state->map_input);
             OutputDebugStringW(L"I30_HOME stock display preemption\r\n");
             state->restore_map = state->map;
+            state->restore_input = state->map_input;
+            state->reopen_home = stock_camera_active() || !!FindWindowW(projection_class, 0);
             close_home(0);
-            return panel_target;
+            return panel_target || home_touch;
         }
     }
-    if ((msg >= WM_MOUSEMOVE && msg <= WM_UP) ||
-        msg == WM_CANCELMODE || msg == WM_CAPTURECHANGED) {
+    if (touch || msg == WM_CANCELMODE || msg == WM_CAPTURECHANGED) {
         const int result = i30_home_message(window, msg, message[3], shot);
         return panel_target || result;
     }

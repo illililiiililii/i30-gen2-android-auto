@@ -4,6 +4,7 @@
 
 typedef unsigned (*ReadScalar)(void);
 typedef const unsigned *(*ReadStatus)(void);
+typedef const CE_WCHAR *(*ReadTitle)(void);
 typedef struct {
     CE_HANDLE window;
     uint32_t tick, published, published_controls;
@@ -13,8 +14,11 @@ typedef struct {
     ReadScalar source, band, drive;
     ReadStatus status, presets;
     void (*previous)(void), (*next)(void), (*open)(unsigned);
-    ReadScalar ipod_connection, aux_connection;
-    void (*ipod_previous)(void), (*ipod_next)(void);
+    ReadScalar ipod_connection, ipod_received, ipod_playback, aux_connection, usb_playback;
+    ReadTitle ipod_title;
+    void (*ipod_previous)(void), (*ipod_next)(void), (*ipod_toggle)(void);
+    void (*usb_toggle)(void);
+    int32_t published_title;
 } AvBridge;
 _Static_assert(sizeof(AvBridge) <= 128, "AV state exceeds the PE reservation");
 extern AvBridge av_bridge;
@@ -28,8 +32,11 @@ void i30_home_publish_radio(void);
 static int32_t request_proc(CE_HANDLE window, uint32_t msg, uint32_t owner, int32_t value)
 {
     if (msg == I30_HOME_RADIO_REQUEST && window == av_bridge.listener) {
-        if (av_bridge.snapshot && av_bridge.snapshot->window == owner)
+        if (av_bridge.snapshot && av_bridge.snapshot->window == owner) {
+            if (!av_bridge.snapshot->command)
+                av_bridge.window = 0;
             i30_home_publish_radio();
+        }
         return 0;
     }
     return DefWindowProcW(window, msg, owner, value);
@@ -61,6 +68,34 @@ static unsigned media_source(unsigned source)
     return 0;
 }
 
+static int32_t publish_title(volatile HomeRadioState *snapshot, const CE_WCHAR *title)
+{
+    CE_WCHAR bounded[HOME_AV_TITLE_CAPACITY];
+    unsigned len = 0;
+    while (title && len < HOME_AV_TITLE_CAPACITY-1) {
+        CE_WCHAR ch = title[len];
+        if (!ch)
+            break;
+        bounded[len++] = ch >= 32 ? ch : L' ';
+    }
+    if (len && bounded[len-1] >= 0xd800 && bounded[len-1] <= 0xdbff)
+        --len;
+    bounded[len] = 0;
+    unsigned i = 0;
+    while (snapshot->title[i] == bounded[i]) {
+        if (!bounded[i])
+            return snapshot->title_version;
+        ++i;
+    }
+    const int32_t writing = (int32_t)((uint32_t)snapshot->title_version + 1U);
+    InterlockedExchange(&snapshot->title_version, writing);
+    for (i = 0; i <= len; ++i)
+        snapshot->title[i] = bounded[i];
+    const int32_t ready = (int32_t)((uint32_t)writing + 1U);
+    InterlockedExchange(&snapshot->title_version, ready);
+    return ready;
+}
+
 void i30_home_publish_radio(void)
 {
     AvBridge *bridge = &av_bridge;
@@ -82,6 +117,11 @@ void i30_home_publish_radio(void)
             }
         }
     }
+    volatile HomeRadioState *snapshot = bridge->snapshot;
+    if (!snapshot || !snapshot->window) {
+        bridge->window = 0;
+        return;
+    }
     if (!bridge->source || !bridge->status || !bridge->band) {
         CE_HANDLE system = GetModuleHandleW(L"LibSystem.dll");
         CE_HANDLE radio = GetModuleHandleW(L"LibRadio.dll");
@@ -98,12 +138,21 @@ void i30_home_publish_radio(void)
         CE_HANDLE ipod = GetModuleHandleW(L"LibIPOD.dll");
         if (ipod) {
             bridge->ipod_connection = (ReadScalar)GetProcAddressW(ipod, L"lIPODGetConnectStatus");
+            bridge->ipod_received = (ReadScalar)GetProcAddressW(ipod, L"lIPODGetIsStatusReceived");
+            bridge->ipod_playback = (ReadScalar)GetProcAddressW(ipod, L"lIPODGetPlayStatus");
+            bridge->ipod_title = (ReadTitle)GetProcAddressW(ipod, L"lIPODGetTitle");
             bridge->ipod_previous = GetProcAddressW(ipod, L"lIPODPrev");
             bridge->ipod_next = GetProcAddressW(ipod, L"lIPODNext");
+            bridge->ipod_toggle = GetProcAddressW(ipod, L"lIPODPlay");
         }
         CE_HANDLE aux = GetModuleHandleW(L"LibAUX.dll");
         if (aux)
             bridge->aux_connection = (ReadScalar)GetProcAddressW(aux, L"lAuxGetFlagConnect");
+        CE_HANDLE usb = GetModuleHandleW(L"LibUSB.dll");
+        if (usb) {
+            bridge->usb_playback = (ReadScalar)GetProcAddressW(usb, L"lUSBmmGetPlayStatus");
+            bridge->usb_toggle = GetProcAddressW(usb, L"lUSBmmPause");
+        }
         if (!bridge->source || !bridge->status || !bridge->band)
             return;
     }
@@ -124,16 +173,35 @@ void i30_home_publish_radio(void)
         }
     }
     CE_HANDLE panel = FindWindowW(I30_HOME_PANEL_CLASS, 0);
-    volatile HomeRadioState *snapshot = bridge->snapshot;
-    if (snapshot) {
+    if (panel && snapshot->window == (uint32_t)(uintptr_t)panel) {
         unsigned controls = media_source(source);
         void (*previous)(void) = sample ? bridge->previous : 0;
         void (*next)(void) = sample ? bridge->next : 0;
-        if (controls == HOME_AV_IPOD && bridge->ipod_connection) {
+        const CE_WCHAR *title = 0;
+        void (*toggle)(void) = 0;
+        if (controls == HOME_AV_USB && bridge->usb_playback) {
+            /* .061 LibUSB maps codec playback and pause to 2 and 3.
+             * Its Pause export switches between the two stock states. */
+            const unsigned playback = bridge->usb_playback();
+            if (playback == 2 || playback == 3) {
+                controls |= HOME_AV_MEDIA_READY | (playback == 2 ? HOME_AV_PLAYING : HOME_AV_PAUSED);
+                toggle = bridge->usb_toggle;
+            }
+        } else if (controls == HOME_AV_IPOD && bridge->ipod_connection) {
             if (bridge->ipod_connection() >= 2) {
                 controls |= HOME_AV_MEDIA_READY;
                 previous = bridge->ipod_previous;
                 next = bridge->ipod_next;
+                if (bridge->ipod_received && bridge->ipod_received()) {
+                    if (bridge->ipod_title)
+                        title = bridge->ipod_title();
+                    const unsigned playback = bridge->ipod_playback ? bridge->ipod_playback() : 3;
+                    if (playback <= 2) {
+                        controls |= playback == 1 ? HOME_AV_PLAYING :
+                                    playback == 2 ? HOME_AV_PAUSED : HOME_AV_STOPPED;
+                        toggle = bridge->ipod_toggle;
+                    }
+                }
             } else {
                 controls |= HOME_AV_MEDIA_WAITING;
             }
@@ -146,17 +214,22 @@ void i30_home_publish_radio(void)
             if ((sample || controls) && bridge->listener) {
                 if (previous && next)
                     controls |= HOME_AV_CAN_SEEK;
+                if (toggle)
+                    controls |= HOME_AV_CAN_PLAY_PAUSE;
                 if (bridge->open)
                     controls |= HOME_AV_CAN_OPEN;
             }
         }
         snapshot->sample = sample;
         snapshot->controls = controls;
+        const int32_t title_version = publish_title(snapshot, title);
         if (snapshot->command) {
             const uint32_t tick = snapshot->request_tick;
             const uint32_t owner = snapshot->window;
+            const uint32_t context = snapshot->request_context;
             const int32_t command = InterlockedExchange(&snapshot->command, 0);
             if (command && panel && owner == (uint32_t)(uintptr_t)panel &&
+                context == home_source_context(sample, controls) &&
                 GetTickCount() - tick <= 1500 && i30_stock_display_safe()) {
                 if (command == HOME_AV_PREVIOUS && (controls & HOME_AV_CAN_SEEK))
                     previous();
@@ -164,20 +237,17 @@ void i30_home_publish_radio(void)
                     next();
                 else if (command == HOME_AV_OPEN && (controls & HOME_AV_CAN_OPEN))
                     bridge->open(3);
+                else if (command == HOME_AV_PLAY_PAUSE && (controls & HOME_AV_CAN_PLAY_PAUSE))
+                    toggle();
             }
         }
-    }
-
-    if (bridge->window != panel) {
-        bridge->window = panel;
-        bridge->published = UINT32_MAX;
-        bridge->published_controls = UINT32_MAX;
-    }
-    const unsigned controls = snapshot ? snapshot->controls : 0;
-    if (panel && snapshot && snapshot->window == (uint32_t)(uintptr_t)panel &&
-        (sample != bridge->published || controls != bridge->published_controls) &&
-        PostMessageW(panel, I30_HOME_RADIO_CHANGED, sample, (int32_t)controls)) {
-        bridge->published = sample;
-        bridge->published_controls = controls;
+        if ((bridge->window != panel || sample != bridge->published || controls != bridge->published_controls ||
+             title_version != bridge->published_title) &&
+            PostMessageW(panel, I30_HOME_RADIO_CHANGED, sample, (int32_t)controls)) {
+            bridge->window = panel;
+            bridge->published = sample;
+            bridge->published_controls = controls;
+            bridge->published_title = title_version;
+        }
     }
 }

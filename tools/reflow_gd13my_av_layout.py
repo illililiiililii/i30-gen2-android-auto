@@ -51,9 +51,9 @@ def quiet_unavailable_row(source):
     bounds = mask.getbbox()
     if not bounds:
         raise ValueError('Missing unavailable row silhouette')
-    face = gradient(disabled.size,('#8396a8','#6b8194'))
+    face = gradient(disabled.size,('#657e96','#536a82'))
     x,y,right,bottom = bounds
-    ImageDraw.Draw(face).rounded_rectangle((x,y,right-1,bottom-1),9,outline='#50677c')
+    ImageDraw.Draw(face).rounded_rectangle((x,y,right-1,bottom-1),9,outline='#526b83')
     result = source.copy()
     result.paste(face,(offset,0),mask)
     return result

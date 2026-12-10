@@ -418,3 +418,5 @@ python tools/verify_gd13my_accel.py --compiler $cc --h264-source build/ce-video-
 [WinCE 통합 홈 시험](docs/testing/GD13MY_NATIVE_HOME_TRIAL.md)에서 왼쪽 실시간 순정 지도, 탭으로 전체 지도 복귀, FM1·FM2·AM과 DMB·iPod 소스, 순정 라디오 동작과 가상 후방 선점을 확인했다. PC 개발 APP 빌더는 `tools/build_gd13my_home_trial.py`이고 정상 후보 `0e72c4f`를 보존한다. CPU·GPU와 독립 복구의 실기 근거가 확보될 때까지 설치는 HOLD다.
 
 최신 PC 검증 APP은 `build/native-home-stable/app/GD13MY`에 있다. 초기 동의와 현위치 지도 표시가 완료된 뒤 지도 시계 한 번으로 시험 홈을 연다. 홈의 두 바로가기는 전체 메뉴와 목적지를 열고, 마이 메뉴는 순정 지도 별표로 연다. 새 주소 선택, 소프트웨어 정보, 내비 설정 탭과 FM·AM 프리셋은 각각의 순정 이벤트를 보존한다. 후보 FAT와 APP 멤버 125개, OEM ARM 무결성과 설치·복원 시험 범위는 위 시험 문서에서 확인한다.
+
+기준 `5c1942d`를 보관하고 `build/native-home-controls-v3/app/GD13MY`에 다음 PC 개발 후보를 만들었다. 전체 지도 별표 옆의 집 아이콘이 홈을 열고, 홈의 마이 메뉴는 같은 순정 별표 이벤트를 사용한다. 홈의 시작 화면 선택은 사용자 레지스트리에 저장한다. 선택값이 없거나 읽을 수 없으면 전체 지도로 시작한다. 오른쪽 미디어에는 현재 순정 소스에서 읽을 수 있는 정보와 조작을 표시한다. [홈 조작·미디어와 설치 검증](docs/testing/GD13MY_HOME_CONTROLS.md)
