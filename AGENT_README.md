@@ -2,7 +2,7 @@
 
 ## 최신 통합 홈 PC 후보
 
-`build/native-home-renew-11/app/GD13MY`는 `renew-10`에서 순정 USB·DMB 정보를 반영하고 늦게 시작한 AV 상태에도 홈에서 연결하는 개발 후보다. APP 125개와 8KiB 설치 할당량을 PC DiskA에서 재검증했고 홈·AV ARM 시험은 29건을 통과했다. `renew-10`은 실제 WinCE에서 가상폰으로 TLS 1.2 및 첫 LCD 투사 프레임을 확인했다. 최신 해시의 화면별 WinCE 검증과 OEM 설치·복원, 실폰과 실기 성능은 계속 검증한다. 실기 설치 **HOLD**. [후보 해시와 검증 범위](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-10과-renew-11의-순정-av-상태)
+`build/native-home-renew-11/app/GD13MY`는 `renew-10`에서 순정 USB·DMB 정보를 반영하고 늦게 시작한 AV 상태에도 홈에서 연결하는 개발 후보다. APP 125개와 8KiB 설치 할당량을 PC DiskA에서 재검증했고 홈·AV ARM 시험은 29건을 통과했다. `renew-10`은 실제 WinCE와 가상폰의 두 세션에서 TLS 1.2, 투사, USB 재연결, 후방카메라 선점 및 투사 복귀를 확인했다. 수동 재실행 영상, 최신 해시의 화면별 WinCE 검증과 OEM 설치·복원, 실폰과 실기 성능은 추가 검증 대상이다. 실기 설치 **HOLD**. [후보 해시와 검증 범위](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-10과-renew-11의-순정-av-상태)
 
 `build/native-home-renew-07b/app/GD13MY`는 `renew-05`를 보존한 홈 입력·부분 갱신 후보이다. WinCE에서 저장된 CLOCK 설정으로 FM·AM에서 홈을 열고, 홈에서 FM 94.5→101.1 탐색과 빈 프리셋 슬롯 표시를 확인했다. 홈↔지도 12회에서 첫 표시 중앙값은 지도 2.762초, 홈 2.271초였다. 홈 조작부 전체 표시의 중앙값은 3.852초다. 조작부 그리기 비용과 AV 소스 확대를 다음 후보에서 검증한다. 실기 설치 **HOLD**. [시험 조건과 계측](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-07b의-홈-부분-갱신과-전환)
 
