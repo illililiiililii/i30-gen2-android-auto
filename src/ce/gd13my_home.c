@@ -930,7 +930,8 @@ static int32_t clock_listener_proc(CE_HANDLE window, uint32_t msg, uint32_t wpar
 {
     HomeState *state = &home_state;
     if (msg == I30_HOME_CLOCK_REQUEST && state->clock_listener == window) {
-        if (state->clock_home && !state->active && !state->clock_requested &&
+        if (state->clock_home && !state->clock_requested &&
+            (!state->active || !display_allowed(state->map)) &&
             GetTickCount() - wparam <= I30_HOME_CLOCK_REQUEST_MS && i30_stock_display_safe() &&
             !FindWindowW(projection_class,0)) {
             state->clock_requested = 1;

@@ -40,6 +40,8 @@ extern AvBridge av_bridge;
 CE_HANDLE GetModuleHandleW(const CE_WCHAR *);
 void (*GetProcAddressW(CE_HANDLE, const CE_WCHAR *))(void);
 CE_HANDLE FindWindowW(const CE_WCHAR *, const CE_WCHAR *);
+CE_HANDLE GetForegroundWindow(void);
+uint32_t GetWindowThreadProcessId(CE_HANDLE, uint32_t *);
 uint32_t GetTickCount(void);
 void i30_home_publish_radio(void);
 
@@ -72,9 +74,17 @@ int i30_home_clock_key(const uint8_t *packet)
     CE_HANDLE listener = FindWindowW(I30_HOME_CLOCK_CLASS,0);
     if (!listener)
         return 0;
-    if (!i30_stock_display_safe() || FindWindowW(I30_HOME_PROJECTION_CLASS,0) ||
-        FindWindowW(I30_HOME_PANEL_CLASS,0))
+    if (!i30_stock_display_safe() || FindWindowW(I30_HOME_PROJECTION_CLASS,0))
         return 1;
+    if (FindWindowW(I30_HOME_PANEL_CLASS,0)) {
+        /* AV can already own the display while the nav thread is closing its Home window. */
+        CE_HANDLE foreground = GetForegroundWindow();
+        uint32_t foreground_pid = 0, av_pid = 0;
+        if (!foreground || !av_bridge.listener ||
+            !GetWindowThreadProcessId(foreground,&foreground_pid) ||
+            !GetWindowThreadProcessId(av_bridge.listener,&av_pid) || !av_pid || foreground_pid != av_pid)
+            return 1;
+    }
     const uint32_t now = GetTickCount();
     if (av_bridge.clock_tick && now - av_bridge.clock_tick < 400)
         return 1;

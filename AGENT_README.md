@@ -2,6 +2,8 @@
 
 ## 최신 통합 홈 PC 후보
 
+`renew-19`에서 남아 있는 홈 패널 창만으로 순정 FM의 표시권을 판단하던 조건을 수정했다. 동일 WinCE 세션에서 홈·지도 20회와 FM→CLOCK→홈 5회를 확인했다. 연속 전환 시험 초반에는 빌드 및 ARM 검증이 병행됐으므로 성능 비교에는 쓰지 않는다. 실기 설치 **HOLD**. [반복 시험과 삼성폰 진단](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-19의-fm-표시권과-실폰-진단)
+
 `renew-18`의 .061 WinCE 콜드 부팅에서 첫 CLOCK 입력 한 번으로 홈에 진입했다. 초기 전경 지도 창은 0×0이었고 같은 순정 지도 렌더러에는 800×480이 설정돼 있었다. 홈의 위치는 현재 지도 창의 화면 원점에 고정하며 표시권이 확인되고 지도 크기가 준비될 때만 처리한다. APP 125개를 대조했고 `renew-16`에서 바뀐 APP 멤버는 `GDdNavi.exe` 하나다. 같은 후보의 반복 시험과 OEM 검증을 이어간다. 실기 설치 **HOLD**. [콜드 부팅 근거](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-18의-콜드-부팅-clock)
 
 `renew-16`은 지연된 순정 CLOCK 요청의 수신과 적용에 동일한 만료 시간을 사용한다. .061 WinCE에서 FM에서 보낸 첫 MICOM CLOCK 입력 한 번으로 홈에 진입했다. 홈과 전체 지도 왕복 4회의 첫 표시 중앙값은 지도 2.351초와 홈 2.042초였고, 탐색 아이콘까지 표시한 홈의 중앙값은 3.397초였다. 최소 여유 RAM은 108.645MiB였다. 최신 APP의 순정 USB 승인, 전체 CRC와 APP MD5, MICOM 인계, APP 125개 적용, 개조 6개 삭제와 공식 119개 복원, 두 USB 없는 콜드 부팅을 확인했다. 설치 중 최소 여유는 DiskA 92.01MiB, DiskA3 62.74MiB다. 실기 설치 **HOLD**. [화면·계측·OEM 근거](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-16의-순정-oem-시험)

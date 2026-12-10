@@ -189,7 +189,7 @@ def patch_av(stock, compiler, exports):
         ('GetModuleHandleW', 'GetProcAddressW', 'FindWindowW', 'PostMessageW', 'GetTickCount',
          'CreateFileMappingW', 'MapViewOfFile', 'CloseHandle', 'CreateEventW', 'GetLastError',
          'WaitForSingleObject', 'InterlockedExchange', 'RegisterClassW', 'CreateWindowExW',
-         'DefWindowProcW'),
+         'DefWindowProcW', 'GetForegroundWindow', 'GetWindowThreadProcessId'),
         ('gd13my_home_av_hook.S', 'gd13my_home_av.c'),
         {'av_resume': 0x25f50, 'av_dispatch_end': 0x25f4c, 'av_clock_resume': 0x24f28,
          'av_usb_load_resume': 0x6aee4,

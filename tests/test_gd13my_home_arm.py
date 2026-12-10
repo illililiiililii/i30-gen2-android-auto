@@ -251,6 +251,22 @@ class HomeArmTests(unittest.TestCase):
         self.assertEqual(word(self.cpu,self.state+4),MAP)
         self.assertEqual(word(self.cpu,self.state+32),RENDER)
 
+    def test_clock_received_while_hidden_home_is_closing_waits_for_stock_map(self):
+        self.clock_record = b'I30C\x01\x01\xa5\x5a'
+        self.tick = 4500
+        self.msg(0x113,0,0,preprocess=True)
+        self.active()
+        self.foreground = RENDER
+        self.clock_request(self.tick)
+        self.tick += 300
+        self.msg(0x113,0,0,preprocess=True)
+        self.assertEqual(word(self.cpu,self.state),0)
+        self.foreground = MAP
+        self.map_bounds = self.region_available = True
+        self.tick += 300
+        self.msg(0x113,0,0,preprocess=True)
+        self.assertEqual(word(self.cpu,self.state),1)
+
     def test_full_map_receives_right_contact_as_before(self):
         self.assertEqual(self.msg(0x201,610,235),(0xc65000,MAP,610))
         self.assertEqual(self.msg(0x202,610,235),(0xc65000,MAP,610))
@@ -485,6 +501,8 @@ class AvBridgeArmTests(unittest.TestCase):
         self.clock_enabled = False
         self.testing_clock = False
         self.camera = self.projecting = False
+        self.stale_home = False
+        self.av_foreground = False
         self.clock_posts = []
         self.display_requests = []
         self.routes = {
@@ -495,6 +513,8 @@ class AvBridgeArmTests(unittest.TestCase):
             'MapViewOfFile':lambda:STACK,
             'CloseHandle':lambda:1,
             'FindWindowW':self.find_window,
+            'GetForegroundWindow':lambda:0x623,
+            'GetWindowThreadProcessId':self.window_process,
             'PostMessageW':self.post,
             'lSystemGetCurDevID':lambda:self.source,
             'lRadioGetBand':lambda:self.band,
@@ -552,7 +572,13 @@ class AvBridgeArmTests(unittest.TestCase):
             return 0x620 if self.clock_enabled else 0
         if name == 'I30.GD13MY.NavigationProjection.1':
             return 0x621 if self.projecting else 0
-        return 0 if self.testing_clock else PANEL
+        return 0 if self.testing_clock and not self.stale_home else PANEL
+
+    def window_process(self):
+        window = self.cpu.reg_read(UC_ARM_REG_R0)
+        pid = 2 if window == 0x610 or (window == 0x623 and self.av_foreground) else 1
+        self.cpu.mem_write(self.cpu.reg_read(UC_ARM_REG_R1),pack('<I',pid))
+        return 1
 
     def exchange(self):
         address = self.cpu.reg_read(UC_ARM_REG_R0)
@@ -649,6 +675,16 @@ class AvBridgeArmTests(unittest.TestCase):
         self.assertEqual(self.clock(),0x25f50)
         self.camera = False
         self.projecting = True
+        self.assertEqual(self.clock(),0x25f50)
+        self.assertEqual(self.clock_posts,[500])
+        self.assertEqual(self.display_requests,[2])
+
+    def test_clock_with_an_existing_home_window_requires_av_foreground_ownership(self):
+        self.sample(9450,[0,0,0,0,0,0])
+        self.clock_enabled = self.stale_home = True
+        self.assertEqual(self.clock(),0x25f50)
+        self.assertEqual(self.clock_posts,[])
+        self.av_foreground = True
         self.assertEqual(self.clock(),0x25f50)
         self.assertEqual(self.clock_posts,[500])
         self.assertEqual(self.display_requests,[2])
