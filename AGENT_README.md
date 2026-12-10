@@ -2,6 +2,8 @@
 
 ## 최신 통합 홈 PC 후보
 
+`build/native-home-renew-07b/app/GD13MY`는 `renew-05`를 보존한 홈 입력·부분 갱신 후보이다. WinCE에서 저장된 CLOCK 설정으로 FM·AM에서 홈을 열고, 홈에서 FM 94.5→101.1 탐색과 빈 프리셋 슬롯 표시를 확인했다. 홈↔지도 12회에서 첫 표시 중앙값은 지도 2.762초, 홈 2.271초였다. 홈 조작부 전체 표시의 중앙값은 3.852초다. 조작부 그리기 비용과 AV 소스 확대를 다음 후보에서 검증한다. 실기 설치 **HOLD**. [시험 조건과 계측](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-07b의-홈-부분-갱신과-전환)
+
 `build/native-home-renew-05/app/GD13MY`는 r5와 별도의 UI 및 성능 검증 후보이다. `renew-04`에서 WinCE 표시를 대조했고 `renew-05`에서 기타 행을 순정 체크박스 명령에 연결했다. 승인 네이비 바탕, 래스터 아이콘, FM·AM의 3×2 프리셋 배치, 기타 스크롤 마지막의 실제 CLOCK 행을 표시한다. WinCE에서 CLOCK 값 변경과 물리 입력을 모사한 홈 진입을 확인했고 후속 시험 이미지에서 재부팅 후 저장값 적용을 확인했다. r5보다 설치 할당량이 1,540,096바이트 줄었다. `renew-03`의 전체 버튼 DIB는 표시 결함, `renew-06`의 색 띠 방식은 전환 지연으로 시험 기록에 보존했다. `renew-05`는 지도 2.638초·홈 2.431초의 중앙값을 기록했다. 홈 응답과 전면 리뉴얼 검증이 남아 있다. 기존 r5는 OEM 설치·복원까지 검증한 후보로 유지한다. 실기 설치는 **HOLD**다. [리뉴얼 체크포인트와 계측 범위](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md)
 
 `build/native-home-settings-r5/app/GD13MY`는 통합 홈 v4를 보존한 별도 설정 개발 후보이다. 내비의 네 탭과 안내 하위 설정, 시스템정보 GPS·S/W, 순정 음향, Bluetooth 자산과 Android Auto 화면을 갱신했다. NAV GCF의 실제 탭·완료·시스템 버튼과 Android Auto의 픽셀·터치 좌표를 함께 변경했다. .061 WinCE에서 OEM 적용 125개, 공식 복원 119개·개조 파일 6개 제거, 양쪽 USB 없는 콜드 부팅, 설정 탭과 AA 오디오 저장·재열기를 확인했다. 실기 설치 **HOLD**. [설정 화면 변경과 검증](docs/testing/GD13MY_SETTINGS_RENEWAL.md)

@@ -142,19 +142,30 @@ static void toggle_startup(void)
     RegCloseKey(key);
 }
 
+static int radio_active(void)
+{
+    return (home_state.radio & 0x00ff0000U) != 0;
+}
+
 static const CeRect *button_bounds(unsigned button)
 {
     if ((home_state.radio_controls & HOME_AV_CAN_PLAY_PAUSE) && (button == 3 || button == 4))
         return &media_seek[button-3];
-    if (button == 5 && (home_state.radio_controls & HOME_AV_PRESET_MASK))
+    if (button == 5 && radio_active())
         return &radio_info;
     return &shortcuts[button];
+}
+
+static const CeRect *button_paint_bounds(unsigned button)
+{
+    return button == 0 ? &map_footer : button_bounds(button);
 }
 
 static int enabled(unsigned button)
 {
     if (button >= FIRST_PRESET_ACTION-1)
-        return !!(home_state.radio_controls & (1U << (HOME_AV_PRESET_SHIFT + button - FIRST_PRESET_ACTION + 1)));
+        return radio_active() &&
+               (home_state.radio_controls & (1U << (HOME_AV_PRESET_SHIFT + button - FIRST_PRESET_ACTION + 1)));
     if (button < 3 || button == QUICK_ACTION - 1 || button == STARTUP_ACTION - 1)
         return 1;
     if (button == PLAY_ACTION - 1)
@@ -423,7 +434,7 @@ static void paint_shortcut(CE_HANDLE dc, unsigned button, unsigned symbol, const
 
 static void paint_presets(CE_HANDLE dc, CeRect dirty)
 {
-    if (!(home_state.radio_controls & HOME_AV_PRESET_MASK))
+    if (!radio_active())
         return;
     for (unsigned i = 0; i < HOME_AV_PRESET_COUNT; ++i) {
         const unsigned button = FIRST_PRESET_ACTION-1+i;
@@ -456,8 +467,8 @@ static void paint(CE_HANDLE window)
     const CeRect full = {0,0,SCREEN_WIDTH,HOME_HEIGHT};
     const CeRect dirty = ps.dirty.right > ps.dirty.left && ps.dirty.bottom > ps.dirty.top ? ps.dirty : full;
     const CeRect divider = {MAP_WIDTH,PREVIEW_TOP,MAP_WIDTH+1,HOME_HEIGHT};
-    const CeRect media_fill = {425,90,775,344};
-    const int tuner = !!(home_state.radio_controls & HOME_AV_PRESET_MASK);
+    const CeRect media_fill = {425,90,778,344};
+    const int tuner = radio_active();
     const int media_only = home_state.pressed != 6 && encloses(media_fill,dirty);
     i30_ui_fill(dc,dirty,media_only ? 0x311e10 : I30_UI_BACKGROUND);
     if (overlaps(divider,dirty))
@@ -572,10 +583,18 @@ static int32_t panel_proc(CE_HANDLE window, uint32_t msg, uint32_t wparam, int32
             const unsigned changes = controls ^ home_state.radio_controls;
             const int layout_changed = home_source_context(home_state.radio, home_state.radio_controls) !=
                                        home_source_context(sample, controls) ||
-                                       (changes & (HOME_AV_CAN_SEEK | HOME_AV_CAN_OPEN |
-                                                   HOME_AV_CAN_PLAY_PAUSE | HOME_AV_PRESET_MASK));
+                                       (changes & (HOME_AV_CAN_SEEK | HOME_AV_CAN_OPEN | HOME_AV_CAN_PLAY_PAUSE));
+            const unsigned changed_presets = (difference >> 24) |
+                                             ((changes & HOME_AV_PRESET_MASK) >> HOME_AV_PRESET_SHIFT);
+            const unsigned status_changes = changes & (HOME_AV_MEDIA_READY | HOME_AV_MEDIA_WAITING |
+                                                        HOME_AV_PLAYING | HOME_AV_PAUSED | HOME_AV_STOPPED);
             if (home_state.pressed >= 4 && home_state.pressed != QUICK_ACTION &&
                 home_state.pressed != STARTUP_ACTION && layout_changed) {
+                home_state.pressed = 0;
+                home_state.gesture = OWNER_NONE;
+            } else if (home_state.pressed >= FIRST_PRESET_ACTION &&
+                       !(controls & (1U << (HOME_AV_PRESET_SHIFT +
+                                            (unsigned)home_state.pressed - FIRST_PRESET_ACTION)))) {
                 home_state.pressed = 0;
                 home_state.gesture = OWNER_NONE;
             }
@@ -588,14 +607,15 @@ static int32_t panel_proc(CE_HANDLE window, uint32_t msg, uint32_t wparam, int32
             if (layout_changed) {
                 InvalidateRect(window,&radio_rect,0);
             } else {
-                if ((difference & 0xffffU) || changes || title_changed)
-                    InvalidateRect(window,controls & HOME_AV_PRESET_MASK ? &tuner_status : &av_status,0);
+                const int tuner = radio_active();
+                if ((difference & 0xffffU) || (!tuner && (status_changes || title_changed)))
+                    InvalidateRect(window,tuner ? &tuner_status : &av_status,0);
                 if ((controls & HOME_AV_CAN_PLAY_PAUSE) && (changes & HOME_AV_PLAYING))
                     InvalidateRect(window,&shortcuts[PLAY_ACTION-1],0);
-                const unsigned changed_presets = difference >> 24;
-                for (unsigned i = 0; i < HOME_AV_PRESET_COUNT; ++i)
-                    if (changed_presets & (1U << i))
-                        InvalidateRect(window,&shortcuts[FIRST_PRESET_ACTION-1+i],0);
+                if (tuner)
+                    for (unsigned i = 0; i < HOME_AV_PRESET_COUNT; ++i)
+                        if (changed_presets & (1U << i))
+                            InvalidateRect(window,&shortcuts[FIRST_PRESET_ACTION-1+i],0);
             }
         }
         return 0;
@@ -1190,7 +1210,7 @@ int i30_home_message(CE_HANDLE window, uint32_t msg, uint32_t position, uint32_t
     HomeState *state = &home_state;
     if (msg == WM_CANCELMODE || msg == WM_CAPTURECHANGED) {
         if (state->pressed)
-            InvalidateRect(state->panel, button_bounds((unsigned)state->pressed - 1), 0);
+            InvalidateRect(state->panel, button_paint_bounds((unsigned)state->pressed - 1), 0);
         state->gesture = OWNER_NONE;
         state->pressed = 0;
         return 0;
@@ -1224,17 +1244,18 @@ int i30_home_message(CE_HANDLE window, uint32_t msg, uint32_t position, uint32_t
         state->down_x = x;
         state->down_y = y;
         if (state->pressed)
-            InvalidateRect(state->panel, button_bounds((unsigned)state->pressed - 1), 0);
+            InvalidateRect(state->panel, button_paint_bounds((unsigned)state->pressed - 1), 0);
     } else if (state->gesture == OWNER_PANEL) {
         const int action = state->pressed;
         const int dx = x - state->down_x, dy = y - state->down_y;
         const int tap = dx >= -MAP_TAP_SLOP && dx <= MAP_TAP_SLOP &&
                         dy >= -MAP_TAP_SLOP && dy <= MAP_TAP_SLOP;
         const int within = action && (action != 1 || tap) && hit_shortcut(x,y) == action;
+        const int closes_panel = msg == WM_UP && within && (action <= 3 || action == QUICK_ACTION);
         if (msg == WM_UP || !within) {
             state->pressed = 0;
-            if (action)
-                InvalidateRect(state->panel, button_bounds((unsigned)action - 1), 0);
+            if (action && !closes_panel)
+                InvalidateRect(state->panel, button_paint_bounds((unsigned)action - 1), 0);
         }
         if (msg == WM_UP) {
             state->gesture = OWNER_NONE;

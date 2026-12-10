@@ -61,6 +61,7 @@ class HomeArmTests(unittest.TestCase):
         self.created_fonts = []
         self.released_objects = []
         self.destroyed_windows = []
+        self.invalidations = []
         self.cpu.hook_add(UC_HOOK_CODE,self.at_code)
 
     def at_code(self,cpu,pc,size,arg):
@@ -100,6 +101,11 @@ class HomeArmTests(unittest.TestCase):
         elif api == 'CreateFontIndirectW':
             result = 0x640 + len(self.created_fonts)
             self.created_fonts.append(result)
+        elif api == 'InvalidateRect':
+            rect = cpu.reg_read(UC_ARM_REG_R1)
+            self.invalidations.append((cpu.reg_read(UC_ARM_REG_R0),
+                                       unpack_from('<4i',cpu.mem_read(rect,16)) if rect else None))
+            result = 1
         elif api in ('DeleteObject', 'DestroyWindow'):
             target = self.released_objects if api == 'DeleteObject' else self.destroyed_windows
             target.append(cpu.reg_read(UC_ARM_REG_R0))
@@ -107,7 +113,7 @@ class HomeArmTests(unittest.TestCase):
         else:
             result = {'GetForegroundWindow':self.foreground,'GetLastError':183,
                       'CloseHandle':1,'FindWindowW':0,'GetParent':0,'GetWindowThreadProcessId':0,
-                      'GetClientRect':0,'InvalidateRect':1,'DestroyWindow':1,'OutputDebugStringW':0,
+                      'GetClientRect':0,'OutputDebugStringW':0,
                       'GetModuleHandleW':0x600,'RegisterClassW':1,'ClientToScreen':1,'CreateRectRgn':0,
                       'GetTickCount':self.tick}.get(api)
         if result is None:
@@ -175,9 +181,23 @@ class HomeArmTests(unittest.TestCase):
     def test_preview_tap_closes_home_before_stock_map_receives_input(self):
         self.active()
         self.assertEqual(self.msg(0x201,180,225)[0],0xabdf4)
+        self.assertEqual(self.invalidations,[(PANEL,(0,394,400,480))])
         self.assertEqual(self.msg(0x202,180,225)[0],0xabdf4)
+        self.assertEqual(self.invalidations,[(PANEL,(0,394,400,480)),(MAP,None)])
         self.assertEqual(word(self.cpu,self.state),0)
         self.assertEqual(self.msg(0x201,180,225)[0],0xc65000)
+
+    def test_empty_preset_does_not_open_radio_or_take_touch(self):
+        self.active()
+        self.cpu.mem_write(self.state+24,pack('<I',0x810000 | 9450))
+        self.cpu.mem_write(self.state+52,pack('<I',2))  # HOME_AV_CAN_OPEN
+        self.assertEqual(self.msg(0x201,443,246,window=PANEL)[0],0xabdf4)
+        self.assertEqual(word(self.cpu,self.state+28),0)
+        self.assertEqual(self.msg(0x202,443,246,window=PANEL)[0],0xabdf4)
+        self.assertEqual(self.invalidations,[])
+        self.msg(0x201,500,200,window=PANEL)
+        self.assertEqual(word(self.cpu,self.state+28),6)
+        self.assertEqual(self.invalidations,[(PANEL,(414,78,788,231))])
 
     def test_preview_pan_does_not_open_the_map(self):
         self.active()
