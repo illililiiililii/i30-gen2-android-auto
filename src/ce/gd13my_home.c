@@ -902,11 +902,12 @@ static int32_t clock_listener_proc(CE_HANDLE window, uint32_t msg, uint32_t wpar
     HomeState *state = &home_state;
     if (msg == I30_HOME_CLOCK_REQUEST && state->clock_listener == window) {
         if (state->clock_home && !state->active && !state->clock_requested &&
-            GetTickCount() - wparam <= 1000 && i30_stock_display_safe() &&
+            GetTickCount() - wparam <= I30_HOME_CLOCK_REQUEST_MS && i30_stock_display_safe() &&
             !FindWindowW(projection_class,0)) {
             state->clock_requested = 1;
             state->clock_map_requested = 0;
             state->clock_request_tick = wparam;
+            OutputDebugStringW(L"I30_HOME CLOCK request accepted\r\n");
         }
         return 0;
     }
@@ -1184,7 +1185,7 @@ static void poll_clock(CE_HANDLE input, uint32_t tick)
         update_clock_listener();
     if (!state->clock_requested)
         return;
-    if (tick - state->clock_request_tick > 8000 || stock_camera_active() ||
+    if (tick - state->clock_request_tick > I30_HOME_CLOCK_REQUEST_MS || stock_camera_active() ||
         FindWindowW(projection_class,0)) {
         state->clock_requested = 0;
         return;

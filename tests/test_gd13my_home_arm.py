@@ -66,6 +66,7 @@ class HomeArmTests(unittest.TestCase):
         self.av_mapping_attempts = 0
         self.av_requests = []
         self.panel_proc = None
+        self.clock_proc = None
         self.cpu.hook_add(UC_HOOK_CODE,self.at_code)
 
     def at_code(self,cpu,pc,size,arg):
@@ -104,6 +105,8 @@ class HomeArmTests(unittest.TestCase):
             name = cpu.mem_read(word(cpu,cls+36),64).decode('utf-16le').split('\0',1)[0]
             if name == 'I30.GD13MY.Home.1':
                 self.panel_proc = word(cpu,cls+4)
+            elif name == 'I30.GD13MY.Home.Clock.1':
+                self.clock_proc = word(cpu,cls+4)
             result = 1
         elif api == 'GetClientRect' and self.map_bounds:
             cpu.mem_write(cpu.reg_read(UC_ARM_REG_R1),pack('<4I',0,0,800,480))
@@ -134,6 +137,7 @@ class HomeArmTests(unittest.TestCase):
                       'CloseHandle':1,'FindWindowW':0,'GetParent':0,'GetWindowThreadProcessId':0,
                       'GetClientRect':0,'OutputDebugStringW':0,
                       'GetModuleHandleW':0x600,'ClientToScreen':1,'CreateRectRgn':0,
+                      'RegOpenKeyExW':2,'SetWindowPos':1,
                       'GetTickCount':self.tick}.get(api)
         if result is None:
             raise AssertionError(api)
@@ -182,6 +186,30 @@ class HomeArmTests(unittest.TestCase):
                 self.clock_windows = 0
                 self.msg(0x200,100,100,preprocess=True)
                 self.assertEqual(self.clock_windows,expected)
+
+    def test_delayed_clock_request_uses_the_same_expiry_and_preserves_camera_priority(self):
+        self.clock_record = b'I30C\x01\x01\xa5\x5a'
+        for age, camera, expected_fonts in ((2400,False,3),(8100,False,0),(2400,True,0)):
+            with self.subTest(age=age,camera=camera):
+                self.cpu.mem_write(self.state,bytes(192))
+                self.tick = 13000
+                self.camera = self.map_bounds = False
+                self.created_fonts.clear()
+                self.msg(0x113,0,0,preprocess=True)
+                self.assertIsNotNone(self.clock_proc)
+                self.cpu.reg_write(UC_ARM_REG_CPSR,0x10)
+                self.cpu.reg_write(UC_ARM_REG_SP,STACK+0x1000)
+                self.cpu.reg_write(UC_ARM_REG_LR,STOP)
+                for reg,value in ((UC_ARM_REG_R0,0x610),(UC_ARM_REG_R1,0x8053),
+                                  (UC_ARM_REG_R2,self.tick-age),(UC_ARM_REG_R3,0)):
+                    self.cpu.reg_write(reg,value)
+                self.camera = camera
+                self.cpu.emu_start(self.clock_proc,STOP,count=2000)
+                self.camera = False
+                self.map_bounds = True
+                self.tick += 300
+                self.msg(0x113,0,0,preprocess=True)
+                self.assertEqual(len(self.created_fonts),expected_fonts)
 
     def test_full_map_receives_right_contact_as_before(self):
         self.assertEqual(self.msg(0x201,610,235),(0xc65000,MAP,610))
