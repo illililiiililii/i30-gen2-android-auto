@@ -43,6 +43,18 @@ class Gd13myWindowInputTests(unittest.TestCase):
         display.scanout_matches.assert_not_called()
         self.assertEqual(navigation_consent_point(display, registration + b'\n' + prompt),(400,390))
 
+    def test_split_navigation_registration_still_requires_prompt_and_enabled_pixels(self):
+        display = Mock()
+        prompt = b'Showing NAVI AGREE BUTTON'
+        registered = b'Complete Register process -- PATH_Navi in CStateRun'
+        self.assertIsNone(navigation_consent_point(display, prompt))
+        self.assertIsNone(navigation_consent_point(display, registered))
+        display.scanout_matches.assert_not_called()
+        display.scanout_matches.return_value = False
+        self.assertIsNone(navigation_consent_point(display, prompt + b'\n' + registered))
+        display.scanout_matches.return_value = True
+        self.assertEqual(navigation_consent_point(display,prompt + b'\n' + registered),(400,390))
+
     def test_automated_consent_matches_both_enabled_warning_themes(self):
         enabled = {(367, 420): b'\0\0\0', (395, 430): b'\0\0\0',
                    (431, 440): b'\0\0\0', (400, 409): b'\xce\xd7\xde'}

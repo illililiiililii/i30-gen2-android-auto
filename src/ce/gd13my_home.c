@@ -66,6 +66,7 @@ typedef struct {
     uint32_t clock_update_tick, clock_request_tick;
     unsigned clock_checked, clock_home, clock_requested, clock_map_requested, clock_page_open;
     int clock_pressed, clock_save_failed;
+    uint32_t av_connect_tick;
 } HomeState;
 _Static_assert(sizeof(HomeState) <= 192, "Home state exceeds the PE reservation");
 extern HomeState home_state;
@@ -254,13 +255,17 @@ static void paint_av(CE_HANDLE dc)
         unsigned source = (home_state.radio_controls & HOME_AV_SOURCE_MASK) >> 8;
         if (source && source < sizeof(source_names)/sizeof(*source_names)) {
             const unsigned controls = home_state.radio_controls;
+            const int dmb = (controls & HOME_AV_SOURCE_MASK) == HOME_AV_DMB;
             CE_WCHAR title[HOME_AV_TITLE_CAPACITY];
             read_media_title(title);
             const CE_WCHAR *status = controls & HOME_AV_PLAYING ? L"재생 중" :
                                      controls & HOME_AV_PAUSED ? L"일시 정지" :
                                      controls & HOME_AV_STOPPED ? L"정지" :
-                                     controls & HOME_AV_MEDIA_READY ? L"연결됨" :
-                                     controls & HOME_AV_MEDIA_WAITING ? L"연결 대기" : 0;
+                                     controls & HOME_AV_MEDIA_LOADING ? L"읽는 중" :
+                                     controls & HOME_AV_MEDIA_EMPTY ? L"재생 가능한 파일 없음" :
+                                     controls & HOME_AV_MEDIA_ERROR ? L"장치를 읽을 수 없음" :
+                                     controls & HOME_AV_MEDIA_READY ? (dmb ? L"수신 신호 있음" : L"연결됨") :
+                                     controls & HOME_AV_MEDIA_WAITING ? (dmb ? L"수신 대기" : L"연결 대기") : 0;
             if (title[0] || status) {
                 i30_ui_text(dc,home_state.body,source_names[source],(CeRect){432,105,758,146},I30_UI_MUTED,0);
                 i30_ui_text(dc,home_state.heading,title[0] ? title : status,
@@ -573,8 +578,7 @@ static int32_t panel_proc(CE_HANDLE window, uint32_t msg, uint32_t wparam, int32
     if (msg == I30_HOME_RADIO_CHANGED && home_state.panel == window) {
         const unsigned sample = valid_radio(wparam);
         const unsigned controls = (unsigned)lparam & (HOME_AV_CAN_SEEK | HOME_AV_CAN_OPEN |
-                                  HOME_AV_MEDIA_READY | HOME_AV_MEDIA_WAITING |
-                                  HOME_AV_CAN_PLAY_PAUSE | HOME_AV_PLAYING | HOME_AV_PAUSED | HOME_AV_STOPPED |
+                                  HOME_AV_CAN_PLAY_PAUSE | HOME_AV_STATUS_MASK |
                                   HOME_AV_SOURCE_MASK | HOME_AV_PRESET_MASK);
         const int32_t version = home_state.radio_state ? home_state.radio_state->title_version : 0;
         if (home_state.radio != sample || home_state.radio_controls != controls ||
@@ -586,8 +590,7 @@ static int32_t panel_proc(CE_HANDLE window, uint32_t msg, uint32_t wparam, int32
                                        (changes & (HOME_AV_CAN_SEEK | HOME_AV_CAN_OPEN | HOME_AV_CAN_PLAY_PAUSE));
             const unsigned changed_presets = (difference >> 24) |
                                              ((changes & HOME_AV_PRESET_MASK) >> HOME_AV_PRESET_SHIFT);
-            const unsigned status_changes = changes & (HOME_AV_MEDIA_READY | HOME_AV_MEDIA_WAITING |
-                                                        HOME_AV_PLAYING | HOME_AV_PAUSED | HOME_AV_STOPPED);
+            const unsigned status_changes = changes & HOME_AV_STATUS_MASK;
             if (home_state.pressed >= 4 && home_state.pressed != QUICK_ACTION &&
                 home_state.pressed != STARTUP_ACTION && layout_changed) {
                 home_state.pressed = 0;
@@ -674,6 +677,7 @@ static CE_HANDLE map_owner(CE_HANDLE input)
 
 static void connect_radio(HomeState *state)
 {
+    state->av_connect_tick = GetTickCount();
     CE_HANDLE mapping = CreateFileMappingW((CE_HANDLE)-1, 0, 4, 0, sizeof(HomeRadioState),
                                            I30_HOME_RADIO_MAPPING);
     if (!mapping)
@@ -1350,6 +1354,8 @@ int i30_home_preprocess(uint32_t *message)
             return panel_target || home_touch;
         }
     }
+    if (!state->radio_state && tick - state->av_connect_tick >= 500)
+        connect_radio(state);
     if (touch || msg == WM_CANCELMODE || msg == WM_CAPTURECHANGED) {
         const int result = i30_home_message(window, msg, message[3], shot);
         return panel_target || result;

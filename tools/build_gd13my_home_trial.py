@@ -180,6 +180,10 @@ def patch_av(stock, compiler, exports):
     pe = pefile.PE(data=stock)
     if unpack_from('<I', pe.get_data(0x14f98, 4))[0] != 0x9f6bc:
         raise ValueError('Unexpected stock power-state call in the CLOCK branch')
+    if unpack_from('<3I', pe.get_data(0x5aed4, 12)) != (0xe59f30a4, 0xe1a0e00f, 0xe593f000):
+        raise ValueError('Unexpected stock USB load-status call')
+    if unpack_from('<I', pe.get_data(0x5af80, 4))[0] != 0x9f780:
+        raise ValueError('Unexpected stock USB load-status import')
     return append_code(
         stock, compiler, exports,
         ('GetModuleHandleW', 'GetProcAddressW', 'FindWindowW', 'PostMessageW', 'GetTickCount',
@@ -188,9 +192,11 @@ def patch_av(stock, compiler, exports):
          'DefWindowProcW'),
         ('gd13my_home_av_hook.S', 'gd13my_home_av.c'),
         {'av_resume': 0x25f50, 'av_dispatch_end': 0x25f4c, 'av_clock_resume': 0x24f28,
+         'av_usb_load_resume': 0x6aee4,
          'stock_clock_power_iat': 0x9f6bc}, 'av_bridge',
-        ((0x25f4c, 0xe1a00008, '_start'), (0x24f24, 0xe59f3070, 'av_clock_short')),
-        (b'.i30av', b'.i30ai'),
+        ((0x25f4c, 0xe1a00008, '_start'), (0x24f24, 0xe59f3070, 'av_clock_short'),
+         (0x6aee0, 0xe594305c, 'av_usb_load_status')),
+        (b'.i30av', b'.i30ai'), state_bytes=132,
     )
 
 

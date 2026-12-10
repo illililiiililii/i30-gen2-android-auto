@@ -31,8 +31,10 @@ typedef struct {
     void (*preset_read)(unsigned);
     int32_t published_title;
     uint32_t clock_tick;
+    uint32_t usb_load_sample;
+    ReadScalar dmb_signal;
 } AvBridge;
-_Static_assert(sizeof(AvBridge) <= 128, "AV state exceeds the PE reservation");
+_Static_assert(sizeof(AvBridge) <= 132, "AV state exceeds the PE reservation");
 extern AvBridge av_bridge;
 
 CE_HANDLE GetModuleHandleW(const CE_WCHAR *);
@@ -40,6 +42,26 @@ void (*GetProcAddressW(CE_HANDLE, const CE_WCHAR *))(void);
 CE_HANDLE FindWindowW(const CE_WCHAR *, const CE_WCHAR *);
 uint32_t GetTickCount(void);
 void i30_home_publish_radio(void);
+
+void i30_home_usb_load(unsigned status)
+{
+    /* Cache the result already obtained by the stock USB status screen.
+     * Calling lUSBGetLoadStatus here again can open the storage driver. */
+    av_bridge.usb_load_sample = status <= 15 ? (GetTickCount() << 4) | status : 0;
+}
+
+static unsigned usb_load_flags(uint32_t sample)
+{
+    if (!sample || ((GetTickCount() - (sample >> 4)) & 0x0fffffffU) > 2000)
+        return 0;
+    switch (sample & 15U) {
+    case 0: return HOME_AV_MEDIA_WAITING;
+    case 2: return HOME_AV_MEDIA_EMPTY;
+    case 3: return HOME_AV_MEDIA_LOADING;
+    case 4: case 5: case 6: case 7: case 15: return HOME_AV_MEDIA_ERROR;
+    default: return 0;
+    }
+}
 
 int i30_home_clock_key(const uint8_t *packet)
 {
@@ -194,6 +216,9 @@ void i30_home_publish_radio(void)
         CE_HANDLE aux = GetModuleHandleW(L"LibAUX.dll");
         if (aux)
             bridge->aux_connection = (ReadScalar)GetProcAddressW(aux, L"lAuxGetFlagConnect");
+        CE_HANDLE dmb = GetModuleHandleW(L"LibDMB.dll");
+        if (dmb)
+            bridge->dmb_signal = (ReadScalar)GetProcAddressW(dmb, L"lTDMBGetSignalStatus");
         CE_HANDLE usb = GetModuleHandleW(L"LibUSB.dll");
         if (usb) {
             bridge->usb_playback = (ReadScalar)GetProcAddressW(usb, L"lUSBmmGetPlayStatus");
@@ -206,6 +231,9 @@ void i30_home_publish_radio(void)
             return;
     }
     const unsigned source = bridge->source();
+    const unsigned source_flags = media_source(source);
+    if (source_flags != HOME_AV_USB)
+        bridge->usb_load_sample = 0;
     unsigned sample = 0;
     unsigned available_presets = 0;
     if (source == 1 || source == 0x71 || source == 0x81 || source == 0x82) {
@@ -225,7 +253,7 @@ void i30_home_publish_radio(void)
     }
     CE_HANDLE panel = FindWindowW(I30_HOME_PANEL_CLASS, 0);
     if (panel && snapshot->window == (uint32_t)(uintptr_t)panel) {
-        unsigned controls = media_source(source);
+        unsigned controls = source_flags;
         void (*previous)(void) = sample ? bridge->previous : 0;
         void (*next)(void) = sample ? bridge->next : 0;
         const CE_WCHAR *title = 0;
@@ -243,6 +271,8 @@ void i30_home_publish_radio(void)
                 file.title = 0;
                 if (bridge->usb_file && bridge->usb_file(&file) == 0)
                     title = file.title;
+            } else {
+                controls |= usb_load_flags(bridge->usb_load_sample);
             }
         } else if (controls == HOME_AV_IPOD && bridge->ipod_connection) {
             if (bridge->ipod_connection() >= 2) {
@@ -266,6 +296,11 @@ void i30_home_publish_radio(void)
             const unsigned connected = bridge->aux_connection();
             if (connected <= 1)
                 controls |= connected ? HOME_AV_MEDIA_READY : HOME_AV_MEDIA_WAITING;
+        } else if (controls == HOME_AV_DMB && bridge->dmb_signal) {
+            /* The .061 AV indicators map 0 and 3 to no bars, 1 and 2 to signal bars. */
+            const unsigned signal = bridge->dmb_signal();
+            if (signal <= 3)
+                controls |= signal == 1 || signal == 2 ? HOME_AV_MEDIA_READY : HOME_AV_MEDIA_WAITING;
         }
         if (bridge->drive && bridge->drive() == 0) {
             if ((sample || controls) && bridge->listener) {

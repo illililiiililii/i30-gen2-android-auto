@@ -14,7 +14,7 @@ import pefile
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_CODE
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR, UC_ARM_REG_FP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0,
-    UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7, UC_ARM_REG_SB, UC_ARM_REG_R8,
+    UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7, UC_ARM_REG_SB, UC_ARM_REG_R8,
     UC_ARM_REG_SP,
 )
 
@@ -62,6 +62,10 @@ class HomeArmTests(unittest.TestCase):
         self.released_objects = []
         self.destroyed_windows = []
         self.invalidations = []
+        self.av_mapping_available = False
+        self.av_mapping_attempts = 0
+        self.av_requests = []
+        self.panel_proc = None
         self.cpu.hook_add(UC_HOOK_CODE,self.at_code)
 
     def at_code(self,cpu,pc,size,arg):
@@ -95,12 +99,27 @@ class HomeArmTests(unittest.TestCase):
         elif api == 'CreateWindowExW':
             self.clock_windows += 1
             result = 0x610
+        elif api == 'RegisterClassW':
+            cls = cpu.reg_read(UC_ARM_REG_R0)
+            name = cpu.mem_read(word(cpu,cls+36),64).decode('utf-16le').split('\0',1)[0]
+            if name == 'I30.GD13MY.Home.1':
+                self.panel_proc = word(cpu,cls+4)
+            result = 1
         elif api == 'GetClientRect' and self.map_bounds:
             cpu.mem_write(cpu.reg_read(UC_ARM_REG_R1),pack('<4I',0,0,800,480))
             result = 1
         elif api == 'CreateFontIndirectW':
             result = 0x640 + len(self.created_fonts)
             self.created_fonts.append(result)
+        elif api == 'CreateFileMappingW':
+            self.av_mapping_attempts += 1
+            result = 0x660 if self.av_mapping_available else 0
+        elif api == 'MapViewOfFile':
+            result = STACK + 0x300
+        elif api == 'PostMessageW':
+            self.av_requests.append(tuple(cpu.reg_read(reg) for reg in
+                                    (UC_ARM_REG_R0,UC_ARM_REG_R1,UC_ARM_REG_R2)))
+            result = 1
         elif api == 'InvalidateRect':
             rect = cpu.reg_read(UC_ARM_REG_R1)
             self.invalidations.append((cpu.reg_read(UC_ARM_REG_R0),
@@ -114,7 +133,7 @@ class HomeArmTests(unittest.TestCase):
             result = {'GetForegroundWindow':self.foreground,'GetLastError':183,
                       'CloseHandle':1,'FindWindowW':0,'GetParent':0,'GetWindowThreadProcessId':0,
                       'GetClientRect':0,'OutputDebugStringW':0,
-                      'GetModuleHandleW':0x600,'RegisterClassW':1,'ClientToScreen':1,'CreateRectRgn':0,
+                      'GetModuleHandleW':0x600,'ClientToScreen':1,'CreateRectRgn':0,
                       'GetTickCount':self.tick}.get(api)
         if result is None:
             raise AssertionError(api)
@@ -138,6 +157,21 @@ class HomeArmTests(unittest.TestCase):
     def active(self):
         self.cpu.mem_write(self.state,pack('<10I',1,MAP,PANEL,0,0,0,0,0,MAP,0))
 
+    def av_update(self, sample, controls):
+        if self.panel_proc is None:
+            self.map_bounds = True
+            self.msg(0x201,54,86)
+            self.msg(0x202,54,86)
+            self.assertIsNotNone(self.panel_proc)
+            self.active()
+        self.cpu.reg_write(UC_ARM_REG_CPSR,0x10)
+        self.cpu.reg_write(UC_ARM_REG_SP,STACK+0x1000)
+        self.cpu.reg_write(UC_ARM_REG_LR,STOP)
+        for reg,value in ((UC_ARM_REG_R0,PANEL),(UC_ARM_REG_R1,0x8051),
+                          (UC_ARM_REG_R2,sample),(UC_ARM_REG_R3,controls)):
+            self.cpu.reg_write(reg,value)
+        self.cpu.emu_start(self.panel_proc,STOP,count=2000)
+
     def test_clock_opt_in_requires_the_complete_persisted_record(self):
         valid = b'I30C\x01\x01\xa5\x5a'
         self.tick = 4500
@@ -152,6 +186,21 @@ class HomeArmTests(unittest.TestCase):
     def test_full_map_receives_right_contact_as_before(self):
         self.assertEqual(self.msg(0x201,610,235),(0xc65000,MAP,610))
         self.assertEqual(self.msg(0x202,610,235),(0xc65000,MAP,610))
+
+    def test_open_home_waits_for_late_stock_av_without_reopening(self):
+        self.active()
+        for self.tick in (200, 499, 500, 700, 999):
+            self.msg(0x113,0,0)
+        self.assertEqual(self.av_mapping_attempts,1)
+
+        self.av_mapping_available = True
+        self.cpu.mem_write(STACK+0x314,pack('<I',0x661))
+        for self.tick in (1000, 1500, 1900):
+            self.msg(0x113,0,0)
+        self.assertEqual(self.av_mapping_attempts,2)
+        self.assertEqual(self.av_requests,[(0x661,0x8052,PANEL)])
+        self.assertEqual(word(self.cpu,self.state),1)
+        self.assertEqual(self.clock_windows,0)
 
     def test_region_allocation_failure_releases_home_and_keeps_full_map_input(self):
         self.map_bounds = True
@@ -198,6 +247,26 @@ class HomeArmTests(unittest.TestCase):
         self.msg(0x201,500,200,window=PANEL)
         self.assertEqual(word(self.cpu,self.state+28),6)
         self.assertEqual(self.invalidations,[(PANEL,(414,78,788,231))])
+
+    def test_switching_presets_refreshes_only_frequency_and_changed_slots(self):
+        controls = 2 | (3 << 11)
+        self.av_update(0x810000 | 9450 | (1 << 24),controls)
+        self.invalidations.clear()
+        self.av_update(0x810000 | 9950 | (1 << 25),controls)
+        self.assertEqual(self.invalidations,[
+            (PANEL,(428,98,778,231)),(PANEL,(432,234,482,278)),(PANEL,(489,234,539,278)),
+        ])
+
+    def test_disappearing_preset_cancels_press_and_refreshes_that_slot(self):
+        sample = 0x810000 | 9450
+        self.av_update(sample,2 | (1 << 11))
+        self.msg(0x201,443,246,window=PANEL)
+        self.assertEqual(word(self.cpu,self.state+28),10)
+        self.invalidations.clear()
+        self.av_update(sample,2)
+        self.assertEqual(word(self.cpu,self.state+28),0)
+        self.assertEqual(self.invalidations,[(PANEL,(432,234,482,278))])
+
 
     def test_preview_pan_does_not_open_the_map(self):
         self.active()
@@ -340,6 +409,7 @@ class AvBridgeArmTests(unittest.TestCase):
         self.ipod_toggle = 0
         self.ipod_seek = []
         self.usb_status = 0
+        self.dmb_signal = 0
         self.usb_toggle = 0
         self.usb_title = False
         self.usb_seek = []
@@ -381,6 +451,7 @@ class AvBridgeArmTests(unittest.TestCase):
             'lUSBmmPrev':lambda:self.skip_usb(-1),
             'lUSBmmNext':lambda:self.skip_usb(1),
             'lAuxGetFlagConnect':lambda:0,
+            'lTDMBGetSignalStatus':lambda:self.dmb_signal,
             'InterlockedExchange':self.exchange,
             'CreateEventW':lambda:0x50,
             'GetLastError':lambda:183,
@@ -582,6 +653,14 @@ class AvBridgeArmTests(unittest.TestCase):
         self.assertEqual(self.ipod_seek,[1])
         self.assertEqual(self.seek,[])
 
+    def test_dmb_reports_known_signal_without_enabling_media_transport(self):
+        self.source = 0xb8
+        for signal,flags in ((0,8),(1,4),(2,4),(3,8),(4,0)):
+            with self.subTest(signal=signal):
+                self.dmb_signal = signal
+                self.sample(0,[0]*6)
+                self.assertEqual(word(self.cpu,STACK+4),0x102 | flags)
+
     def test_connected_ipod_publishes_bounded_title_and_uses_its_play_pause(self):
         self.source = 0xa5
         self.ipod_connection = 2
@@ -615,6 +694,31 @@ class AvBridgeArmTests(unittest.TestCase):
         self.command(PANEL,500,4)
         self.wake_listener(PANEL)
         self.assertEqual(self.usb_toggle,1)
+
+    def test_usb_status_uses_recent_stock_observations_and_preserves_comparison(self):
+        self.source = 0xa1
+        self.sample(0,[0]*6)
+        self.cpu.mem_write(STACK+0x65c,pack('<I',15))
+        self.cpu.reg_write(UC_ARM_REG_R4,STACK+0x600)
+        for status,flags in ((0,8),(2,1 << 17),(3,1 << 18),(15,1 << 19),(1,0),(16,0)):
+            with self.subTest(status=status):
+                self.cpu.reg_write(UC_ARM_REG_CPSR,0x10)
+                self.cpu.reg_write(UC_ARM_REG_SP,STACK+0x1000)
+                self.cpu.reg_write(UC_ARM_REG_R0,status)
+                self.cpu.emu_start(0x6aee0,0x6aee8,count=2000)
+                self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R0),status)
+                self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R3),15)
+                self.assertEqual(bool(self.cpu.reg_read(UC_ARM_REG_CPSR) & (1 << 30)),status==15)
+                self.sample(0,[0]*6)
+                self.assertEqual(word(self.cpu,STACK+4),0x202 | flags)
+        self.cpu.reg_write(UC_ARM_REG_CPSR,0x10)
+        self.cpu.reg_write(UC_ARM_REG_SP,STACK+0x1000)
+        self.cpu.reg_write(UC_ARM_REG_R4,STACK+0x600)
+        self.cpu.reg_write(UC_ARM_REG_R0,3)
+        self.cpu.emu_start(0x6aee0,0x6aee8,count=2000)
+        self.tick += 2001
+        self.sample(0,[0]*6)
+        self.assertEqual(word(self.cpu,STACK+4),0x202)
 
     def test_usb_uses_stock_current_file_and_skip_arguments_then_clears_on_detach(self):
         self.source = 0xa1

@@ -2,6 +2,7 @@
 
 from argparse import ArgumentParser
 from hashlib import sha256
+from os import fsync
 from pathlib import Path
 from struct import iter_unpack, pack, pack_into, unpack_from
 
@@ -403,6 +404,7 @@ def main():
     parser.add_argument('--compiler', type=Path)
     parser.add_argument('--rom-exports', type=Path)
     parser.add_argument('--radio-grid', action='store_true')
+    parser.add_argument('--rebuild-av-bridge', action='store_true')
     parser.add_argument('--native-clock-row', action='store_true')
     parser.add_argument('--map-controls', action='store_true')
     args = parser.parse_args()
@@ -410,6 +412,8 @@ def main():
         parser.error('--home-source requires --compiler and --rom-exports')
     if args.native_clock_row and not args.home_source:
         parser.error('--native-clock-row requires --home-source')
+    if args.rebuild_av_bridge and not (args.home_source and args.radio_grid):
+        parser.error('--rebuild-av-bridge requires --home-source and --radio-grid')
     out = validate_output_scope(args.output)
     package = tuple((args.baseline/name).read_bytes() for name in ARCHIVE_NAMES)
     if tuple(sha256(data).hexdigest() for data in package) != SEALED:
@@ -418,14 +422,18 @@ def main():
     updated = {NAV: navigation_settings(members[NAV]), AV: av_settings(members[AV]),
                PHONE: connectivity_settings(members[PHONE])}
     if args.home_source:
-        from build_gd13my_home_trial import patch_navigation
+        from build_gd13my_home_trial import AV_EXE, patch_av, patch_navigation
         from inspect_ce_pe import rom_exports
         sources = tuple((args.home_source/name).read_bytes() for name in ARCHIVE_NAMES)
         if tuple(sha256(data).hexdigest() for data in sources) != HOME_SOURCE_SHA:
             raise ValueError('Expected the sealed .061 navigation code source')
-        original = dict(app_files(*sources))[NAVI_EXE]
-        updated[NAVI_EXE] = patch_navigation(original, args.compiler, rom_exports(args.rom_exports),
+        original = dict(app_files(*sources))
+        exports = rom_exports(args.rom_exports)
+        updated[NAVI_EXE] = patch_navigation(original[NAVI_EXE], args.compiler, exports,
                                              native_clock=args.native_clock_row)
+        if args.rebuild_av_bridge:
+            from reflow_gd13my_av_layout import reflow_radio
+            updated[AV_EXE] = reflow_radio(patch_av(original[AV_EXE], args.compiler, exports))
     if args.map_controls:
         from build_gd13my_home_trial import center_map_clock
         updated[NAVI_EXE] = center_map_clock(updated.get(NAVI_EXE,members[NAVI_EXE]))
@@ -436,7 +444,7 @@ def main():
     if args.radio_grid:
         from build_gd13my_home_trial import AV_EXE
         from reflow_gd13my_av_layout import reflow_radio_grid
-        updated[AV_EXE] = reflow_radio_grid(members[AV_EXE])
+        updated[AV_EXE] = reflow_radio_grid(updated.get(AV_EXE,members[AV_EXE]))
     if args.aa_settings:
         from build_gd13my_aa_lab import read_ce_app
         updated['/Application/NAVI/i30aa.exe'] = read_ce_app(args.aa_settings, dll=False)
@@ -445,7 +453,13 @@ def main():
         raise ValueError('Settings APP did not round-trip')
     out.mkdir(parents=True, exist_ok=False)
     for name, data in zip(ARCHIVE_NAMES,archive,strict=True):
-        (out/name).write_bytes(data)
+        with (out/name).open('xb') as output:
+            output.write(data)
+            output.flush()
+            fsync(output.fileno())
+    for name, data in zip(ARCHIVE_NAMES,archive,strict=True):
+        if (out/name).read_bytes() != data:
+            raise ValueError(f'Written APP file differs from the verified archive: {name}')
 
 
 if __name__ == '__main__':

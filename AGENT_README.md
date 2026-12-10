@@ -2,6 +2,8 @@
 
 ## 최신 통합 홈 PC 후보
 
+`build/native-home-renew-11/app/GD13MY`는 `renew-10`에서 순정 USB·DMB 정보를 반영하고 늦게 시작한 AV 상태에도 홈에서 연결하는 개발 후보다. APP 125개와 8KiB 설치 할당량을 PC DiskA에서 재검증했고 홈·AV ARM 시험은 29건을 통과했다. `renew-10`은 실제 WinCE에서 가상폰으로 TLS 1.2 및 첫 LCD 투사 프레임을 확인했다. 최신 해시의 화면별 WinCE 검증과 OEM 설치·복원, 실폰과 실기 성능은 계속 검증한다. 실기 설치 **HOLD**. [후보 해시와 검증 범위](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-10과-renew-11의-순정-av-상태)
+
 `build/native-home-renew-07b/app/GD13MY`는 `renew-05`를 보존한 홈 입력·부분 갱신 후보이다. WinCE에서 저장된 CLOCK 설정으로 FM·AM에서 홈을 열고, 홈에서 FM 94.5→101.1 탐색과 빈 프리셋 슬롯 표시를 확인했다. 홈↔지도 12회에서 첫 표시 중앙값은 지도 2.762초, 홈 2.271초였다. 홈 조작부 전체 표시의 중앙값은 3.852초다. 조작부 그리기 비용과 AV 소스 확대를 다음 후보에서 검증한다. 실기 설치 **HOLD**. [시험 조건과 계측](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-07b의-홈-부분-갱신과-전환)
 
 `build/native-home-renew-05/app/GD13MY`는 r5와 별도의 UI 및 성능 검증 후보이다. `renew-04`에서 WinCE 표시를 대조했고 `renew-05`에서 기타 행을 순정 체크박스 명령에 연결했다. 승인 네이비 바탕, 래스터 아이콘, FM·AM의 3×2 프리셋 배치, 기타 스크롤 마지막의 실제 CLOCK 행을 표시한다. WinCE에서 CLOCK 값 변경과 물리 입력을 모사한 홈 진입을 확인했고 후속 시험 이미지에서 재부팅 후 저장값 적용을 확인했다. r5보다 설치 할당량이 1,540,096바이트 줄었다. `renew-03`의 전체 버튼 DIB는 표시 결함, `renew-06`의 색 띠 방식은 전환 지연으로 시험 기록에 보존했다. `renew-05`는 지도 2.638초·홈 2.431초의 중앙값을 기록했다. 홈 응답과 전면 리뉴얼 검증이 남아 있다. 기존 r5는 OEM 설치·복원까지 검증한 후보로 유지한다. 실기 설치는 **HOLD**다. [리뉴얼 체크포인트와 계측 범위](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md)

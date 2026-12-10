@@ -26,3 +26,11 @@ av_clock_short:
     bne     av_dispatch_end
     ldr     r3, =stock_clock_power_iat
     b       av_clock_resume
+
+.global av_usb_load_status
+av_usb_load_status:
+    push    {r0-r3,ip,lr}
+    bl      i30_home_usb_load
+    pop     {r0-r3,ip,lr}
+    ldr     r3, [r4, #0x5c]
+    b       av_usb_load_resume

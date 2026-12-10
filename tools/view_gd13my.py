@@ -60,8 +60,13 @@ USB_TEST_FAILURE = b'USB accessory found, but the version request failed.\r\n'
 
 def navigation_consent_point(display, serial=None):
     if serial is not None:
-        registered = serial.find(b'Complete register process  Navi')
-        if registered == -1 or serial.find(b'Showing NAVI AGREE BUTTON', registered) == -1:
+        prompt = b'Showing NAVI AGREE BUTTON'
+        legacy_registration = serial.find(b'Complete register process  Navi')
+        legacy_ready = legacy_registration >= 0 and serial.find(prompt, legacy_registration) >= 0
+        # In the .061 split-registration path the warning is drawn first,
+        # then SysMag registers PATH_Navi. The enabled scanout still gates input.
+        path_ready = prompt in serial and b'Complete Register process -- PATH_Navi in CStateRun' in serial
+        if not (legacy_ready or path_ready):
             return None
     if display.scanout_matches(800, 480, NAVIGATION_CONSENT_NAVY_RAISED):
         return 400, 390
