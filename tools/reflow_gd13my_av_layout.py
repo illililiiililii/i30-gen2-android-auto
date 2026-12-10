@@ -39,6 +39,51 @@ def reflow_radio(stock):
     return bytes(updated)
 
 
+def arm_mov(register, value):
+    # A32 data-processing immediates encode an eight-bit value and an even rotation.
+    for rotation in range(16):
+        shift = rotation*2
+        operand = ((value << shift) | (value >> (32-shift))) & 0xffffffff
+        if operand < 256:
+            return 0xe3a00000 | register << 12 | rotation << 8 | operand
+    raise ValueError(f'Cannot encode {value} as an ARM immediate')
+
+
+def reflow_radio_grid(stock):
+    """Give FM and AM a frequency header above two native preset rows."""
+    pe = pefile.PE(data=stock, fast_load=True)
+    if pe.FILE_HEADER.Machine != 0x1C2 or pe.OPTIONAL_HEADER.ImageBase != 0x10000:
+        raise ValueError('Unexpected GD13MY AV executable')
+    updated = bytearray(stock)
+
+    def set_word(address, original, replacement):
+        offset = pe.get_offset_from_rva(address - 0x10000)
+        if unpack_from('<I', stock, offset)[0] != original:
+            raise ValueError(f'Unexpected radio control instruction at {address:#x}')
+        pack_into('<I', updated, offset, replacement)
+
+    for i, (address, _, call, expected_call) in enumerate(PRESET_ORIGINS):
+        set_word(call, expected_call, expected_call)
+        set_word(address, 0xe3a03019 if i < 3 else 0xe3a03f82, arm_mov(3, (8,272,536)[i%3]))
+    # x and y are fed to 791d4 for both painting and hit-testing. Align all
+    # numeral strips on the left with the OEM frequency caption lane beside them.
+    for address, original, register, value in (
+            (0x52084, 0xe3a0b057, 11, 190), (0x52100, 0xe3a0e0c1, 14, 190),
+            (0x52190, 0xe383402b, 4, 190), (0x52230, 0xe3a0e057, 14, 300),
+            (0x522c4, 0xe3a0e0c1, 14, 300), (0x52334, 0xe3a03c01, 4, 300),
+            (0x52080, 0xe3a0a0a1, 10, 22), (0x52130, 0xe3a0a0a1, 10, 22),
+            (0x521a4, 0xe3a0a0a1, 10, 22), (0x5207c, 0xe3a0901e, 9, 108),
+            (0x5213c, 0xe3a0901e, 9, 108),
+            # Radio text controls 4 through 7 retain their source buffers.
+            (0x52584, 0xe3a0a0e5, 10, 103), (0x52588, 0xe3a0b0ff, 11, 231),
+            (0x525f8, 0xe3a0bf43, 11, 142), (0x5264c, 0xe3a0b0ca, 11, 171),
+            (0x52640, 0xe3a00064, 0, 35), (0x526cc, 0xe3a09078, 9, 35),
+    ):
+        set_word(address, original, arm_mov(register,value))
+    set_word(0x525fc, 0xe38140d1, 0xe38140b9)
+    return bytes(updated)
+
+
 def quiet_unavailable_row(source):
     if source.size != (2528,57) or source.getpixel((0,0)) != KEY:
         raise ValueError('Unexpected AV list strip')

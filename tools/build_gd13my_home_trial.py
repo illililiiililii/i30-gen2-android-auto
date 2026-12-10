@@ -41,7 +41,7 @@ def branch(src, dest):
     return 0xea000000 | ((delta // 4) & 0xffffff)
 
 
-def build_text(compiler, address, api_slots, sources, symbols, entries):
+def build_text(compiler, address, api_slots, sources, symbols, entries, assets=None, *, native_clock=False):
     imports = []
     for name, slot in api_slots.items():
         imports.extend((f'.global {name}', f'{name}:', f'ldr ip, ={slot}',
@@ -49,6 +49,13 @@ def build_text(compiler, address, api_slots, sources, symbols, entries):
     with TemporaryDirectory(prefix='gd13my-home-') as temp:
         work = Path(temp)
         asm = work / 'imports.S'
+        if assets:
+            imports.append('.section .rodata')
+            for symbol, pixels in assets.items():
+                asset = work / (symbol + '.bin')
+                asset.write_bytes(pixels)
+                imports.extend(('.balign 4', f'.global {symbol}', f'{symbol}:',
+                                f'.incbin "{asset.as_posix()}"'))
         asm.write_text('.syntax unified\n.arm\n.text\n' + '\n'.join(imports), encoding='ascii')
         linker = work / 'home.ld'
         linker.write_text('ENTRY(_start)\nSECTIONS { . = ' + hex(address) +
@@ -61,6 +68,8 @@ def build_text(compiler, address, api_slots, sources, symbols, entries):
                    *(str(SRC / file) for file in sources), str(asm), '-lgcc',
                    '-Wl,-T,' + str(linker), '-o', str(image)]
         command += [f'-Wl,--defsym={name}={value:#x}' for name, value in symbols.items()]
+        if native_clock:
+            command.append('-DI30_NATIVE_CLOCK')
         subprocess.run(command, check=True, timeout=60)
         with image.open('rb') as stream:
             elf = ELFFile(stream)
@@ -71,7 +80,7 @@ def build_text(compiler, address, api_slots, sources, symbols, entries):
 
 
 def append_code(stock, compiler, exports, apis, sources, stock_symbols, state_name, hooks, section_names,
-                state_bytes=128, code_span=0x4000):
+                state_bytes=128, code_span=0x4000, assets=None, native_clock=False):
     # These sealed EXEs load at their stock preferred base. The CE loader fills only the new IAT.
     pe = pefile.PE(data=stock)
     hdr = pe.OPTIONAL_HEADER
@@ -92,8 +101,10 @@ def append_code(stock, compiler, exports, apis, sources, stock_symbols, state_na
     imports = desc + ordinal_table * 2 + bytes(state_bytes)
     slots = {name: base + iat + 4*i for i, name in enumerate(apis)}
     symbols = {**stock_symbols, state_name: state}
+    if native_clock:
+        symbols.update(clock_command_entries=state+192, clock_command_map=state+192+0x360)
     code, sites = build_text(compiler, base + code_rva, slots, sources, symbols,
-                             tuple(symbol for _, _, symbol in hooks))
+                             tuple(symbol for _, _, symbol in hooks), assets, native_clock=native_clock)
     if len(code) > data_rva - code_rva:
         raise ValueError('Home code overlaps data')
     result = bytearray(stock)
@@ -118,23 +129,51 @@ def append_code(stock, compiler, exports, apis, sources, stock_symbols, state_na
     return bytes(result)
 
 
-def patch_navigation(stock, compiler, exports):
+def patch_navigation(stock, compiler, exports, *, native_clock=False):
+    from gd13my_home_faces import home_face_assets
+
     pe = pefile.PE(data=stock)
     if pe.sections[-2].Name.rstrip(bytes(1)) != b'.i30nav':
         raise ValueError('Existing native menu patch is required')
     menu = pe.OPTIONAL_HEADER.ImageBase + pe.sections[-2].VirtualAddress
+    hooks = ((0xab8d8, branch(0xab8d8, menu), '_start'), (0x17ddfc, 0xe1a07002, 'home_viewport'),
+             (0xab51c, 0xe5992004, 'home_preprocess'))
+    clock_symbols = {}
+    if native_clock:
+        hooks += ((0xb3fc4, 0xe3a00dba, 'clock_list_alloc'),
+                  (0x47bfc, 0xe5952044, 'clock_list_append'),
+                  (0x48280, 0xeb0005bb, 'clock_list_paint'),
+                  (0xf65a0, 0xe59f0000, 'i30_home_clock_message_map'))
+        clock_symbols = {'stock_clock_alloc_resume': 0xb3fc8, 'stock_clock_append_resume': 0x47c00,
+                         'stock_clock_paint_resume': 0x48284,
+                         'stock_clock_refresh_selection': 0x49974, 'stock_clock_set_caption': 0x3af24,
+                         'stock_clock_set_state': 0x1918c, 'stock_clock_other_map': 0x301de0,
+                         'stock_clock_other_commands': 0x43acf8}
     return append_code(
         stock, compiler, exports, API, ('gd13my_home_hook.S', 'gd13my_home.c', 'gd13my_home_clock.c'),
         {'existing_menu': menu, 'stock_consumed': 0xabdf4, 'stock_viewport_resume': 0x17de00,
          'stock_preprocess_resume': 0xab520, 'stock_menu_key': 0xe36b4,
          'stock_destination_key': 0xe38d0, 'stock_position_key': 0xe3420,
          'stock_shot_window': 0xb5930,
-         'stock_update_map': 0x18ee4, 'stock_active_shot': 0xb58ac},
-        'home_state',
-        ((0xab8d8, branch(0xab8d8, menu), '_start'), (0x17ddfc, 0xe1a07002, 'home_viewport'),
-         (0xab51c, 0xe5992004, 'home_preprocess')),
-        (b'.i30hom', b'.i30hi'), state_bytes=192, code_span=0x6000,
+         'stock_update_map': 0x18ee4, 'stock_active_shot': 0xb58ac, **clock_symbols},
+        'home_state', hooks,
+        (b'.i30hom', b'.i30hi'), state_bytes=192+0x368 if native_clock else 192,
+        code_span=0x6000, assets=home_face_assets(),
+        native_clock=native_clock,
     )
+
+
+def center_map_clock(stock):
+    """Remove the two leading spaces the OEM adds to single-digit map hours."""
+    pe = pefile.PE(data=stock, fast_load=True)
+    result = bytearray(stock)
+    for address, original, empty in ((0x19344, 0xd59f20cc, 0xd59f20c8),
+                                     (0x19370, 0xd59f20a0, 0xd59f209c)):
+        offset = pe.get_offset_from_rva(address-pe.OPTIONAL_HEADER.ImageBase)
+        if unpack_from('<I',stock,offset)[0] != original:
+            raise ValueError(f'Unexpected map clock padding at {address:#x}')
+        pack_into('<I',result,offset,empty)
+    return bytes(result)
 
 
 def patch_av(stock, compiler, exports):

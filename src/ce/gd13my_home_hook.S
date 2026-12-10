@@ -116,3 +116,24 @@ stock_home_active_shot:
     mvneq   r0, #0
     bxeq    lr
     b       stock_active_shot
+
+#ifdef I30_NATIVE_CLOCK
+.global clock_list_alloc
+clock_list_alloc:
+    mov     r0, #0x2f00
+    b       stock_clock_alloc_resume
+.global clock_list_append
+clock_list_append:
+    push    {r0-r3,r4,lr}
+    mov     r0, r5
+    bl      i30_home_append_clock_row
+    pop     {r0-r3,r4,lr}
+    ldr     r2, [r5, #0x44]
+    b       stock_clock_append_resume
+.global clock_list_paint
+clock_list_paint:
+    bl      stock_clock_refresh_selection
+    mov     r0, r5
+    bl      i30_home_paint_clock_row
+    b       stock_clock_paint_resume
+#endif

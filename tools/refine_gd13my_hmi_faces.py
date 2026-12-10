@@ -38,7 +38,8 @@ def gradient(size, colors):
     return ImageOps.colorize(Image.linear_gradient('L').resize(size), colors[0], colors[1])
 
 
-def feature(background, box, radius, symbol, center, size, state, *, light_press=False, forward=False):
+def feature(background, box, radius, symbol, center, size, state, *, light_press=False, forward=False,
+            raster=False):
     colors = PAPER[state] if state == 1 and light_press else NAVY[state]
     x, y, right, bottom = box
     extent = (right - x, bottom - y)
@@ -53,7 +54,11 @@ def feature(background, box, radius, symbol, center, size, state, *, light_press
         ink = (148, 168, 187)
     elif light_press and state == 1:
         ink = (25, 49, 73)
-    icon(background, symbol, center, size, ink)
+    if raster:
+        from gd13my_raster_icons import paste_icon
+        paste_icon(background, symbol, center, size, dark=light_press and state == 1, muted=state == 2)
+    else:
+        icon(background, symbol, center, size, ink)
     if forward and state != 2:
         cx, cy = right - 33, (y + bottom) // 2
         ImageDraw.Draw(background).line([(cx-3, cy-5), (cx+2, cy), (cx-3, cy+5)], fill=ink, width=2)

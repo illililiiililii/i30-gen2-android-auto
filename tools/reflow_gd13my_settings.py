@@ -3,13 +3,16 @@
 from argparse import ArgumentParser
 from hashlib import sha256
 from pathlib import Path
-from struct import pack, pack_into, unpack_from
+from struct import iter_unpack, pack, pack_into, unpack_from
 
 from PIL import Image, ImageDraw, ImageOps
 
-from reflow_gd13my_native_pages import feature
-from retheme_gd13my_gcf import ARCHIVE_NAMES, AV, NAV, PHONE, app_files, index_layout, repack, validate_output_scope
-from retheme_gd13my_native_layout import panel, replace_bitmaps, source_bitmap
+from probe_gd13my_native_layout import SIZE as MENU_SIZE, SLOTS, SEALED as HOME_SOURCE_SHA
+from reflow_gd13my_native_pages import HEIGHT, POSITIONS as DESTINATION_SLOTS, WIDTH
+from refine_gd13my_hmi_faces import DESTINATION_NAMES, MAIN, feature
+from refine_gd13my_native_icons import HUD, clear
+from retheme_gd13my_gcf import ARCHIVE_NAMES, AV, NAV, NAVI_EXE, PHONE, app_files, index_layout, repack, validate_output_scope
+from retheme_gd13my_native_layout import ART_IDS, DESTINATION, POSITIONS, panel, replace_bitmaps, source_bitmap
 
 
 SEALED = (
@@ -26,6 +29,8 @@ SETTINGS = {
     52: ((0x1111, 71), (0x11e6, 72), (0xb2, 73), (0x1f4e, 88), (0x154b, 74)),
     91: ((0x429, 3), (0x4fe, 4), (0x5d3, 5), (0x8e8, 9), (0x813, 8)),
 }
+LOCALE = '/Application/NAVI/lcCode_Korean_lit.lcs'
+CLOCK_LABELS = ((7216, '시계 버튼 기능'), (7217, '시계'))
 
 
 def isolated_art(data, artwork, *bindings):
@@ -65,13 +70,66 @@ def move_control(result, start, shot, offset, original, target):
     pack_into('<4H', result, start + offset, *target)
 
 
-def settings_canvas():
-    image = Image.new('RGB', (800, 480), PAGE)
-    draw = ImageDraw.Draw(image)
-    header = '#142944'
-    draw.rectangle((0, 0, 799, 75), fill=header)
-    draw.line((0, 75, 799, 75), fill=EDGE)
-    return image
+def other_clock_controls(data):
+    _, _, base, shots = index_layout(data)
+    page = 91
+    shot = shots[page]
+    count, size = unpack_from('<HI', shot, 2)
+    if (count, size, len(shot)) != (29, 6415, 6423):
+        raise ValueError('Expected the sealed native Other settings record')
+    # Copy the last scrolling row and retain its native background and checkbox children.
+    controls = bytearray()
+    for start, end, original, item, old_text, (key, _) in (
+            (0x17ac,0x1881,(146,1028,353,60,30),32,'6538',CLOCK_LABELS[0]),
+            (0x1691,0x17ac,(518,1030,154,57,29),33,'6537',CLOCK_LABELS[1])):
+        control = bytearray(shot[start:end])
+        if unpack_from('<5H', control,12) != original:
+            raise ValueError('Unexpected final stock settings row')
+        pack_into('<H',control,14,original[1]+64)
+        pack_into('<I',control,20,item)
+        previous = old_text.encode('utf-16le')
+        if control.count(previous) != 1:
+            raise ValueError('Unexpected settings row caption')
+        controls.extend(control.replace(previous,str(key).encode('utf-16le')))
+    prefix = bytearray(data[:base])
+    start = unpack_from('<I', data, 20)[0]
+    record = start + unpack_from('<I', data, 60 + page*20)[0]
+    pack_into('<HI', prefix, record+2, count+2, size+len(controls))
+    pack_into('<I', prefix, 24, base+len(controls))
+    for i in range(len(shots)):
+        offset = 60+i*20
+        address, = unpack_from('<I',data,offset)
+        if start+address > record:
+            pack_into('<I',prefix,offset,address+len(controls))
+    end = record+len(shot)
+    out = bytes(prefix[:end] + controls + prefix[end:]) + data[base:]
+    after = index_layout(out)[3]
+    if after[page] != bytes(prefix[record:end] + controls) or shots[:page] != after[:page] or shots[page+1:] != after[page+1:]:
+        raise ValueError('Unexpected modification outside the Other settings shot')
+    return out
+
+
+def clock_locale(data):
+    table_end, = unpack_from('<I', data, 4)
+    count, = unpack_from('<I',data,16)
+    if data[:2] != b'LC' or table_end != 20+6*count:
+        raise ValueError('Unexpected Korean locale directory')
+    entries = dict((key,(start,size)) for key,start,size in iter_unpack('<HHH',data[20:table_end]))
+    for key, text in ((6537,'적용'), (6538,'현위치 하단메뉴 자동닫힘')):
+        start,size = entries[key]
+        if data[table_end+start:table_end+start+size] != text.encode('utf-16le'):
+            raise ValueError('Unexpected factory Other locale entries')
+    prefix = bytearray(data[:table_end])
+    payload = bytearray(data[table_end:])
+    for key, text in CLOCK_LABELS:
+        if key in entries or len(payload) >= 65536:
+            raise ValueError('Locale address conflict')
+        encoded = text.encode('utf-16le')
+        prefix.extend(pack('<HHH',key,len(payload),len(encoded)))
+        payload.extend(encoded)
+    pack_into('<I',prefix,4,len(prefix))
+    pack_into('<I',prefix,16,count+len(CLOCK_LABELS))
+    return bytes(prefix+payload)
 
 
 def button_face(source, state, *, arrow=None):
@@ -150,8 +208,8 @@ def nav_setting_art(data):
     return result
 
 
-def software_information():
-    image = settings_canvas()
+def software_information(backdrop):
+    image = backdrop.copy()
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((23, 98, 776, 275), 11, fill='#12273a', outline=EDGE)
     draw.rectangle((262, 99, 774, 273), fill=SURFACE)
@@ -162,8 +220,8 @@ def software_information():
     return image
 
 
-def gps_information(source):
-    image = settings_canvas()
+def gps_information(source, backdrop):
+    image = backdrop.copy()
     draw = ImageDraw.Draw(image)
     draw.rounded_rectangle((34, 97, 767, 458), 13, fill=SURFACE, outline=EDGE)
     draw.line((420, 116, 420, 436), fill=EDGE)
@@ -181,11 +239,68 @@ def gps_information(source):
     return image
 
 
-def guidance_preferences():
-    image = settings_canvas()
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((29, 102, 771, 391), 13, fill=SURFACE, outline=EDGE)
-    return image
+def refresh_native_icons(data, matte):
+    replacements = {}
+    for event, (x, y) in SLOTS.items():
+        width, height = MENU_SIZE
+        grid = POSITIONS[event]
+        for state, ids in enumerate(ART_IDS[grid]):
+            art = feature(matte.crop((x, y, x+width, y+height)), (0, 0, width, height), 18,
+                          MAIN[grid], (width//2, 36), 43, state, light_press=True, raster=True)
+            replacements.update(dict.fromkeys(ids, art))
+    for (x, y), (_, _, _, ids, symbol) in zip(DESTINATION_SLOTS, DESTINATION, strict=True):
+        for state, number in enumerate(ids):
+            art = matte.crop((x, y, x+WIDTH, y+HEIGHT))
+            replacements[number] = feature(art, (0, 0, WIDTH, HEIGHT), 16,
+                                           DESTINATION_NAMES.get(symbol, symbol), (40, HEIGHT//2), 36,
+                                           state, light_press=True, raster=True)
+    return replace_bitmaps(data, replacements)
+
+
+def refresh_map_icons(data):
+    from gd13my_raster_icons import paste_icon
+
+    replacements = {}
+    for number, (symbol, disabled, warning) in HUD.items():
+        if warning:
+            continue
+        art = source_bitmap(data,number)
+        if art.size != (107,60):
+            raise ValueError(f'Unexpected map operation bitmap {number}')
+        left = 59 if symbol == 'volume' else 65
+        clear(art,(left,9,103,51))
+        paste_icon(art,symbol,(84,29),34,muted=disabled)
+        replacements[number] = art
+    return replace_bitmaps(data,replacements)
+
+
+def safety_rows(data):
+    index, count, base, shots = index_layout(data)
+    states = {(189, 178, 197): 0, (98, 137, 172): 1, (106, 165, 197): 3}
+    replacements = {}
+    for number in range(count):
+        guid = data[index+20*number:index+20*number+16]
+        if guid not in shots[92] and guid not in shots[93]:
+            continue
+        offset = base + unpack_from('<I', data, index+20*number+16)[0]
+        if unpack_from('<HH', data, offset+7) != (310, 57):
+            continue
+        source = source_bitmap(data, number)
+        state = states.get(source.getpixel((100, 25)))
+        if state is None or any(guid in shot for i, shot in enumerate(shots) if i not in (92, 93)):
+            raise ValueError(f'Unexpected safety row asset {number}')
+        face = button_face(source, state)
+        # The symbol is baked into the row. Its pixels differ from the original horizontal matte.
+        lane = (50, 4, 102, 53)
+        ink = Image.new('L', (lane[2]-lane[0], lane[3]-lane[1]))
+        matte = source.load()
+        ink.putdata([min(255, max(0, max(abs(a-b) for a, b in zip(matte[x, y], matte[114, y]))-8)*20)
+                     for y in range(lane[1], lane[3]) for x in range(lane[0], lane[2])])
+        face.paste(source.crop(lane), lane[:2], ink)
+        replacements[number] = face
+    if not replacements:
+        raise ValueError('Missing safety and risk row art')
+    return replace_bitmaps(data, replacements)
 
 
 def navigation_settings(data):
@@ -193,7 +308,8 @@ def navigation_settings(data):
     result = bytearray(data)
     system = shots[46]
     start = unpack_from('<I', data, 20)[0] + unpack_from('<I', data, 60 + 46 * 20)[0]
-    matte = settings_canvas()
+    matte = source_bitmap(data, 973)
+    settings_backdrop = source_bitmap(data, 974)
     system_art = {}
     for at, text, current_y, y, event, states, symbol in (
             (0xd30, 0xd7a, 124, 138, 2, (184, 185, 887), 'satellite'),
@@ -201,11 +317,11 @@ def navigation_settings(data):
         move_control(result, start, system, at, (251, current_y, 298, 108, event), (100, y, 600, 84))
         if unpack_from('<4I', system, text+7) != (84, 0, 282, 108):
             raise ValueError('Unexpected system tile caption geometry')
-        pack_into('<4I', result, start+text+7, 92, 0, 574, 84)
+        pack_into('<4I', result, start+text+7, 77, 0, 287, 84)
         for state, number in enumerate(states):
             face = matte.crop((100, y, 700, y + 84))
             system_art[number] = feature(face, (0, 0, 600, 84), 13, symbol, (46, 42), 33, state,
-                                         light_press=True)
+                                         light_press=True, raster=True)
     for page, controls in SETTINGS.items():
         start = unpack_from('<I', data, 20)[0] + unpack_from('<I', data, 60 + page * 20)[0]
         for column, (offset, event) in enumerate(controls[:4]):
@@ -214,17 +330,15 @@ def navigation_settings(data):
         offset, event = controls[-1]
         move_control(result, start, shots[page], offset, (658, 412, 129, 53, event), (656, 409, 129, 53))
     data = replace_bitmaps(bytes(result), system_art, resize_owners=(46,))
-    data = isolated_art(data, matte, (974, (47, 50, 51, 52)), (973, (46,)))
-    data = isolated_art(data, gps_information(source_bitmap(data, 2041)), (2041, (48,)))
-    data = isolated_art(data, software_information(), (2042, (103,)))
-    data = isolated_art(data, guidance_preferences(), (1445, (112,)))
+    data = isolated_art(data, gps_information(source_bitmap(data, 2041), settings_backdrop), (2041, (48,)))
+    data = isolated_art(data, software_information(settings_backdrop), (2042, (103,)))
     for number, artwork in nav_setting_art(data).items():
         directory, _, _, owners = index_layout(data)
         guid = data[directory + number*20:directory + number*20+16]
         referenced = tuple(i for i in (*SETTINGS, 97, 112) if guid in owners[i])
         if referenced:
             data = isolated_art(data, artwork, (number, referenced))
-    return data
+    return safety_rows(refresh_native_icons(data, matte))
 
 
 def label_art(source):
@@ -285,7 +399,17 @@ def main():
     parser.add_argument('baseline', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--aa-settings', type=Path)
+    parser.add_argument('--home-source', type=Path)
+    parser.add_argument('--compiler', type=Path)
+    parser.add_argument('--rom-exports', type=Path)
+    parser.add_argument('--radio-grid', action='store_true')
+    parser.add_argument('--native-clock-row', action='store_true')
+    parser.add_argument('--map-controls', action='store_true')
     args = parser.parse_args()
+    if args.home_source and not (args.compiler and args.rom_exports):
+        parser.error('--home-source requires --compiler and --rom-exports')
+    if args.native_clock_row and not args.home_source:
+        parser.error('--native-clock-row requires --home-source')
     out = validate_output_scope(args.output)
     package = tuple((args.baseline/name).read_bytes() for name in ARCHIVE_NAMES)
     if tuple(sha256(data).hexdigest() for data in package) != SEALED:
@@ -293,6 +417,26 @@ def main():
     members = dict(app_files(*package))
     updated = {NAV: navigation_settings(members[NAV]), AV: av_settings(members[AV]),
                PHONE: connectivity_settings(members[PHONE])}
+    if args.home_source:
+        from build_gd13my_home_trial import patch_navigation
+        from inspect_ce_pe import rom_exports
+        sources = tuple((args.home_source/name).read_bytes() for name in ARCHIVE_NAMES)
+        if tuple(sha256(data).hexdigest() for data in sources) != HOME_SOURCE_SHA:
+            raise ValueError('Expected the sealed .061 navigation code source')
+        original = dict(app_files(*sources))[NAVI_EXE]
+        updated[NAVI_EXE] = patch_navigation(original, args.compiler, rom_exports(args.rom_exports),
+                                             native_clock=args.native_clock_row)
+    if args.map_controls:
+        from build_gd13my_home_trial import center_map_clock
+        updated[NAVI_EXE] = center_map_clock(updated.get(NAVI_EXE,members[NAVI_EXE]))
+        updated[NAV] = refresh_map_icons(updated[NAV])
+    if args.native_clock_row:
+        updated[NAV] = other_clock_controls(updated[NAV])
+        updated[LOCALE] = clock_locale(members[LOCALE])
+    if args.radio_grid:
+        from build_gd13my_home_trial import AV_EXE
+        from reflow_gd13my_av_layout import reflow_radio_grid
+        updated[AV_EXE] = reflow_radio_grid(members[AV_EXE])
     if args.aa_settings:
         from build_gd13my_aa_lab import read_ce_app
         updated['/Application/NAVI/i30aa.exe'] = read_ce_app(args.aa_settings, dll=False)

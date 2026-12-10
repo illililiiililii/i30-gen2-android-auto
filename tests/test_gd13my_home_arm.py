@@ -231,6 +231,61 @@ class HomeArmTests(unittest.TestCase):
             self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R1),86 if active else 0)
             self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R6),334 if active else 480)
 
+
+@unittest.skipUnless(COMPILER and EXPORTS and (BASE/'APP.hdr').exists(),
+                     'Requires sealed APP, GD13MY_HOME_CC and GD13MY_HOME_EXPORTS')
+class NativeClockRowArmTests(unittest.TestCase):
+    def test_native_clock_is_appended_once_after_the_last_other_row(self):
+        stock = dict(app_files(*[(BASE / n).read_bytes() for n in ARCHIVE_NAMES]))[NAVI_EXE]
+        pe = pefile.PE(data=patch_navigation(stock,Path(COMPILER),rom_exports(Path(EXPORTS)),native_clock=True))
+        cpu = Uc(UC_ARCH_ARM,UC_MODE_ARM)
+        cpu.mem_map(0x10000,pe.OPTIONAL_HEADER.SizeOfImage)
+        for section in pe.sections:
+            cpu.mem_write(0x10000+section.VirtualAddress,section.get_data())
+        imports = dict(zip(API,pe.DIRECTORY_ENTRY_IMPORT[-1].imports,strict=True))
+        cpu.mem_write(imports['OutputDebugStringW'].address,pack('<I',STOP))
+        cpu.mem_write(0x7baa64,pack('<I',STACK+0x40))
+        cpu.mem_write(STACK+0x4c,pack('<I',STACK+0x60))
+
+        def mock_boundary(cpu,address,_size,_data):
+            if address in (0x47c00,STOP+4):
+                cpu.emu_stop()
+            elif address in (STOP,0xb58ac):
+                cpu.reg_write(UC_ARM_REG_R0,101 if address == 0xb58ac else 0)
+                cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR))
+
+        cpu.hook_add(UC_HOOK_CODE,mock_boundary)
+        config = STACK+0x2000
+        previous = config+0x7bc
+        cpu.mem_write(config+0x40,pack('<I',3))
+        cpu.mem_write(config+0xd28,pack('<I',previous))
+        cpu.mem_write(config+0xeb8,pack('<I',1))
+        cpu.mem_write(previous,pack('<18I',30,29,*([0xffffffff]*16)))
+        for _ in range(2):
+            cpu.reg_write(UC_ARM_REG_CPSR,0x10)
+            cpu.reg_write(UC_ARM_REG_SP,STACK+0x1000)
+            cpu.reg_write(UC_ARM_REG_R5,config)
+            cpu.emu_start(0x47bfc,0,count=1000)
+        self.assertEqual(word(cpu,config+0xeb8),2)
+        self.assertEqual(word(cpu,config+0xd28),previous)
+        self.assertEqual(word(cpu,config+0xd2c),config+0x2e80)
+        self.assertEqual(cpu.mem_read(config+0x2e80,72),pack('<18I',32,33,*([0xffffffff]*16)))
+        # The static initializer fills the stock checkbox callback before any UI opens.
+        native_table=0x43acf8
+        cpu.mem_write(native_table+0x230,pack('<I',0xf6a4c))
+        cpu.mem_write(native_table+0x33c,pack('<I',0xffffffff))
+        cpu.reg_write(UC_ARM_REG_LR,STOP+4)
+        cpu.emu_start(0xf65a0,0,count=2000)
+        extended=cpu.reg_read(UC_ARM_REG_R0)
+        self.assertNotEqual(extended,0x301de0)
+        self.assertEqual(word(cpu,extended),word(cpu,0x301de0))
+        table=word(cpu,extended+4)
+        self.assertEqual(cpu.mem_read(table,0x320),cpu.mem_read(native_table,0x320))
+        self.assertEqual(cpu.mem_read(table+0x320,16),pack('<4I',0x111,0x41f,33,7))
+        self.assertGreaterEqual(word(cpu,table+0x330),0xc67000)
+        self.assertEqual(cpu.mem_read(table+0x340,32),cpu.mem_read(native_table+0x320,32))
+
+
 @unittest.skipUnless(COMPILER and EXPORTS and (BASE/'APP.hdr').exists(),
                      'Requires sealed APP, GD13MY_HOME_CC and GD13MY_HOME_EXPORTS')
 class AvBridgeArmTests(unittest.TestCase):
