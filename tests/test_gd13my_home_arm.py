@@ -57,6 +57,10 @@ class HomeArmTests(unittest.TestCase):
         self.camera = False
         self.clock_record = None
         self.clock_windows = 0
+        self.map_bounds = False
+        self.created_fonts = []
+        self.released_objects = []
+        self.destroyed_windows = []
         self.cpu.hook_add(UC_HOOK_CODE,self.at_code)
 
     def at_code(self,cpu,pc,size,arg):
@@ -90,11 +94,21 @@ class HomeArmTests(unittest.TestCase):
         elif api == 'CreateWindowExW':
             self.clock_windows += 1
             result = 0x610
+        elif api == 'GetClientRect' and self.map_bounds:
+            cpu.mem_write(cpu.reg_read(UC_ARM_REG_R1),pack('<4I',0,0,800,480))
+            result = 1
+        elif api == 'CreateFontIndirectW':
+            result = 0x640 + len(self.created_fonts)
+            self.created_fonts.append(result)
+        elif api in ('DeleteObject', 'DestroyWindow'):
+            target = self.released_objects if api == 'DeleteObject' else self.destroyed_windows
+            target.append(cpu.reg_read(UC_ARM_REG_R0))
+            result = 1
         else:
             result = {'GetForegroundWindow':self.foreground,'GetLastError':183,
                       'CloseHandle':1,'FindWindowW':0,'GetParent':0,'GetWindowThreadProcessId':0,
                       'GetClientRect':0,'InvalidateRect':1,'DestroyWindow':1,'OutputDebugStringW':0,
-                      'GetModuleHandleW':0x600,'RegisterClassW':1,
+                      'GetModuleHandleW':0x600,'RegisterClassW':1,'ClientToScreen':1,'CreateRectRgn':0,
                       'GetTickCount':self.tick}.get(api)
         if result is None:
             raise AssertionError(api)
@@ -131,6 +145,16 @@ class HomeArmTests(unittest.TestCase):
 
     def test_full_map_receives_right_contact_as_before(self):
         self.assertEqual(self.msg(0x201,610,235),(0xc65000,MAP,610))
+        self.assertEqual(self.msg(0x202,610,235),(0xc65000,MAP,610))
+
+    def test_region_allocation_failure_releases_home_and_keeps_full_map_input(self):
+        self.map_bounds = True
+        self.msg(0x201,54,86)
+        self.msg(0x202,54,86)
+        self.assertEqual(len(self.created_fonts),3)
+        self.assertEqual(self.created_fonts,self.released_objects)
+        self.assertEqual(self.destroyed_windows,[0x610])
+        self.assertEqual(word(self.cpu,self.state),0)
         self.assertEqual(self.msg(0x202,610,235),(0xc65000,MAP,610))
 
     def test_right_gesture_stays_in_panel_until_release(self):

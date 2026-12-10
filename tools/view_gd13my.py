@@ -58,7 +58,11 @@ USB_TEST_SUCCESS = b'Phone answered the Android Auto version request.\r\n'
 USB_TEST_FAILURE = b'USB accessory found, but the version request failed.\r\n'
 
 
-def navigation_consent_point(display):
+def navigation_consent_point(display, serial=None):
+    if serial is not None:
+        registered = serial.find(b'Complete register process  Navi')
+        if registered == -1 or serial.find(b'Showing NAVI AGREE BUTTON', registered) == -1:
+            return None
     if display.scanout_matches(800, 480, NAVIGATION_CONSENT_NAVY_RAISED):
         return 400, 390
     if any(display.scanout_matches(800, 480, pixels) for pixels in (

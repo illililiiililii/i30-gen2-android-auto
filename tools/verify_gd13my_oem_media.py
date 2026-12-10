@@ -110,8 +110,8 @@ class OemMediaRun(WindowedRun):
             return
         marks, serial = self.stock_menu, self.uart.output
         ticks = self.clock_ticks()
-        if 'consent_tap' not in marks and b'Showing NAVI AGREE BUTTON' in serial:
-            point = navigation_consent_point(self.display)
+        if 'consent_tap' not in marks:
+            point = navigation_consent_point(self.display, serial)
             if point is not None:
                 self.send_panel_command(['tap', *map(str, point)])
                 marks['consent_tap'] = ticks

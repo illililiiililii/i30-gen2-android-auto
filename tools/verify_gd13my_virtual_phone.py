@@ -786,9 +786,9 @@ class NativeMenuVideoRun(GuestVideoRun):
             self.inspect_projection()
             return
         WindowedRun.publish_frame(self)
-        if not self.consent_tap_sent and b'Showing NAVI AGREE BUTTON' in self.uart.output:
+        if not self.consent_tap_sent:
             # The stock disabled button has grey text at these glyph positions.
-            point = navigation_consent_point(self.display)
+            point = navigation_consent_point(self.display, self.uart.output)
             if point is not None:
                 self.tap(*point)
                 self.consent_tap_sent = True

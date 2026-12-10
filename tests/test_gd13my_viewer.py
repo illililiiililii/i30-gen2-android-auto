@@ -33,6 +33,16 @@ class Gd13myWindowInputTests(unittest.TestCase):
                     (w,h) == (800,480) and all(pixels.get((x,y)) == color for x,y,color in samples))
                 self.assertEqual(navigation_consent_point(display), point)
 
+    def test_automated_consent_waits_for_navigation_registration_and_the_new_prompt(self):
+        display = Mock()
+        display.scanout_matches.return_value = True
+        prompt = b'Showing NAVI AGREE BUTTON'
+        registration = b'Complete register process  Navi'
+        self.assertIsNone(navigation_consent_point(display, prompt))
+        self.assertIsNone(navigation_consent_point(display, prompt + b'\n' + registration))
+        display.scanout_matches.assert_not_called()
+        self.assertEqual(navigation_consent_point(display, registration + b'\n' + prompt),(400,390))
+
     def test_automated_consent_matches_both_enabled_warning_themes(self):
         enabled = {(367, 420): b'\0\0\0', (395, 430): b'\0\0\0',
                    (431, 440): b'\0\0\0', (400, 409): b'\xce\xd7\xde'}
