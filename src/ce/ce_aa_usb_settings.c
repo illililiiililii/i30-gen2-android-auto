@@ -96,7 +96,7 @@ static const struct __attribute__((packed, aligned(4))) {
 #undef CONTROL_TEMPLATE
 
 typedef struct {
-    CE_HANDLE heading, body;
+    CE_HANDLE body;
     int usb_auto, boot_auto_enabled, usb_audio, save_failed;
     enum I30Acceleration acceleration;
 } SettingsView;
@@ -106,18 +106,18 @@ static const struct {
     const CE_WCHAR *caption;
     CeRect rect;
 } controls[] = {
-    {AUTO_CHECK, STARTUP_LABEL, {215, 106, 483, 162}},
-    {BOOT_CHECK, BOOT_LABEL, {493, 106, 761, 162}},
-    {STOCK_AUDIO, STOCK_AUDIO_LABEL, {215, 201, 483, 257}},
-    {USB_AUDIO, USB_AUDIO_LABEL, {493, 201, 761, 257}},
+    {AUTO_CHECK, STARTUP_LABEL, {225, 111, 482, 167}},
+    {BOOT_CHECK, BOOT_LABEL, {494, 111, 752, 167}},
+    {STOCK_AUDIO, STOCK_AUDIO_LABEL, {225, 201, 482, 257}},
+    {USB_AUDIO, USB_AUDIO_LABEL, {494, 201, 752, 257}},
 #ifdef I30_RUNTIME_ACCELERATION
-    {ACCEL_SOFTWARE, SOFTWARE_LABEL, {215, 296, 327, 352}},
-    {ACCEL_NEON, NEON_LABEL, {337, 296, 458, 352}},
-    {ACCEL_DDRAW, DDRAW_LABEL, {468, 296, 589, 352}},
-    {ACCEL_DSP, DSP_LABEL, {599, 296, 761, 352}},
+    {ACCEL_SOFTWARE, SOFTWARE_LABEL, {225, 291, 326, 347}},
+    {ACCEL_NEON, NEON_LABEL, {338, 291, 454, 347}},
+    {ACCEL_DDRAW, DDRAW_LABEL, {466, 291, 583, 347}},
+    {ACCEL_DSP, DSP_LABEL, {595, 291, 752, 347}},
 #endif
-    {CANCEL, L"닫기", {529, 411, 642, 469}},
-    {SAVE, L"저장", {652, 411, 764, 469}},
+    {CANCEL, L"닫기", {508, 403, 626, 457}},
+    {SAVE, L"저장", {638, 403, 756, 457}},
 };
 
 static int save_preference(const CE_WCHAR *path, int value)
@@ -271,20 +271,23 @@ typedef struct {
 static void paint_settings(CE_HANDLE dc, const SettingsView *view)
 {
     i30_ui_fill(dc, (CeRect){0, 0, 800, 480}, I30_UI_BACKGROUND);
-    i30_ui_title(dc, view->heading, L"Android Auto 설정");
-    i30_ui_panel(dc, (CeRect){24, 94, 776, 174});
-    i30_ui_panel(dc, (CeRect){24, 189, 776, 269});
+    i30_ui_title(dc, view->body, L"Android Auto 설정");
 #ifdef I30_RUNTIME_ACCELERATION
-    i30_ui_panel(dc, (CeRect){24, 284, 776, 364});
+    const int content_bottom = 365;
+#else
+    const int content_bottom = 275;
 #endif
-    i30_ui_text(dc, view->body, L"자동 실행", (CeRect){46, 106, 202, 162}, I30_UI_TEXT, 0);
-    i30_ui_text(dc, view->body, L"소리 출력", (CeRect){46, 201, 202, 257}, I30_UI_TEXT, 0);
+    i30_ui_panel(dc, (CeRect){28, 94, 772, content_bottom});
+    i30_ui_fill(dc, (CeRect){47, 183, 752, 184}, I30_UI_RULE);
+    i30_ui_text(dc, view->body, L"자동 실행", (CeRect){48, 111, 206, 167}, I30_UI_TEXT, 0);
+    i30_ui_text(dc, view->body, L"소리 출력", (CeRect){48, 201, 206, 257}, I30_UI_TEXT, 0);
 #ifdef I30_RUNTIME_ACCELERATION
-    i30_ui_text(dc, view->body, L"영상 설정", (CeRect){46, 296, 202, 352}, I30_UI_TEXT, 0);
+    i30_ui_fill(dc, (CeRect){47, 273, 752, 274}, I30_UI_RULE);
+    i30_ui_text(dc, view->body, L"영상 설정", (CeRect){48, 291, 206, 347}, I30_UI_TEXT, 0);
 #endif
     i30_ui_text(dc, view->body, view->save_failed ? L"설정을 저장하지 못했습니다." :
                 L"다시 연결하면 새 설정이 적용됩니다.",
-                (CeRect){36, 413, 521, 466}, view->save_failed ? I30_UI_WARNING : I30_UI_MUTED, 0);
+                (CeRect){36, 403, 490, 457}, view->save_failed ? I30_UI_WARNING : I30_UI_MUTED, 0);
 }
 
 static int settings_dialog(CE_HANDLE window, uint32_t msg, uint32_t command, int32_t detail)
@@ -293,7 +296,6 @@ static int settings_dialog(CE_HANDLE window, uint32_t msg, uint32_t command, int
     if (msg == 0x110) { /* WM_INITDIALOG */
         view = (SettingsView *)(uintptr_t)detail;
         SetWindowLongW(window, CE_GWL_USERDATA, detail);
-        view->heading = i30_ui_font(1);
         view->body = i30_ui_font(0);
         view->usb_auto = i30_usb_file_exists(autostart);
         view->boot_auto_enabled = i30_usb_file_exists(boot_auto);
@@ -304,9 +306,13 @@ static int settings_dialog(CE_HANDLE window, uint32_t msg, uint32_t command, int
         SetWindowPos(window, 0, 0, 0, 800, 480, 4);
         for (unsigned i = 0; i < sizeof(controls) / sizeof(*controls); ++i) {
             const CeRect rect = controls[i].rect;
-            SetWindowPos(GetDlgItem(window, controls[i].id), 0, rect.left, rect.top,
-                         rect.right - rect.left, rect.bottom - rect.top, 4);
+            CE_HANDLE child = GetDlgItem(window, controls[i].id);
+            if (!child)
+                continue;
+            SetWindowPos(child, 0, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, 4);
+            InvalidateRect(child, 0, 1);
         }
+        InvalidateRect(window, 0, 1);
         OutputDebugStringW(L"i30 Android Auto settings opened.\r\n");
         return 1;
     }
@@ -321,8 +327,11 @@ static int settings_dialog(CE_HANDLE window, uint32_t msg, uint32_t command, int
         ValidateRect(window, 0);
         return 1;
     }
-    if (msg == 0x14) /* WM_ERASEBKGND */
+    if (msg == 0x14) { /* WM_ERASEBKGND */
+        if (command)
+            i30_ui_fill((CE_HANDLE)(uintptr_t)command, (CeRect){0, 0, 800, 480}, I30_UI_BACKGROUND);
         return 1;
+    }
     if (msg == 0x2b) { /* WM_DRAWITEM */
         const SettingsDrawItem *item = (const SettingsDrawItem *)(uintptr_t)detail;
         for (unsigned i = 0; i < sizeof(controls) / sizeof(*controls); ++i) {
@@ -489,12 +498,9 @@ void i30_ce_entry(void)
         CE_HANDLE gate = CreateEventW(0, 1, 0, L"I30.GD13MY.Settings.1");
         if (gate && GetLastError() != 183U) {
             SettingsView view;
-            view.heading = 0;
             view.body = 0;
             view.save_failed = 0;
             DialogBoxIndirectParamW(GetModuleHandleW(0), &settings, 0, settings_dialog, (int32_t)(uintptr_t)&view);
-            if (view.heading)
-                DeleteObject(view.heading);
             if (view.body)
                 DeleteObject(view.body);
         }

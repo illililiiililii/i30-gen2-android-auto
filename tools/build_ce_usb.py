@@ -245,15 +245,17 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           local_mtls_test=False, custom_peer_validation=None, custom_key_type='all', aa_diagnostics=False,
           night_sensor=False, audio_playback=False, audio_capture=False, neon_bgra=False,
           h264_neon_chroma=False, directdraw_output=False, video_decoder='h264bsd', neon_uyvy=False,
-          neon_bgra_opt_in=False, runtime_acceleration=False, field_accel_detail=False):
+          neon_bgra_opt_in=False, runtime_acceleration=False, field_accel_detail=False,
+          settings_only=False, rom_evidence=None):
     if field_accel_detail and not runtime_acceleration:
         raise ValueError('Field acceleration counters require the selectable native video build')
     if runtime_acceleration and (neon_bgra or h264_neon_chroma):
         raise ValueError('Runtime acceleration cannot use an always-on NEON bench implementation')
-    dsp_video = video_decoder == 'dsp' or runtime_acceleration
-    directdraw_output = directdraw_output or runtime_acceleration
-    neon_uyvy = neon_uyvy or runtime_acceleration
-    neon_bgra_opt_in = neon_bgra_opt_in or runtime_acceleration
+    runtime_video = runtime_acceleration and not settings_only
+    dsp_video = video_decoder == 'dsp' or runtime_video
+    directdraw_output = directdraw_output or runtime_video
+    neon_uyvy = neon_uyvy or runtime_video
+    neon_bgra_opt_in = neon_bgra_opt_in or runtime_video
     if dsp_video and (virtual_lcd_bench or not h264_source or not bearssl_source):
         raise ValueError('The DSP experiment requires a native-window h264bsd fallback build')
     if neon_uyvy and not directdraw_output:
@@ -263,7 +265,7 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
     if directdraw_output and (virtual_lcd_bench or not h264_source or not bearssl_source):
         raise ValueError('DirectDraw output requires a native-window build with h264bsd and BearSSL')
     source = ROOT / 'src/ce'
-    exports = rom_exports()
+    exports = rom_exports(rom_evidence) if rom_evidence is not None else rom_exports()
     target_flags, decoder_flags = CODEGEN_FLAGS[codegen]
     options = (*target_flags, '-Wall', '-Wextra', '-Werror', '-ffreestanding', '-fshort-wchar',
                '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-nostdlib', '-static')
@@ -298,10 +300,11 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
             decoder_flags_extra = ('-finstrument-functions',) if h264_profile else ()
             decoder = build_library(compiler, decoder_source, work, options, 'h264',
                                     (f'-I{decoder_source}', *decoder_flags, *decoder_flags_extra), run_tool)
-        for target, unit, api, is_dll in (
-                (DRIVER, 'ce_aa_usb_client.c', DRIVER_API, True),
-                ('i30aa.exe', 'ce_aa_usb_settings.c', SETTINGS_API, False),
-                (NAVIGATION_MODULE, 'ce_aa_native_display.cpp', NATIVE_API, True)):
+        settings_target = ('i30aa.exe', 'ce_aa_usb_settings.c', SETTINGS_API, False)
+        targets = (settings_target,) if settings_only else (
+            (DRIVER, 'ce_aa_usb_client.c', DRIVER_API, True), settings_target,
+            (NAVIGATION_MODULE, 'ce_aa_native_display.cpp', NATIVE_API, True))
+        for target, unit, api, is_dll in targets:
             tls = target == DRIVER and tls_library is not None
             if runtime_acceleration and target == 'i30aa.exe':
                 api = (*api, 'WriteFile')
@@ -508,6 +511,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
+    parser.add_argument('--rom-exports', type=Path, help='Use a local GD13MY CE ROM export inventory')
+    parser.add_argument('--settings-only', action='store_true', help='Build only the WinCE settings executable')
     parser.add_argument('--bearssl-source', type=Path, help='Include the native TLS stage from an extracted BearSSL release')
     parser.add_argument('--h264-source', type=Path, help='Include the guest video channel and decoder for an authorized surface')
     parser.add_argument('--virtual-lcd-bench', action='store_true', help='Use the LCD in an isolated virtual-phone test image')
@@ -594,7 +599,7 @@ def main():
         parser.error('--audio-playback requires --h264-source')
     if args.audio_capture and not args.audio_playback:
         parser.error('--audio-capture requires --audio-playback')
-    if args.runtime_acceleration and (not args.h264_source or args.virtual_lcd_bench or
+    if args.runtime_acceleration and ((not args.h264_source and not args.settings_only) or args.virtual_lcd_bench or
                                       args.neon_bgra or args.h264_neon_chroma):
         parser.error('--runtime-acceleration requires native h264bsd and runtime-gated NEON')
     if args.field_accel_detail and not args.runtime_acceleration:
@@ -642,6 +647,7 @@ def main():
                    h264_neon_chroma=args.h264_neon_chroma, directdraw_output=args.directdraw_output,
                    video_decoder=args.video_decoder, neon_uyvy=args.neon_uyvy,
                    neon_bgra_opt_in=args.neon_bgra_opt_in, runtime_acceleration=args.runtime_acceleration,
+                   settings_only=args.settings_only, rom_evidence=args.rom_exports,
                    field_accel_detail=args.field_accel_detail)
     print(json.dumps(report, indent=2))
 

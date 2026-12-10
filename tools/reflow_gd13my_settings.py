@@ -1,0 +1,280 @@
+"""Build the .061 settings redesign from the sealed Home qualification APP."""
+
+from argparse import ArgumentParser
+from hashlib import sha256
+from pathlib import Path
+from struct import pack, pack_into, unpack_from
+
+from PIL import Image, ImageDraw, ImageOps
+
+from reflow_gd13my_native_pages import feature
+from retheme_gd13my_gcf import ARCHIVE_NAMES, AV, NAV, PHONE, app_files, index_layout, repack, validate_output_scope
+from retheme_gd13my_native_layout import panel, replace_bitmaps, source_bitmap
+
+
+SEALED = (
+    '7e82f5991f9e63d9f3d4b5792fd06fdf5ce191d823f904059ec158f963fd8955',
+    'ba7459b22f59d64c0167ffa8912cca2869029611b998964d9e648fdd36d00ce8',
+)
+ACCENT = '#6ba2d4'
+EDGE = '#365775'
+PAGE = '#0c1726'
+SURFACE = '#13243a'
+SETTINGS = {
+    50: ((0x1baa, 148), (0x1c7f, 149), (0x1d54, 150), (0x26fb, 163), (0x42c0, 153)),
+    51: ((0x8d6, 39), (0x9ab, 40), (0xa80, 41), (0x150c, 54), (0xcc0, 44)),
+    52: ((0x1111, 71), (0x11e6, 72), (0xb2, 73), (0x1f4e, 88), (0x154b, 74)),
+    91: ((0x429, 3), (0x4fe, 4), (0x5d3, 5), (0x8e8, 9), (0x813, 8)),
+}
+
+
+def isolated_art(data, artwork, *bindings):
+    """Clone a bitmap and redirect only the specified native shot records."""
+    index, count, base, shots = index_layout(data)
+    shot_start, = unpack_from('<I', data, 20)
+    number, owners = bindings[0]
+    directory = index + 20 * number
+    original = data[directory:directory + 16]
+    if len(bindings) == 1 and tuple(i for i, shot in enumerate(shots) if original in shot) == owners:
+        return replace_bitmaps(data, {number: artwork})
+    guid = sha256(b'GD13MY .061 settings artwork' + original + pack('<H', count)).digest()[:16]
+    if guid in data[index:shot_start]:
+        raise ValueError(f'Unrecognized settings bitmap binding {number}')
+    offset = base + unpack_from('<I', data, directory + 16)[0]
+    size = 7 + unpack_from('<I', data, offset + 3)[0]
+    shot_data = bytearray(data[shot_start:base])
+    for number, owners in bindings:
+        directory = index + 20 * number
+        original = data[directory:directory + 16]
+        for i in owners:
+            relative, = unpack_from('<I', data, 60 + i * 20)
+            end = relative + len(shots[i])
+            if original not in shots[i]:
+                raise ValueError(f'Unrecognized settings bitmap binding {number}')
+            shot_data[relative:end] = shot_data[relative:end].replace(original, guid)
+    prefix = bytearray(data[:shot_start])
+    pack_into('<HII', prefix, 18, count + 1, shot_start + 20, base + 20)
+    duplicate = (bytes(prefix) + guid + pack('<I', len(data) - base) + shot_data +
+                 data[base:] + data[offset:offset + size])
+    return replace_bitmaps(duplicate, {count: artwork})
+
+
+def move_control(result, start, shot, offset, original, target):
+    if unpack_from('<5H', shot, offset) != original:
+        raise ValueError(f'Unexpected settings control at {offset:#x}')
+    pack_into('<4H', result, start + offset, *target)
+
+
+def settings_canvas():
+    image = Image.new('RGB', (800, 480), PAGE)
+    draw = ImageDraw.Draw(image)
+    header = '#142944'
+    draw.rectangle((0, 0, 799, 75), fill=header)
+    draw.line((0, 75, 799, 75), fill=EDGE)
+    return image
+
+
+def button_face(source, state, *, arrow=None):
+    width, height = source.size
+    image = Image.new('RGB', source.size, source.getpixel((0, 0)))
+    colors = (
+        ('#fafcff', '#e4edf6', '#a2b8cc', '#ffffff'),
+        ('#ceddec', '#b9cce0', '#789aba', '#e5eff9'),
+        ('#aab8c7', '#94a3b3', '#647c93', '#c1ccd8'),
+        ('#d9efff', '#bedbef', '#6da6d7', '#f4faff'),
+    )[state]
+    panel(image, (0, 0, width, height), 9, *colors)
+    draw = ImageDraw.Draw(image)
+    if state == 3:
+        line = min(52, width - 20)
+        draw.rounded_rectangle(((width - line) // 2, height - 6, (width + line) // 2, height - 4),
+                               1, fill='#4c87b6')
+    if arrow:
+        x, y = width // 2, height // 2
+        direction, doubled = arrow
+        for shift in ((-4, 4) if doubled else (0,)):
+            y_offset = y + shift
+            draw.line(((x - 9, y_offset - 4 * direction), (x, y_offset + 5 * direction),
+                       (x + 9, y_offset - 4 * direction)), fill='#274a68' if state != 2 else '#526981', width=3,
+                      joint='curve')
+    return image
+
+
+def nav_setting_art(data):
+    result = {}
+    for number, state in ((1398, 3), (1399, 0), (1400, 1), (1219, 3), (1220, 0), (1221, 1)):
+        result[number] = button_face(source_bitmap(data, number), state)
+    for state, number in enumerate((2197, 2198, 2199)):
+        source = source_bitmap(data, number)
+        image = button_face(source, 0 if state == 0 else 1)
+        # The ROM button does not have a separate caption control. Carry over its ink only.
+        lane = (4, 15, source.width-4, source.height-14)
+        ink = ImageOps.grayscale(source.crop(lane)).point(lambda p: max(0, min(255, (90-p)*4)))
+        image.paste((21, 49, 73), lane, ink)
+        result[number] = image
+    for base, direction, doubled in ((45, 1, False), (51, 1, True), (57, -1, True), (63, -1, False)):
+        for state in range(3):
+            number = base + 2 * state
+            result[number] = button_face(source_bitmap(data, number), state, arrow=(direction, doubled))
+    for number in (1401, 1413, 1414, 1421, 1424, 1432, 1433):
+        source = source_bitmap(data, number)
+        # Original GCF captions are rendered separately. Extend the larger surface across related rows.
+        image = Image.new('RGB', source.size, source.getpixel((0, 0)))
+        width, height = image.size
+        draw = ImageDraw.Draw(image)
+        heading = number in (1401, 1413)
+        draw.rounded_rectangle((0, 0, width-1, height-1), 7, fill='#1a314a' if heading else SURFACE)
+        draw.line((7, height-2, width-8, height-2), fill='#314d68')
+        if heading:
+            draw.rounded_rectangle((3, 10, 5, height-12), 1, fill=ACCENT)
+        result[number] = image
+    for number in (584, 590):
+        source = source_bitmap(data, number)
+        mark = Image.new('RGB', source.size, source.getpixel((0, 0)))
+        width, height = mark.size
+        draw = ImageDraw.Draw(mark)
+        checked = number == 590
+        draw.rounded_rectangle((3, 2, width-4, height-3), 5,
+                               fill='#3774a7' if checked else '#152f47', outline=ACCENT, width=2)
+        if checked:
+            draw.line(((9, 15), (14, 20), (23, 10)), fill='#f5fbff', width=3)
+        result[number] = mark
+    track = source_bitmap(data, 823)
+    track = Image.new('RGB', track.size, track.getpixel((0, 0)))
+    ImageDraw.Draw(track).rounded_rectangle((5, 1, 11, track.height-2), 3, fill='#284258')
+    result[823] = track
+    thumb = source_bitmap(data, 87)
+    thumb = Image.new('RGB', thumb.size, thumb.getpixel((0, 0)))
+    ImageDraw.Draw(thumb).rounded_rectangle((0, 1, 6, thumb.height-2), 3, fill='#80acca')
+    result[87] = thumb
+    return result
+
+
+def software_information():
+    image = settings_canvas()
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((23, 98, 776, 275), 11, fill='#12273a', outline=EDGE)
+    draw.rectangle((262, 99, 774, 273), fill=SURFACE)
+    draw.line((261, 99, 261, 273), fill=EDGE)
+    for y in (142, 186, 230):
+        draw.line((38, y, 762, y), fill='#2b455d')
+    draw.rounded_rectangle((23, 288, 776, 397), 11, fill='#0f2032', outline='#29445e')
+    return image
+
+
+def navigation_settings(data):
+    _, _, _, shots = index_layout(data)
+    result = bytearray(data)
+    system = shots[46]
+    start = unpack_from('<I', data, 20)[0] + unpack_from('<I', data, 60 + 46 * 20)[0]
+    matte = settings_canvas()
+    system_art = {}
+    for at, text, current_y, y, event, states, symbol in (
+            (0xd30, 0xd7a, 124, 138, 2, (184, 185, 887), 'satellite'),
+            (0xc5b, 0xca5, 263, 243, 3, (194, 195, 891), 'document')):
+        move_control(result, start, system, at, (251, current_y, 298, 108, event), (100, y, 600, 84))
+        if unpack_from('<4I', system, text+7) != (84, 0, 282, 108):
+            raise ValueError('Unexpected system tile caption geometry')
+        pack_into('<4I', result, start+text+7, 92, 0, 574, 84)
+        for state, number in enumerate(states):
+            face = matte.crop((100, y, 700, y + 84))
+            system_art[number] = feature(face, (0, 0, 600, 84), 13, symbol, (46, 42), 33, state,
+                                         light_press=True)
+    for page, controls in SETTINGS.items():
+        start = unpack_from('<I', data, 20)[0] + unpack_from('<I', data, 60 + page * 20)[0]
+        for column, (offset, event) in enumerate(controls[:4]):
+            x = 24 + column * 190
+            move_control(result, start, shots[page], offset, (x, 87, 182, 57, event), (x, 79, 182, 57))
+        offset, event = controls[-1]
+        move_control(result, start, shots[page], offset, (658, 412, 129, 53, event), (656, 409, 129, 53))
+    data = replace_bitmaps(bytes(result), system_art, resize_owners=(46,))
+    data = isolated_art(data, matte, (974, (50, 51, 52)), (973, (46,)))
+    data = isolated_art(data, software_information(), (2042, (103,)))
+    for number, artwork in nav_setting_art(data).items():
+        directory, _, _, owners = index_layout(data)
+        guid = data[directory + number*20:directory + number*20+16]
+        referenced = tuple(i for i in SETTINGS if guid in owners[i])
+        if referenced:
+            data = isolated_art(data, artwork, (number, referenced))
+    return data
+
+
+def label_art(source):
+    # Keep the stock bitmap captions and remove the busy matte underneath their ink.
+    output = Image.new('RGB', source.size, '#142740')
+    ink = ImageOps.grayscale(source).point(lambda p: max(0, min(255, (p-87)*2)))
+    output.paste((236, 245, 255), mask=ink)
+    return output
+
+
+def setting_popup(source):
+    # Bright neutral frame pixels take the Settings palette. Keep the icon and label area.
+    width, height = source.size
+    palette = []
+    for index, (r, g, b) in enumerate(source.get_flattened_data()):
+        y, x = divmod(index, width)
+        frame = x < 9 or x >= width-9 or y < 7 or y >= height*4//5
+        if frame and r >= 76 and b >= r and 0 <= b-r < 53 and abs(r-g) < 38:
+            light = (r+g+b)//3
+            palette.append((28+light//7, 53+light//6, 80+light//5))
+        else:
+            palette.append((r,g,b))
+    result = source.copy()
+    result.putdata(palette)
+    return result
+
+
+def connectivity_settings(data):
+    captions = (176,177,178,179,191,192,196,197,206,207,208,209,210,211,214,215,220,221,226,227)
+    replacements = {number: label_art(source_bitmap(data, number)) for number in captions}
+    for number in (247, 248, 249, 250, 251):
+        replacements[number] = setting_popup(source_bitmap(data, number))
+    return replace_bitmaps(data, replacements)
+
+
+def av_settings(data):
+    replacements = {}
+    for number in (545,654):
+        source = source_bitmap(data, number)
+        if source.size != (800,400):
+            raise ValueError('Unexpected sound settings size')
+        result = Image.new('RGB', source.size, PAGE)
+        draw = ImageDraw.Draw(result)
+        draw.rounded_rectangle((16,16,783,310), 15, fill=SURFACE)
+        draw.line((390,39,390,286), fill=EDGE)
+        for y in (94, 159, 224):
+            draw.line((423,y,760,y), fill='#1e344b')
+        # Preserve the original seating grid and its live pointer coordinates.
+        bounds = (89,40,324,288)
+        result.paste(source.crop(bounds),bounds[:2])
+        replacements[number] = result
+    replacements[527] = label_art(source_bitmap(data,527))
+    return replace_bitmaps(data, replacements)
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('baseline', type=Path)
+    parser.add_argument('output', type=Path)
+    parser.add_argument('--aa-settings', type=Path)
+    args = parser.parse_args()
+    out = validate_output_scope(args.output)
+    package = tuple((args.baseline/name).read_bytes() for name in ARCHIVE_NAMES)
+    if tuple(sha256(data).hexdigest() for data in package) != SEALED:
+        raise ValueError('Expected the sealed .061 Home qualification v4 APP')
+    members = dict(app_files(*package))
+    updated = {NAV: navigation_settings(members[NAV]), AV: av_settings(members[AV]),
+               PHONE: connectivity_settings(members[PHONE])}
+    if args.aa_settings:
+        from build_gd13my_aa_lab import read_ce_app
+        updated['/Application/NAVI/i30aa.exe'] = read_ce_app(args.aa_settings, dll=False)
+    archive = repack(*package, updated, resize=tuple(updated))
+    if dict(app_files(*archive)) != members | updated:
+        raise ValueError('Settings APP did not round-trip')
+    out.mkdir(parents=True, exist_ok=False)
+    for name, data in zip(ARCHIVE_NAMES,archive,strict=True):
+        (out/name).write_bytes(data)
+
+
+if __name__ == '__main__':
+    main()
