@@ -49,15 +49,27 @@ NAVIGATION_CONSENT_NAVY_APPROVED = ((368, 390, b'\x18\x49\x84'), (433, 402, b'\x
                                     (355, 409, b'\x18\x41\x7b'), (398, 398, b'\xbd\xe7\xff'),
                                     (390, 358, b'\x10\x1c\x31'))
 NAVIGATION_CONSENT_TAP = (400, 420)
+NAVIGATION_CONSENT_NAVY_RAISED = (
+    *((x, y - 15, color) for x, y, color in NAVIGATION_CONSENT_NAVY_APPROVED[:-1]),
+    NAVIGATION_CONSENT_NAVY_APPROVED[-1],
+)
 USB_TEST_READY = b'i30 USB attach ready. Connect Samsung phone.'
 USB_TEST_SUCCESS = b'Phone answered the Android Auto version request.\r\n'
 USB_TEST_FAILURE = b'USB accessory found, but the version request failed.\r\n'
 
 
+def navigation_consent_point(display):
+    if display.scanout_matches(800, 480, NAVIGATION_CONSENT_NAVY_RAISED):
+        return 400, 390
+    if any(display.scanout_matches(800, 480, pixels) for pixels in (
+            NAVIGATION_CONSENT_ENABLED, NAVIGATION_CONSENT_RESTYLED,
+            NAVIGATION_CONSENT_NAVY, NAVIGATION_CONSENT_NAVY_APPROVED)):
+        return NAVIGATION_CONSENT_TAP
+    return None
+
+
 def navigation_consent_enabled(display):
-    return any(display.scanout_matches(800, 480, pixels) for pixels in (
-        NAVIGATION_CONSENT_ENABLED, NAVIGATION_CONSENT_RESTYLED,
-        NAVIGATION_CONSENT_NAVY, NAVIGATION_CONSENT_NAVY_APPROVED))
+    return navigation_consent_point(display) is not None
 
 
 class IgnoreViewerMessages:
@@ -407,6 +419,9 @@ class WindowedRun(KernelRun):
             self.micom.request_display('navigation')
             self.micom.reply(packet)
             self.messages.put(('menu', f'{name} · MICOM 입력 전송'))
+        elif button in ('clock_short', 'clock_held'):
+            self.micom.panel_clock(held=button == 'clock_held')
+            self.messages.put(('menu', 'CLOCK · MICOM 입력 전송'))
         return True
 
     def recover_usb_link(self, reason):
@@ -1590,6 +1605,8 @@ def main():
     panel_button('목적지 (F4)', '<F4>', 'destination')
     panel_button('볼륨 − (F7)', '<F7>', 'volume_down')
     panel_button('볼륨 + (F8)', '<F8>', 'volume_up')
+    root.bind_all('<F9>', lambda _event: queue_panel('clock_short'))
+    root.bind_all('<F10>', lambda _event: queue_panel('clock_held'))
     bezel.bind('<MouseWheel>', lambda event: queue_panel('volume_up' if event.delta > 0 else 'volume_down'))
     if args.usb_port:
         tk.Button(bezel, text='USB 다시 연결', command=lambda: queue_panel('usb')).pack(side='right', padx=3)

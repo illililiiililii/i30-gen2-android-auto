@@ -1,10 +1,18 @@
 /* Read the radio state on the stock AV application's dispatch thread. */
 #include "gd13my_home_radio.h"
+#include "gd13my_home_clock.h"
 #include "ce_aa_native_win.h"
 
 typedef unsigned (*ReadScalar)(void);
 typedef const unsigned *(*ReadStatus)(void);
 typedef const CE_WCHAR *(*ReadTitle)(void);
+typedef struct {
+    uint32_t duration;
+    const CE_WCHAR *title;
+    uint32_t remaining[4];
+} UsbFileInfo;
+_Static_assert(sizeof(UsbFileInfo) == 24, "Unexpected .061 USB file info size");
+
 typedef struct {
     CE_HANDLE window;
     uint32_t tick, published, published_controls;
@@ -18,7 +26,11 @@ typedef struct {
     ReadTitle ipod_title;
     void (*ipod_previous)(void), (*ipod_next)(void), (*ipod_toggle)(void);
     void (*usb_toggle)(void);
+    int (*usb_file)(UsbFileInfo *);
+    void (*usb_previous)(unsigned, unsigned), (*usb_next)(unsigned, unsigned);
+    void (*preset_read)(unsigned);
     int32_t published_title;
+    uint32_t clock_tick;
 } AvBridge;
 _Static_assert(sizeof(AvBridge) <= 128, "AV state exceeds the PE reservation");
 extern AvBridge av_bridge;
@@ -28,6 +40,33 @@ void (*GetProcAddressW(CE_HANDLE, const CE_WCHAR *))(void);
 CE_HANDLE FindWindowW(const CE_WCHAR *, const CE_WCHAR *);
 uint32_t GetTickCount(void);
 void i30_home_publish_radio(void);
+
+int i30_home_clock_key(const uint8_t *packet)
+{
+    /* The V850 sends E0 02 75 01 for the short CLOCK action and 02
+     * for the held action. This hook runs only in the stock short branch. */
+    if (!packet || packet[0] != 0xe0 || packet[1] != 2 || packet[2] != 0x75 || packet[3] != 1)
+        return 0;
+    CE_HANDLE listener = FindWindowW(I30_HOME_CLOCK_CLASS,0);
+    if (!listener)
+        return 0;
+    if (!i30_stock_display_safe() || FindWindowW(I30_HOME_PROJECTION_CLASS,0) ||
+        FindWindowW(I30_HOME_PANEL_CLASS,0))
+        return 1;
+    const uint32_t now = GetTickCount();
+    if (av_bridge.clock_tick && now - av_bridge.clock_tick < 400)
+        return 1;
+    CE_HANDLE system = GetModuleHandleW(L"LibSystem.dll");
+    if (!system)
+        return 0;
+    void (*change_display)(unsigned) =
+        (void (*)(unsigned))GetProcAddressW(system,L"lSystemRequestDispChange");
+    if (!change_display || !PostMessageW(listener,I30_HOME_CLOCK_REQUEST,now,0))
+        return 0;
+    av_bridge.clock_tick = now;
+    change_display(2);
+    return 1;
+}
 
 static int32_t request_proc(CE_HANDLE window, uint32_t msg, uint32_t owner, int32_t value)
 {
@@ -96,6 +135,12 @@ static int32_t publish_title(volatile HomeRadioState *snapshot, const CE_WCHAR *
     return ready;
 }
 
+static int valid_frequency(unsigned band, unsigned frequency)
+{
+    return (band == 0x71 && frequency >= 500 && frequency <= 1800) ||
+           ((band == 0x81 || band == 0x82) && frequency >= 8750 && frequency <= 10800);
+}
+
 void i30_home_publish_radio(void)
 {
     AvBridge *bridge = &av_bridge;
@@ -133,6 +178,7 @@ void i30_home_publish_radio(void)
         bridge->presets = (ReadStatus)GetProcAddressW(radio, L"lRadioGetPresetPointer");
         bridge->previous = GetProcAddressW(radio, L"lRadioSeekDown");
         bridge->next = GetProcAddressW(radio, L"lRadioSeekUp");
+        bridge->preset_read = (void (*)(unsigned))GetProcAddressW(radio, L"lRadioPresetRead");
         bridge->open = (void (*)(unsigned))GetProcAddressW(system, L"lSystemRequestDispChange");
         bridge->drive = (ReadScalar)GetProcAddressW(system, L"lSystemGetDriveState");
         CE_HANDLE ipod = GetModuleHandleW(L"LibIPOD.dll");
@@ -152,24 +198,29 @@ void i30_home_publish_radio(void)
         if (usb) {
             bridge->usb_playback = (ReadScalar)GetProcAddressW(usb, L"lUSBmmGetPlayStatus");
             bridge->usb_toggle = GetProcAddressW(usb, L"lUSBmmPause");
+            bridge->usb_file = (int (*)(UsbFileInfo *))GetProcAddressW(usb, L"lUSBmmGetCurFileInfo");
+            bridge->usb_previous = (void (*)(unsigned,unsigned))GetProcAddressW(usb, L"lUSBmmPrev");
+            bridge->usb_next = (void (*)(unsigned,unsigned))GetProcAddressW(usb, L"lUSBmmNext");
         }
         if (!bridge->source || !bridge->status || !bridge->band)
             return;
     }
     const unsigned source = bridge->source();
     unsigned sample = 0;
+    unsigned available_presets = 0;
     if (source == 1 || source == 0x71 || source == 0x81 || source == 0x82) {
         const unsigned band = bridge->band();
         const unsigned *status = bridge->status();
         const unsigned frequency = status ? status[0] : 0;
-        if ((band == 0x71 && frequency >= 500 && frequency <= 1800) ||
-            ((band == 0x81 || band == 0x82) && frequency >= 8750 && frequency <= 10800))
-        {
+        if (valid_frequency(band, frequency)) {
             sample = (band << 16) | frequency;
             const unsigned *presets = bridge->presets ? bridge->presets() : 0;
-            for (unsigned i = 0; presets && i < 6; ++i)
+            for (unsigned i = 0; presets && i < HOME_AV_PRESET_COUNT; ++i) {
+                if (valid_frequency(band, presets[i]))
+                    available_presets |= 1U << (HOME_AV_PRESET_SHIFT + i);
                 if (presets[i] == frequency)
                     sample |= 1U << (24 + i);
+            }
         }
     }
     CE_HANDLE panel = FindWindowW(I30_HOME_PANEL_CLASS, 0);
@@ -179,6 +230,7 @@ void i30_home_publish_radio(void)
         void (*next)(void) = sample ? bridge->next : 0;
         const CE_WCHAR *title = 0;
         void (*toggle)(void) = 0;
+        int usb_seek = 0;
         if (controls == HOME_AV_USB && bridge->usb_playback) {
             /* .061 LibUSB maps codec playback and pause to 2 and 3.
              * Its Pause export switches between the two stock states. */
@@ -186,6 +238,11 @@ void i30_home_publish_radio(void)
             if (playback == 2 || playback == 3) {
                 controls |= HOME_AV_MEDIA_READY | (playback == 2 ? HOME_AV_PLAYING : HOME_AV_PAUSED);
                 toggle = bridge->usb_toggle;
+                usb_seek = bridge->usb_previous && bridge->usb_next;
+                UsbFileInfo file;
+                file.title = 0;
+                if (bridge->usb_file && bridge->usb_file(&file) == 0)
+                    title = file.title;
             }
         } else if (controls == HOME_AV_IPOD && bridge->ipod_connection) {
             if (bridge->ipod_connection() >= 2) {
@@ -212,8 +269,10 @@ void i30_home_publish_radio(void)
         }
         if (bridge->drive && bridge->drive() == 0) {
             if ((sample || controls) && bridge->listener) {
-                if (previous && next)
+                if ((previous && next) || usb_seek)
                     controls |= HOME_AV_CAN_SEEK;
+                if (sample && bridge->preset_read)
+                    controls |= available_presets;
                 if (toggle)
                     controls |= HOME_AV_CAN_PLAY_PAUSE;
                 if (bridge->open)
@@ -231,11 +290,18 @@ void i30_home_publish_radio(void)
             if (command && panel && owner == (uint32_t)(uintptr_t)panel &&
                 context == home_source_context(sample, controls) &&
                 GetTickCount() - tick <= 1500 && i30_stock_display_safe()) {
-                if (command == HOME_AV_PREVIOUS && (controls & HOME_AV_CAN_SEEK))
-                    previous();
-                else if (command == HOME_AV_NEXT && (controls & HOME_AV_CAN_SEEK))
-                    next();
-                else if (command == HOME_AV_OPEN && (controls & HOME_AV_CAN_OPEN))
+                if ((command == HOME_AV_PREVIOUS || command == HOME_AV_NEXT) &&
+                    (controls & HOME_AV_CAN_SEEK)) {
+                    if (usb_seek)
+                        (command == HOME_AV_PREVIOUS ? bridge->usb_previous : bridge->usb_next)(1, 0);
+                    else
+                        (command == HOME_AV_PREVIOUS ? previous : next)();
+                } else if (command >= HOME_AV_PRESET_FIRST &&
+                           command < HOME_AV_PRESET_FIRST + HOME_AV_PRESET_COUNT) {
+                    const unsigned index = (unsigned)command - HOME_AV_PRESET_FIRST;
+                    if (controls & (1U << (HOME_AV_PRESET_SHIFT + index)))
+                        bridge->preset_read(index);
+                } else if (command == HOME_AV_OPEN && (controls & HOME_AV_CAN_OPEN))
                     bridge->open(3);
                 else if (command == HOME_AV_PLAY_PAUSE && (controls & HOME_AV_CAN_PLAY_PAUSE))
                     toggle();

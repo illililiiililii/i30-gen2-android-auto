@@ -14,7 +14,7 @@ import pefile
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_CODE
 from unicorn.arm_const import (
     UC_ARM_REG_CPSR, UC_ARM_REG_FP, UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0,
-    UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R6, UC_ARM_REG_R7, UC_ARM_REG_SB, UC_ARM_REG_R8,
+    UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7, UC_ARM_REG_SB, UC_ARM_REG_R8,
     UC_ARM_REG_SP,
 )
 
@@ -55,6 +55,8 @@ class HomeArmTests(unittest.TestCase):
         self.foreground = MAP
         self.tick = 200
         self.camera = False
+        self.clock_record = None
+        self.clock_windows = 0
         self.cpu.hook_add(UC_HOOK_CODE,self.at_code)
 
     def at_code(self,cpu,pc,size,arg):
@@ -78,10 +80,21 @@ class HomeArmTests(unittest.TestCase):
             result = 0x56 if 'StockCamera' in name else 0x55
         elif api == 'WaitForSingleObject':
             result = 258 if cpu.reg_read(UC_ARM_REG_R0) == 0x56 and not self.camera else 0
+        elif api == 'CreateFileW':
+            result = 0xffffffff if self.clock_record is None else 0x57
+        elif api == 'ReadFile':
+            record = self.clock_record[:cpu.reg_read(UC_ARM_REG_R2)]
+            cpu.mem_write(cpu.reg_read(UC_ARM_REG_R1),record)
+            cpu.mem_write(cpu.reg_read(UC_ARM_REG_R3),pack('<I',len(record)))
+            result = 1
+        elif api == 'CreateWindowExW':
+            self.clock_windows += 1
+            result = 0x610
         else:
             result = {'GetForegroundWindow':self.foreground,'GetLastError':183,
                       'CloseHandle':1,'FindWindowW':0,'GetParent':0,'GetWindowThreadProcessId':0,
                       'GetClientRect':0,'InvalidateRect':1,'DestroyWindow':1,'OutputDebugStringW':0,
+                      'GetModuleHandleW':0x600,'RegisterClassW':1,
                       'GetTickCount':self.tick}.get(api)
         if result is None:
             raise AssertionError(api)
@@ -104,6 +117,17 @@ class HomeArmTests(unittest.TestCase):
 
     def active(self):
         self.cpu.mem_write(self.state,pack('<10I',1,MAP,PANEL,0,0,0,0,0,MAP,0))
+
+    def test_clock_opt_in_requires_the_complete_persisted_record(self):
+        valid = b'I30C\x01\x01\xa5\x5a'
+        self.tick = 4500
+        for record, expected in ((None,0),(valid[:4],0),(valid[:-1]+b'\0',0),(valid+b'\0',0),(valid,1)):
+            with self.subTest(record=record):
+                self.cpu.mem_write(self.state,bytes(192))
+                self.clock_record = record
+                self.clock_windows = 0
+                self.msg(0x200,100,100,preprocess=True)
+                self.assertEqual(self.clock_windows,expected)
 
     def test_full_map_receives_right_contact_as_before(self):
         self.assertEqual(self.msg(0x201,610,235),(0xc65000,MAP,610))
@@ -218,6 +242,14 @@ class AvBridgeArmTests(unittest.TestCase):
         self.ipod_seek = []
         self.usb_status = 0
         self.usb_toggle = 0
+        self.usb_title = False
+        self.usb_seek = []
+        self.presets = []
+        self.clock_enabled = False
+        self.testing_clock = False
+        self.camera = self.projecting = False
+        self.clock_posts = []
+        self.display_requests = []
         self.routes = {
             'GetModuleHandleW':lambda:0x600,
             'GetProcAddressW':self.get_symbol,
@@ -225,7 +257,7 @@ class AvBridgeArmTests(unittest.TestCase):
             'CreateFileMappingW':lambda:0x601,
             'MapViewOfFile':lambda:STACK,
             'CloseHandle':lambda:1,
-            'FindWindowW':lambda:PANEL,
+            'FindWindowW':self.find_window,
             'PostMessageW':self.post,
             'lSystemGetCurDevID':lambda:self.source,
             'lRadioGetBand':lambda:self.band,
@@ -233,7 +265,9 @@ class AvBridgeArmTests(unittest.TestCase):
             'lRadioGetPresetPointer':lambda:STACK+0x200,
             'lRadioSeekDown':lambda:self.seek.append(-1) or 0,
             'lRadioSeekUp':lambda:self.seek.append(1) or 0,
-            'lSystemRequestDispChange':lambda:0,
+            'lRadioPresetRead':lambda:self.presets.append(self.cpu.reg_read(UC_ARM_REG_R0)) or 0,
+            'lSystemRequestDispChange':lambda:self.display_requests.append(
+                self.cpu.reg_read(UC_ARM_REG_R0)) or 0,
             'lSystemGetDriveState':lambda:self.drive,
             'lIPODGetConnectStatus':lambda:self.ipod_connection,
             'lIPODGetIsStatusReceived':lambda:self.ipod_status_received,
@@ -244,6 +278,9 @@ class AvBridgeArmTests(unittest.TestCase):
             'lIPODNext':lambda:self.ipod_seek.append(1) or 0,
             'lUSBmmGetPlayStatus':lambda:self.usb_status,
             'lUSBmmPause':self.toggle_usb,
+            'lUSBmmGetCurFileInfo':self.usb_file_info,
+            'lUSBmmPrev':lambda:self.skip_usb(-1),
+            'lUSBmmNext':lambda:self.skip_usb(1),
             'lAuxGetFlagConnect':lambda:0,
             'InterlockedExchange':self.exchange,
             'CreateEventW':lambda:0x50,
@@ -270,6 +307,15 @@ class AvBridgeArmTests(unittest.TestCase):
         self.listener_proc = word(self.cpu,cls+4)
         return 1
 
+    def find_window(self):
+        address = self.cpu.reg_read(UC_ARM_REG_R0)
+        name = self.cpu.mem_read(address,100).decode('utf-16le',errors='replace').split(chr(0),1)[0]
+        if name == 'I30.GD13MY.Home.Clock.1':
+            return 0x620 if self.clock_enabled else 0
+        if name == 'I30.GD13MY.NavigationProjection.1':
+            return 0x621 if self.projecting else 0
+        return 0 if self.testing_clock else PANEL
+
     def exchange(self):
         address = self.cpu.reg_read(UC_ARM_REG_R0)
         prior = word(self.cpu,address)
@@ -278,7 +324,7 @@ class AvBridgeArmTests(unittest.TestCase):
 
     def stock_latch(self):
         self.waits += 1
-        return 0 if self.waits % 2 else 258
+        return 0 if self.waits % 2 or self.camera else 258
 
     def toggle_ipod(self):
         self.ipod_toggle += 1
@@ -288,6 +334,18 @@ class AvBridgeArmTests(unittest.TestCase):
         self.usb_toggle += 1
         return 0
 
+    def usb_file_info(self):
+        if not self.usb_title:
+            return 0xffffffff
+        file = self.cpu.reg_read(UC_ARM_REG_R0)
+        self.cpu.mem_write(file,pack('<6I',2000,STACK+0x300,0,0,0,0))
+        return 0
+
+    def skip_usb(self,direction):
+        args = self.cpu.reg_read(UC_ARM_REG_R0),self.cpu.reg_read(UC_ARM_REG_R1)
+        self.usb_seek.append((direction,args))
+        return 0
+
     def command(self, owner, tick, command, context=None):
         if context is None:
             context = (word(self.cpu,STACK) & 0x00ff0000) | (word(self.cpu,STACK+4) & 0x700)
@@ -295,13 +353,18 @@ class AvBridgeArmTests(unittest.TestCase):
         self.cpu.mem_write(STACK+156,pack('<I',context))
 
     def post(self):
+        if self.cpu.reg_read(UC_ARM_REG_R1) == 0x8053:
+            self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R0),0x620)
+            self.clock_posts.append(self.cpu.reg_read(UC_ARM_REG_R2))
+            return 1
         self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R0),PANEL)
         self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R1),0x8051)
         self.published.append(self.cpu.reg_read(UC_ARM_REG_R2))
         return 1
 
     def call_stub(self,cpu,pc,size,args):
-        if pc in (0x25f50,STOP):
+        if pc in (0x24f28,0x25f50,STOP):
+            self.stop_pc = pc
             cpu.emu_stop()
         elif pc in self.stubs:
             cpu.reg_write(UC_ARM_REG_R0,self.routes[self.stubs[pc]]())
@@ -321,6 +384,36 @@ class AvBridgeArmTests(unittest.TestCase):
                           (UC_ARM_REG_R3,0),(UC_ARM_REG_LR,STOP),(UC_ARM_REG_SP,STACK+0x1000)):
             self.cpu.reg_write(reg,value)
         self.cpu.emu_start(self.listener_proc,0,count=6000)
+
+    def clock(self, packet=b'\xe0\x02\x75\x01'):
+        self.testing_clock = True
+        self.cpu.mem_write(STACK+8,pack('<I',0))
+        self.cpu.mem_write(STACK+0x500,packet)
+        self.cpu.reg_write(UC_ARM_REG_R5,STACK+0x500)
+        self.cpu.reg_write(UC_ARM_REG_SP,STACK+0x1000)
+        self.cpu.emu_start(0x24f24,0,count=6000)
+        return self.stop_pc
+
+    def test_stock_clock_default_and_held_packets_fall_through(self):
+        self.assertEqual(self.clock(),0x24f28)
+        self.assertEqual(self.cpu.reg_read(UC_ARM_REG_R3),0x9f6bc)
+        self.clock_enabled = True
+        self.assertEqual(self.clock(b'\xe0\x02\x75\x02'),0x24f28)
+        self.assertEqual(self.clock_posts,[])
+
+    def test_opt_in_clock_uses_stock_display_request_once_and_respects_preemption(self):
+        self.clock_enabled = True
+        self.assertEqual(self.clock(),0x25f50)
+        self.tick += 200
+        self.assertEqual(self.clock(),0x25f50)
+        self.tick += 400
+        self.camera = True
+        self.assertEqual(self.clock(),0x25f50)
+        self.camera = False
+        self.projecting = True
+        self.assertEqual(self.clock(),0x25f50)
+        self.assertEqual(self.clock_posts,[500])
+        self.assertEqual(self.display_requests,[2])
 
     def test_broadcasts_actual_changed_radio_and_clears_on_source_switch(self):
         expected = (0x81<<16) | (1<<24) | 9450
@@ -345,6 +438,17 @@ class AvBridgeArmTests(unittest.TestCase):
         self.command(PANEL+1,500,1)
         self.sample(9450,[9450,0,0,0,0,0])
         self.assertEqual(self.seek,[1])
+
+    def test_preset_only_reads_an_available_slot_for_the_original_band(self):
+        self.sample(9450,[9450,9670,0,0,0,0])
+        self.command(PANEL,500,6)
+        self.wake_listener(PANEL)
+        self.command(PANEL,500,7)
+        self.wake_listener(PANEL)
+        self.command(PANEL,500,5)
+        self.band = self.source = 0x71
+        self.sample(999,[999,0,0,0,0,0])
+        self.assertEqual(self.presets,[1])
 
     def test_listening_window_drains_only_its_current_home_request(self):
         self.sample(9450,[9450,0,0,0,0,0])
@@ -408,7 +512,25 @@ class AvBridgeArmTests(unittest.TestCase):
         self.assertEqual(self.usb_toggle,0)
         self.usb_status = 2
         self.sample(0,[0]*6)
-        self.assertEqual(word(self.cpu,STACK+4),0x236)
+        self.assertEqual(word(self.cpu,STACK+4),0x237)
         self.command(PANEL,500,4)
         self.wake_listener(PANEL)
         self.assertEqual(self.usb_toggle,1)
+
+    def test_usb_uses_stock_current_file_and_skip_arguments_then_clears_on_detach(self):
+        self.source = 0xa1
+        self.usb_status = 3
+        self.usb_title = True
+        self.cpu.mem_write(STACK+0x300, 'USB 실제 곡\0'.encode('utf-16le'))
+        self.sample(0,[0]*6)
+        self.assertTrue(self.cpu.mem_read(STACK+28,128).decode('utf-16le').startswith('USB 실제 곡\0'))
+        for direction in (1,2):
+            self.command(PANEL,500,direction)
+            self.wake_listener(PANEL)
+        self.assertEqual(self.usb_seek,[(-1,(1,0)),(1,(1,0))])
+        self.command(PANEL,500,2)
+        self.usb_status = 0
+        self.usb_title = False
+        self.wake_listener(PANEL)
+        self.assertEqual(self.usb_seek,[(-1,(1,0)),(1,(1,0))])
+        self.assertEqual(self.cpu.mem_read(STACK+28,2),b'\0\0')

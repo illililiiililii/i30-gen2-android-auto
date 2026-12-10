@@ -35,8 +35,8 @@ from patch_gd13my_display import DISPLAY_HASHES
 from patch_gd13my_settings import NAVIGATION, verify_stock
 from summarize_gd13my_field_log import LOG_LIMIT, summarize as summarize_field_log
 from view_gd13my import (AppPartitionOverlay, DISK_START_LBA, IgnoreViewerMessages,
-                         NAVIGATION_CONSENT_TAP, NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET,
-                         TOUCH_SAMPLE_TICKS, WindowedRun, navigation_consent_enabled)
+                         NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET,
+                         TOUCH_SAMPLE_TICKS, WindowedRun, navigation_consent_point)
 
 sys.path.insert(0, str(kernel.ROOT / 'src'))
 from i30_receiver import schema
@@ -788,8 +788,9 @@ class NativeMenuVideoRun(GuestVideoRun):
         WindowedRun.publish_frame(self)
         if not self.consent_tap_sent and b'Showing NAVI AGREE BUTTON' in self.uart.output:
             # The stock disabled button has grey text at these glyph positions.
-            if navigation_consent_enabled(self.display):
-                self.tap(*NAVIGATION_CONSENT_TAP)
+            point = navigation_consent_point(self.display)
+            if point is not None:
+                self.tap(*point)
                 self.consent_tap_sent = True
         if self.navigation_ready and not self.menu_requested:
             # The NAVIMENU hard key still brings the stock map forward in the

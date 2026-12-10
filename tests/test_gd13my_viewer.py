@@ -17,11 +17,22 @@ from gd13my_radio import VirtualRadio
 from view_gd13my import (
     AppPartitionOverlay, NAVIGATION_MENU_ACK, PROJECTION_RELEASED, USB_RECOVERY_LIMIT,
     USB_SESSION_READY, USB_TEST_FAILURE, USB_TEST_READY, USB_TEST_SUCCESS, ViewerMessages, WindowedRun,
-    append_rotating_log, navigation_consent_enabled,
+    append_rotating_log, navigation_consent_enabled, navigation_consent_point,
 )
 
 
 class Gd13myWindowInputTests(unittest.TestCase):
+    def test_raised_consent_has_its_own_hit_point_and_keeps_centered_fallback(self):
+        for y, point in ((-15, (400, 390)), (0, (400, 420))):
+            with self.subTest(offset=y):
+                pixels = {(368,390+y): b'\x18\x49\x84', (433,402+y): b'\xf7\xfb\xff',
+                          (355,409+y): b'\x18\x41\x7b', (398,398+y): b'\xbd\xe7\xff',
+                          (390,358): b'\x10\x1c\x31'}
+                display = Mock()
+                display.scanout_matches.side_effect = lambda w,h,samples: (
+                    (w,h) == (800,480) and all(pixels.get((x,y)) == color for x,y,color in samples))
+                self.assertEqual(navigation_consent_point(display), point)
+
     def test_automated_consent_matches_both_enabled_warning_themes(self):
         enabled = {(367, 420): b'\0\0\0', (395, 430): b'\0\0\0',
                    (431, 440): b'\0\0\0', (400, 409): b'\xce\xd7\xde'}

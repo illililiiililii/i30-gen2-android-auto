@@ -52,7 +52,7 @@ home_preprocess:
     bne     stock_consumed
     ldr     r2, [sb, #4]
     b       stock_preprocess_resume
-/* Use the live shot-0 CMAP instance and the two stock hard-key handlers. */
+/* Use the live CMAP instance and the existing hardware-key handlers. */
 .global stock_home_navigation
 stock_home_navigation:
     mov     r1, r0
@@ -75,16 +75,23 @@ stock_home_navigation:
     beq     stock_menu_key
     cmp     r1, #3
     beq     stock_destination_key
+    cmp     r1, #4
+    beq     stock_position_key
     bx      lr
 .global stock_home_map_window
 stock_home_map_window:
+    mov     r1, #0
+    b       home_shot_window
+.global stock_home_current_window
+stock_home_current_window:
+    mvn     r1, #0
+home_shot_window:
     ldr     ip, =0x7baa40
     ldr     r0, [ip, #0x24]
     cmp     r0, #0
     ldrne   r0, [r0, #0xc]
     cmp     r0, #0
     bxeq    lr
-    mov     r1, #0
     b       stock_shot_window
 .global stock_home_refresh_map
 stock_home_refresh_map:

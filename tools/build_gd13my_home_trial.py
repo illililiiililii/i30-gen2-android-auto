@@ -30,6 +30,7 @@ API = (
     'InterlockedExchange', 'InterlockedCompareExchange',
     'CreateRectRgn', 'CombineRgn', 'SetWindowRgn', 'GetTextExtentExPointW', 'PostMessageW',
     'RegOpenKeyExW', 'RegCreateKeyExW', 'RegQueryValueExW', 'RegSetValueExW', 'RegCloseKey',
+    'CreateFileW', 'ReadFile', 'WriteFile', 'FlushFileBuffers', 'DeleteFileW', 'MoveFileW', 'StretchDIBits',
 )
 
 
@@ -69,7 +70,8 @@ def build_text(compiler, address, api_slots, sources, symbols, entries):
             return elf.get_section_by_name('.text').data(), sites
 
 
-def append_code(stock, compiler, exports, apis, sources, stock_symbols, state_name, hooks, section_names):
+def append_code(stock, compiler, exports, apis, sources, stock_symbols, state_name, hooks, section_names,
+                state_bytes=128, code_span=0x4000):
     # These sealed EXEs load at their stock preferred base. The CE loader fills only the new IAT.
     pe = pefile.PE(data=stock)
     hdr = pe.OPTIONAL_HEADER
@@ -79,7 +81,7 @@ def append_code(stock, compiler, exports, apis, sources, stock_symbols, state_na
             any(stock[offset:offset+80])):
         raise ValueError('Unexpected sealed application PE')
     code_rva = hdr.SizeOfImage
-    data_rva = code_rva + 0x4000
+    data_rva = code_rva + code_span
     desc = b''.join(item.struct.__pack__() for item in pe.DIRECTORY_ENTRY_IMPORT)
     directory_size = len(desc) + 40
     lookup = data_rva + directory_size
@@ -87,7 +89,7 @@ def append_code(stock, compiler, exports, apis, sources, stock_symbols, state_na
     state = base + iat + (len(apis) + 1) * 4
     ordinal_table = b''.join(pack('<I', 0x80000000 | exports[s]) for s in apis) + bytes(4)
     desc += pack('<5I', lookup, 0, 0, pe.DIRECTORY_ENTRY_IMPORT[0].struct.Name, iat) + bytes(20)
-    imports = desc + ordinal_table * 2 + bytes(128)
+    imports = desc + ordinal_table * 2 + bytes(state_bytes)
     slots = {name: base + iat + 4*i for i, name in enumerate(apis)}
     symbols = {**stock_symbols, state_name: state}
     code, sites = build_text(compiler, base + code_rva, slots, sources, symbols,
@@ -122,19 +124,23 @@ def patch_navigation(stock, compiler, exports):
         raise ValueError('Existing native menu patch is required')
     menu = pe.OPTIONAL_HEADER.ImageBase + pe.sections[-2].VirtualAddress
     return append_code(
-        stock, compiler, exports, API, ('gd13my_home_hook.S', 'gd13my_home.c'),
+        stock, compiler, exports, API, ('gd13my_home_hook.S', 'gd13my_home.c', 'gd13my_home_clock.c'),
         {'existing_menu': menu, 'stock_consumed': 0xabdf4, 'stock_viewport_resume': 0x17de00,
          'stock_preprocess_resume': 0xab520, 'stock_menu_key': 0xe36b4,
-         'stock_destination_key': 0xe38d0, 'stock_shot_window': 0xb5930,
+         'stock_destination_key': 0xe38d0, 'stock_position_key': 0xe3420,
+         'stock_shot_window': 0xb5930,
          'stock_update_map': 0x18ee4, 'stock_active_shot': 0xb58ac},
         'home_state',
         ((0xab8d8, branch(0xab8d8, menu), '_start'), (0x17ddfc, 0xe1a07002, 'home_viewport'),
          (0xab51c, 0xe5992004, 'home_preprocess')),
-        (b'.i30hom', b'.i30hi'),
+        (b'.i30hom', b'.i30hi'), state_bytes=192, code_span=0x6000,
     )
 
 
 def patch_av(stock, compiler, exports):
+    pe = pefile.PE(data=stock)
+    if unpack_from('<I', pe.get_data(0x14f98, 4))[0] != 0x9f6bc:
+        raise ValueError('Unexpected stock power-state call in the CLOCK branch')
     return append_code(
         stock, compiler, exports,
         ('GetModuleHandleW', 'GetProcAddressW', 'FindWindowW', 'PostMessageW', 'GetTickCount',
@@ -142,7 +148,9 @@ def patch_av(stock, compiler, exports):
          'WaitForSingleObject', 'InterlockedExchange', 'RegisterClassW', 'CreateWindowExW',
          'DefWindowProcW'),
         ('gd13my_home_av_hook.S', 'gd13my_home_av.c'),
-        {'av_resume': 0x25f50}, 'av_bridge', ((0x25f4c, 0xe1a00008, '_start'),),
+        {'av_resume': 0x25f50, 'av_dispatch_end': 0x25f4c, 'av_clock_resume': 0x24f28,
+         'stock_clock_power_iat': 0x9f6bc}, 'av_bridge',
+        ((0x25f4c, 0xe1a00008, '_start'), (0x24f24, 0xe59f3070, 'av_clock_short')),
         (b'.i30av', b'.i30ai'),
     )
 
@@ -155,6 +163,7 @@ def main():
     parser.add_argument('--rom-exports', required=True, type=Path)
     parser.add_argument('--radio', action='store_true')
     parser.add_argument('--pages', action='store_true')
+    parser.add_argument('--lift-consent', action='store_true')
     args = parser.parse_args()
     out = validate_output_scope(args.output)
     parts = tuple((args.baseline/n).read_bytes() for n in ARCHIVE_NAMES)
@@ -171,6 +180,10 @@ def main():
         patch[NAV] = reflow_navigation(files[NAV])
         patch[AV_EXE] = reflow_radio(patch.get(AV_EXE, files[AV_EXE]))
         patch[AV] = reflow_av_resources(files[AV])
+    if args.lift_consent:
+        from retheme_gd13my_native_layout import BOOT_WARNING, SYSTEM, lift_native_consent, load_art
+        patch[SYSTEM], patch[BOOT_WARNING] = lift_native_consent(
+            files[SYSTEM], files[BOOT_WARNING], load_art('boot', (800, 639)))
     archive = repack(*parts, patch, resize=(AV_EXE,))
     if dict(app_files(*archive)) != files | patch:
         raise ValueError('Home APP did not round-trip')

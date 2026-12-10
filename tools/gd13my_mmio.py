@@ -195,6 +195,10 @@ class MicomCdp:
         """Report a MICOM display change after source selection."""
         self.reply(bytes((0xe0, 2, 0x1b, self.DISPLAY_REQUESTS[mode])))
 
+    def panel_clock(self, held=False):
+        """Send the stock V850 CLOCK gesture at its completed-action boundary."""
+        self.reply(bytes((0xe0, 2, 0x75, 2 if held else 1)))
+
     def panel_source(self, name, pressed):
         """Turn a complete host press into the observed source/display messages."""
         if name != 'phone' and name not in self.AV_SOURCES:

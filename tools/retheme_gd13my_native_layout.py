@@ -24,6 +24,7 @@ from retheme_gd13my_remaining_ui import (
 ART = Path(__file__).with_name('nv61_art')
 SYSTEM = '/Application/uComH_New.exe'
 CONSENT_ORIGIN = (336, 383)
+RAISED_CONSENT_ORIGIN = (336, 368)
 ART_IDS = {
     # Native normal, pressed and disabled IDs for each approved menu position.
     (0, 0): ((186, 188), (187, 189), (883, 882)),
@@ -470,6 +471,28 @@ def system_button_pixels(data, atlas):
             start = offset + 40 + row * row_bytes
             result[start:start + 129*3] = rgb[row*129*3:(row+1)*129*3]
     return bytes(result)
+
+
+def lift_native_consent(system, background, atlas):
+    """Move the existing warning control and its disabled artwork together."""
+    pe = pefile.PE(data=system)
+    position = pe.get_offset_from_rva(0x1528)
+    previous_y = CONSENT_ORIGIN[1]
+    instruction = 0xe3833000 | (previous_y - 0x100)
+    if unpack_from('<I', system, position)[0] != instruction:
+        raise ValueError('Expected the centered .061 consent child control')
+    warning = atlas.crop((0, 0, 800, 480))
+    disabled = atlas.crop((0, 586, 129, 639))
+    original = warning.copy()
+    original.paste(disabled, CONSENT_ORIGIN)
+    if (len(background) != 70 + 800 * 480 * 2 or
+            unpack_from('<iiHHI', background, 18) != (800, 480, 1, 16, 3) or
+            background[70:] != bitmap_words(original).tobytes()):
+        raise ValueError('Expected the approved .061 warning artwork')
+    warning.paste(disabled, RAISED_CONSENT_ORIGIN)
+    moved = bytearray(system)
+    pack_into('<I', moved, position, 0xe3833000 | (RAISED_CONSENT_ORIGIN[1] - 0x100))
+    return bytes(moved), background[:70] + bitmap_words(warning).tobytes()
 
 
 def main():
