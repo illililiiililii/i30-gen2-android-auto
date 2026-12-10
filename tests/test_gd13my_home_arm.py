@@ -26,6 +26,7 @@ STACK = 0x420000
 MESSAGE = STACK + 0x100
 MAP = 0x700
 PANEL = 0x701
+RENDER = 0x702
 
 
 def word(cpu, addr):
@@ -58,6 +59,10 @@ class HomeArmTests(unittest.TestCase):
         self.clock_record = None
         self.clock_windows = 0
         self.map_bounds = False
+        self.empty_map = False
+        self.renderer = 0
+        self.renderer_parent = 0
+        self.region_available = False
         self.created_fonts = []
         self.released_objects = []
         self.destroyed_windows = []
@@ -75,7 +80,10 @@ class HomeArmTests(unittest.TestCase):
             cpu.emu_stop()
             return
         if pc in (0xb5930,0x18ee4):
-            cpu.reg_write(UC_ARM_REG_R0,0)
+            result = 0
+            if pc == 0xb5930:
+                result = self.renderer if cpu.reg_read(UC_ARM_REG_R1) == 0 else MAP
+            cpu.reg_write(UC_ARM_REG_R0,result)
             cpu.reg_write(UC_ARM_REG_PC,cpu.reg_read(UC_ARM_REG_LR))
             return
         if pc == 0xb58ac:
@@ -108,8 +116,16 @@ class HomeArmTests(unittest.TestCase):
             elif name == 'I30.GD13MY.Home.Clock.1':
                 self.clock_proc = word(cpu,cls+4)
             result = 1
-        elif api == 'GetClientRect' and self.map_bounds:
-            cpu.mem_write(cpu.reg_read(UC_ARM_REG_R1),pack('<4I',0,0,800,480))
+        elif api == 'GetClientRect' and (self.map_bounds or self.empty_map):
+            full_size = self.map_bounds or cpu.reg_read(UC_ARM_REG_R0) == self.renderer
+            cpu.mem_write(cpu.reg_read(UC_ARM_REG_R1),pack('<4I',0,0,800 if full_size else 0,480 if full_size else 0))
+            result = 1
+        elif api == 'GetParent':
+            result = self.renderer_parent if cpu.reg_read(UC_ARM_REG_R0) == self.renderer else 0
+        elif api == 'ClientToScreen':
+            window = cpu.reg_read(UC_ARM_REG_R0)
+            if window and window == self.renderer:
+                cpu.mem_write(cpu.reg_read(UC_ARM_REG_R1),pack('<2i',800,0))
             result = 1
         elif api == 'CreateFontIndirectW':
             result = 0x640 + len(self.created_fonts)
@@ -134,9 +150,10 @@ class HomeArmTests(unittest.TestCase):
             result = 1
         else:
             result = {'GetForegroundWindow':self.foreground,'GetLastError':183,
-                      'CloseHandle':1,'FindWindowW':0,'GetParent':0,'GetWindowThreadProcessId':0,
+                      'CloseHandle':1,'FindWindowW':0,'GetWindowThreadProcessId':0,
                       'GetClientRect':0,'OutputDebugStringW':0,
-                      'GetModuleHandleW':0x600,'ClientToScreen':1,'CreateRectRgn':0,
+                      'GetModuleHandleW':0x600,'CreateRectRgn':0x680 if self.region_available else 0,
+                      'CombineRgn':2,'SetWindowRgn':1,
                       'RegOpenKeyExW':2,'SetWindowPos':1,
                       'GetTickCount':self.tick}.get(api)
         if result is None:
@@ -196,20 +213,43 @@ class HomeArmTests(unittest.TestCase):
                 self.camera = self.map_bounds = False
                 self.created_fonts.clear()
                 self.msg(0x113,0,0,preprocess=True)
-                self.assertIsNotNone(self.clock_proc)
-                self.cpu.reg_write(UC_ARM_REG_CPSR,0x10)
-                self.cpu.reg_write(UC_ARM_REG_SP,STACK+0x1000)
-                self.cpu.reg_write(UC_ARM_REG_LR,STOP)
-                for reg,value in ((UC_ARM_REG_R0,0x610),(UC_ARM_REG_R1,0x8053),
-                                  (UC_ARM_REG_R2,self.tick-age),(UC_ARM_REG_R3,0)):
-                    self.cpu.reg_write(reg,value)
                 self.camera = camera
-                self.cpu.emu_start(self.clock_proc,STOP,count=2000)
+                self.clock_request(self.tick-age)
                 self.camera = False
                 self.map_bounds = True
                 self.tick += 300
                 self.msg(0x113,0,0,preprocess=True)
                 self.assertEqual(len(self.created_fonts),expected_fonts)
+
+    def clock_request(self, tick):
+        self.assertIsNotNone(self.clock_proc)
+        self.cpu.reg_write(UC_ARM_REG_CPSR,0x10)
+        self.cpu.reg_write(UC_ARM_REG_SP,STACK+0x1000)
+        self.cpu.reg_write(UC_ARM_REG_LR,STOP)
+        for reg,value in ((UC_ARM_REG_R0,0x610),(UC_ARM_REG_R1,0x8053),
+                          (UC_ARM_REG_R2,tick),(UC_ARM_REG_R3,0)):
+            self.cpu.reg_write(reg,value)
+        self.cpu.emu_start(self.clock_proc,STOP,count=2000)
+
+    def test_clock_waits_for_a_ready_renderer_owned_by_the_active_map(self):
+        self.clock_record = b'I30C\x01\x01\xa5\x5a'
+        self.empty_map = True
+        self.renderer = RENDER
+        self.region_available = True
+        self.tick = 4500
+        self.msg(0x113,0,0,preprocess=True)
+        self.clock_request(self.tick)
+
+        self.tick += 300
+        self.msg(0x113,0,0,preprocess=True)
+        self.assertFalse(self.created_fonts)
+
+        self.renderer_parent = MAP
+        self.tick += 300
+        self.msg(0x113,0,0,preprocess=True)
+        self.assertEqual(word(self.cpu,self.state),1)
+        self.assertEqual(word(self.cpu,self.state+4),MAP)
+        self.assertEqual(word(self.cpu,self.state+32),RENDER)
 
     def test_full_map_receives_right_contact_as_before(self):
         self.assertEqual(self.msg(0x201,610,235),(0xc65000,MAP,610))

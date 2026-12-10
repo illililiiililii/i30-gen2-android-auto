@@ -742,20 +742,35 @@ static void close_entry(void)
         DestroyWindow(entry);
 }
 
-static void open_home(CE_HANDLE input)
+static int full_map_client(CeRect bounds)
 {
-    CE_HANDLE map = map_owner(input);
+    return bounds.left == 0 && bounds.top == 0 && bounds.right == SCREEN_WIDTH &&
+           bounds.bottom == HOME_HEIGHT;
+}
+
+static int home_origin(CE_HANDLE map, CePoint *origin, CE_HANDLE *input)
+{
     CeRect bounds;
-    CePoint origin = {0, 0};
-    if (!display_allowed(map)) {
-        OutputDebugStringW(L"I30_HOME display unavailable\r\n");
-        return;
-    }
-    if (!GetClientRect(map, &bounds) || bounds.right != SCREEN_WIDTH ||
-        bounds.bottom != HOME_HEIGHT || !ClientToScreen(map, &origin)) {
-        OutputDebugStringW(L"I30_HOME map bounds unavailable\r\n");
-        return;
-    }
+    *origin = (CePoint){0,0};
+    if (!GetClientRect(map,&bounds))
+        return 0;
+    if (full_map_client(bounds))
+        return ClientToScreen(map,origin);
+    if (bounds.left || bounds.top || bounds.right || bounds.bottom || stock_home_active_shot() != 12 ||
+        stock_home_current_window() != map)
+        return 0;
+    /* The active shot anchors the LCD. Its separate stock renderer supplies the viewport size. */
+    CE_HANDLE render = stock_home_map_window();
+    if (!render || render == map || map_owner(render) != map ||
+        !GetClientRect(render,&bounds) || !full_map_client(bounds) ||
+        !ClientToScreen(map,origin) || origin->x || origin->y)
+        return 0;
+    *input = render;
+    return 1;
+}
+
+static void create_home(CE_HANDLE input, CE_HANDLE map, CePoint origin)
+{
     CE_HANDLE module = GetModuleHandleW(0);
     HomeWindowClass cls = {0, panel_proc, 0, 0, module, 0, 0, 0, 0, home_class};
     if (!RegisterClassW(&cls) && GetLastError() != 1410U) {
@@ -790,6 +805,21 @@ static void open_home(CE_HANDLE input)
     refresh_map_view();
     InvalidateRect(state->panel, 0, 0);
     OutputDebugStringW(L"I30_HOME enter\r\n");
+}
+
+static void open_home(CE_HANDLE input)
+{
+    CE_HANDLE map = map_owner(input);
+    CePoint origin;
+    if (!display_allowed(map)) {
+        OutputDebugStringW(L"I30_HOME display unavailable\r\n");
+        return;
+    }
+    if (!home_origin(map,&origin,&input)) {
+        OutputDebugStringW(L"I30_HOME map bounds unavailable\r\n");
+        return;
+    }
+    create_home(input,map,origin);
 }
 
 static int32_t entry_proc(CE_HANDLE window, uint32_t msg, uint32_t wparam, int32_t lparam)
@@ -849,16 +879,15 @@ static void update_entry(CE_HANDLE message_window)
         owner = map_owner(stock_home_map_window());
     if (!display_allowed(owner))
         return;
-    CePoint origin = {0,0};
-    CeRect bounds;
-    if (!GetClientRect(owner, &bounds) || bounds.right != SCREEN_WIDTH ||
-        bounds.bottom != HOME_HEIGHT || !ClientToScreen(owner, &origin))
+    CePoint origin;
+    CE_HANDLE input = owner;
+    if (!home_origin(owner,&origin,&input))
         return;
     if (!state->startup_checked) {
         state->startup_checked = 1;
         state->prefer_home = selected_startup();
         if (state->prefer_home) {
-            open_home(owner);
+            create_home(input,owner,origin);
             if (state->active)
                 return;
         }
@@ -1193,9 +1222,14 @@ static void poll_clock(CE_HANDLE input, uint32_t tick)
     if (!owns_display)
         return;
     if (shot == 12) {
+        CePoint origin;
+        CE_HANDLE home_input = map_owner(input) == owner ? input : owner;
+        /* The first stock map can paint before its WinCE client is ready. */
+        if (!state->active && !home_origin(owner,&origin,&home_input))
+            return;
         state->clock_requested = 0;
         if (!state->active)
-            open_home(map_owner(input) == owner ? input : owner);
+            create_home(home_input,owner,origin);
     } else if (!state->clock_map_requested) {
         state->clock_map_requested = 1;
         stock_home_navigation(4);

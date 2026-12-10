@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+최신 D: 후보는 `renew-18`이다. 콜드 부팅 직후 첫 CLOCK 홈 진입을 확인했다. `renew-16`의 순정 설치·복원 근거와 새 해시의 시험 결과는 별도로 기록한다. [현재 인계](../AGENT_README.md) · [시험 기록](testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-18의-콜드-부팅-clock)
+
 홈 조작·미디어 개발 후보는 `build/native-home-controls-v3/app/GD13MY`다. 빌더는 `tools/build_gd13my_home_trial.py`를 사용한다. WinCE에서 전체 지도의 집 아이콘으로 홈을 연다. 실기 설치는 **HOLD**다. [후보와 검증](testing/GD13MY_HOME_CONTROLS.md)
 
 통합 홈의 최신 PC 검증 후보는 `experiment/native-navy` 작업 트리의 `build/native-home-stable/app/GD13MY`다. 시험 FAT는 `D:/gd13my-h264-neon/build/gd13my-home-pc-trials/home-stable.img`에 둔다. 순정 화면을 띄운 뒤 현위치 지도 시계를 눌러 진입한다. 한 번에 게스트 하나, 순정 경고의 활성 확인, 실기 설치 HOLD를 적용한다. [APP 재현과 검증](testing/GD13MY_NATIVE_HOME_TRIAL.md)

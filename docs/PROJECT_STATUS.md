@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+`renew-18`에서 콜드 부팅 직후 첫 CLOCK 홈 진입을 .061 WinCE 화면으로 확인했다. 이전 `renew-16`의 OEM 설치·복원과 USB 없는 양쪽 콜드 부팅을 보존했다. 새 APP의 반복 전환, 실폰 및 OEM 검증은 진행 중이며 실기 설치는 HOLD다. [최신 검증](testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-18의-콜드-부팅-clock)
+
 통합 홈 PC 후보에 지도 집 아이콘, 순정 마이 메뉴, 시작 화면 선택, 소스별 미디어 표시와 조작을 추가했다. 최신 PC 빌드는 `build/native-home-controls-v3/app/GD13MY`다. 순정 설치기로 APP 본 적용을 완료했고 두 FAT에서 125개 파일과 USB 없는 콜드 부팅을 확인했다. 순정 복원은 공식 APP 쓰기 중 시간 제한에 닿았다. 실기 설치는 **HOLD**다. [조작·미디어 검증](testing/GD13MY_HOME_CONTROLS.md)
 
 통합 홈 PC 시험에서 살아 있는 순정 지도와 AV 소스, 순정 라디오 명령, 후방 우선권과 지도 복귀를 확인했다. 주소 검색과 네 개 내비 설정 탭, FM·AM 프리셋의 실제 컨트롤을 재배치했다. 정상 기준은 `0e72c4f`다. 실제 본체 설치는 **HOLD**다. [WinCE 화면 및 APP 검증](testing/GD13MY_NATIVE_HOME_TRIAL.md)
