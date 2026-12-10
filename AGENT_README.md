@@ -2,6 +2,8 @@
 
 ## 최신 통합 홈 PC 후보
 
+`build/native-home-renew-15/app/GD13MY`는 목적지와 등록지점추가의 집·사무실·특별 지점 여섯 버튼을 120×61px로 정렬하고 미등록 상태의 순정 대체 아이콘까지 갱신했다. WinCE에서 새 버튼 경계의 집 등록 이벤트와 두 화면을 확인했다. 검색과 경로 조작 및 설정의 주·야간 복원은 `renew-11`에서 검증했다. `renew-15`의 첫 표시 중앙값은 지도 2.487초와 홈 2.124초였다. 좌우 탐색 아이콘을 포함한 홈 전체 조작부는 3.488초였으며 최소 여유 RAM은 108.637MiB였다. 물리 CLOCK 요청의 지연 처리는 `renew-16`에서 별도로 검증 중이다. 실기 설치 **HOLD**. [화면과 계측](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#목적지-등록-버튼과-gdi-실험)
+
 `build/native-home-renew-11/app/GD13MY`는 `renew-10`에서 순정 USB·DMB 정보를 반영하고 늦게 시작한 AV 상태에도 홈에서 연결하는 개발 후보다. APP 125개와 8KiB 설치 할당량을 PC DiskA에서 재검증했고 홈·AV ARM 시험은 29건을 통과했다. `renew-10`은 실제 WinCE와 가상폰의 두 세션에서 TLS 1.2, 투사, USB 재연결, 후방카메라 선점 및 투사 복귀를 확인했다. 수동 재실행 영상, 최신 해시의 화면별 WinCE 검증과 OEM 설치·복원, 실폰과 실기 성능은 추가 검증 대상이다. 실기 설치 **HOLD**. [후보 해시와 검증 범위](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-10과-renew-11의-순정-av-상태)
 
 `build/native-home-renew-07b/app/GD13MY`는 `renew-05`를 보존한 홈 입력·부분 갱신 후보이다. WinCE에서 저장된 CLOCK 설정으로 FM·AM에서 홈을 열고, 홈에서 FM 94.5→101.1 탐색과 빈 프리셋 슬롯 표시를 확인했다. 홈↔지도 12회에서 첫 표시 중앙값은 지도 2.762초, 홈 2.271초였다. 홈 조작부 전체 표시의 중앙값은 3.852초다. 조작부 그리기 비용과 AV 소스 확대를 다음 후보에서 검증한다. 실기 설치 **HOLD**. [시험 조건과 계측](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-07b의-홈-부분-갱신과-전환)

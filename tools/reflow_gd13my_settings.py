@@ -258,6 +258,65 @@ def refresh_native_icons(data, matte):
     return replace_bitmaps(data, replacements)
 
 
+def destination_rail(data):
+    """Align the existing home, office and four saved-place controls."""
+    from gd13my_raster_icons import rendered_icon
+
+    _, _, _, shots = index_layout(data)
+    result = bytearray(data)
+    pages = (
+        (9, (0x1dc5, 0x2297, 0x25cb, 0x2700, 0x2835, 0x296a), (6, 11, 30, 31, 32, 33)),
+        (29, (0x2495, 0x254e, 0x2607, 0x273e, 0x2875, 0x29ac), (60, 61, 62, 63, 64, 65)),
+    )
+    for page, offsets, events in pages:
+        start = unpack_from('<I', data, 20)[0] + unpack_from('<I', data, 60 + page * 20)[0]
+        shot = shots[page]
+        for i, (at, event) in enumerate(zip(offsets, events, strict=True)):
+            width = 80 if i < 2 else 150
+            old_x = (11, 95, 179, 333, 487, 641)[i]
+            move_control(result, start, shot, at, (old_x, 409, width, 61, event),
+                         (15 + i * 130, 409, 120, 61))
+            bounds = (((10, 7, 60, 48), (30, 7, 60, 48)),) if i < 2 else (
+                ((5, 0, 145, 61), (5, 0, 116, 61)),
+                ((67, 0, 145, 61), (56, 0, 118, 61)),
+            )
+            for old, new in bounds:
+                encoded = pack('<4I', *old)
+                area = shot[at:at+265] if i >= 2 else shot[at:at+140]
+                if area.count(encoded) != 1:
+                    raise ValueError(f'Unexpected saved-place child geometry on page {page}, event {event}')
+                pack_into('<4I', result, start+at+area.index(encoded), *new)
+
+    art = {}
+    key = (255, 0, 197)
+    for number, state in ((1263, 0), (1264, 1), (1265, 2), (1266, 0), (1267, 1)):
+        source = source_bitmap(data, number)
+        expected = (80 if number < 1266 else 150, 61)
+        if source.size != expected or source.getpixel((0, 0)) != key:
+            raise ValueError(f'Unexpected saved-place button artwork {number}')
+        art[number] = button_face(Image.new('RGB', (120, 61), key), state)
+    # The runtime substitutes 2138–2140 for places that have yet to be registered.
+    for number, name, unregistered in (
+            (1268, 'home', False), (1269, 'buildings', False), (2078, 'flag', False),
+            (2140, 'home', True), (2139, 'buildings', True), (2138, 'flag', True)):
+        source = source_bitmap(data, number)
+        if source.size != (60, 48) or source.getpixel((0, 0)) != key:
+            raise ValueError(f'Unexpected saved-place icon geometry {number}')
+        special = name == 'flag'
+        glyph = rendered_icon(name, 28 if special else 34, dark=True)
+        icon = Image.new('RGB', source.size, key)
+        icon.paste(glyph.convert('RGB'), (7, 9) if special else (12, 5),
+                   glyph.getchannel('A').point(lambda a: 255 if a >= 128 else 0))
+        if unregistered:
+            draw = ImageDraw.Draw(icon)
+            x = 33 if special else 43
+            draw.ellipse((x-8,25,x+8,41), fill='#d9edff', outline='#5687ae')
+            draw.line((x-4,33,x+4,33), fill='#274a68', width=2)
+            draw.line((x,29,x,37), fill='#274a68', width=2)
+        art[number] = icon
+    return replace_bitmaps(bytes(result), art, resize_owners=(9, 29))
+
+
 def refresh_map_icons(data):
     from gd13my_raster_icons import paste_icon
 
@@ -404,6 +463,7 @@ def main():
     parser.add_argument('--compiler', type=Path)
     parser.add_argument('--rom-exports', type=Path)
     parser.add_argument('--radio-grid', action='store_true')
+    parser.add_argument('--destination-rail', action='store_true')
     parser.add_argument('--rebuild-av-bridge', action='store_true')
     parser.add_argument('--native-clock-row', action='store_true')
     parser.add_argument('--map-controls', action='store_true')
@@ -421,6 +481,8 @@ def main():
     members = dict(app_files(*package))
     updated = {NAV: navigation_settings(members[NAV]), AV: av_settings(members[AV]),
                PHONE: connectivity_settings(members[PHONE])}
+    if args.destination_rail:
+        updated[NAV] = destination_rail(updated[NAV])
     if args.home_source:
         from build_gd13my_home_trial import AV_EXE, patch_av, patch_navigation
         from inspect_ce_pe import rom_exports

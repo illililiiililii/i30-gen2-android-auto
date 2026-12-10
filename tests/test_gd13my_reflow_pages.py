@@ -11,11 +11,13 @@ from probe_gd13my_map_viewport import NAVI_EXE, viewport_probe
 from reflow_gd13my_native_pages import (
     BOOKMARK_CONTROLS, DESTINATION, HEIGHT, POSITIONS, WIDTH, quick_panel, reflow_pickers,
 )
+from reflow_gd13my_settings import destination_rail
 from retheme_gd13my_native_layout import source_bitmap
 from retheme_gd13my_remaining_ui import transparent
 import pefile
 
 BASE = ROOT / 'build/native-faces-lcd/app/GD13MY'
+SETTINGS_BASE = ROOT / 'build/native-home-qualification-v4/app/GD13MY'
 
 
 @unittest.skipUnless((BASE/'APP.hdr').exists(),'Requires local 0e72c4f APP')
@@ -61,3 +63,23 @@ class PageTests(unittest.TestCase):
             permitted.update(range(off,off+4))
         self.assertEqual(len(old),len(new))
         self.assertTrue(all(a==b or i in permitted for i,(a,b) in enumerate(zip(old,new))))
+
+
+@unittest.skipUnless((SETTINGS_BASE/'APP.hdr').exists(),'Requires the sealed Home qualification APP')
+class SavedPlaceTests(unittest.TestCase):
+    def test_saved_place_positions_and_runtime_empty_icons(self):
+        original = dict(app_files(*[(SETTINGS_BASE/n).read_bytes() for n in ARCHIVE_NAMES]))[NAV]
+        updated = destination_rail(original)
+        before,after = (index_layout(data)[3] for data in (original,updated))
+        self.assertEqual([i for i,(old,new) in enumerate(zip(before,after,strict=True)) if old!=new],[9,29])
+        for page, offsets in (
+                (9,(0x1dc5,0x2297,0x25cb,0x2700,0x2835,0x296a)),
+                (29,(0x2495,0x254e,0x2607,0x273e,0x2875,0x29ac))):
+            for i,offset in enumerate(offsets):
+                self.assertEqual(unpack_from('<4H',after[page],offset),(15+i*130,409,120,61))
+                self.assertEqual(after[page][offset+8:offset+12],before[page][offset+8:offset+12])
+        for number in (2138,2139,2140):
+            old,new = (source_bitmap(data,number) for data in (original,updated))
+            self.assertEqual(new.getpixel((0,0)),old.getpixel((0,0)))
+            self.assertEqual(new.size,old.size)
+            self.assertNotEqual(new.tobytes(),old.tobytes())
