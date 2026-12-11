@@ -1,6 +1,8 @@
 # 최신 인계 진입점
 
-최신 D: OEM 설치본은 `Workspace/work/renew-26-oem-native/installed.img`다. 삼성폰 시험용 DiskA 사본의 파일 125개를 같은 APP에 대조했고, 로컬 상대폰 인증 자료 두 파일만 별도 적용했다. 시험 사본과 설치 매체는 각각의 해시를 유지한다. [실폰 시험 기록](testing/GD13MY_RENEW26_PHYSICAL_PHONE.md)
+renew-27은 D:/GD13MY-Dev-Interim의 Workspace/work/renew-27-oem-preflight/USB에 있다. 설치·복원 저널, 실제 APP SHA-256과 세 매니페스트는 Reports/renew-27-*와 시험 폴더에 남겼다. 정확한 실폰 사본에는 APP 125개와 PC에서만 쓴 신뢰 자료 두 파일이 있다. [최신 인계](testing/GD13MY_RENEW27_BENCH.md)
+
+보존한 renew-26 OEM 기준 설치본은 `Workspace/work/renew-26-oem-native/installed.img`다. 삼성폰 시험용 DiskA 사본의 파일 125개를 같은 APP에 대조했고, 로컬 상대폰 인증 자료 두 파일만 별도 적용했다. 시험 사본과 설치 매체는 각각의 해시를 유지한다. [실폰 시험 기록](testing/GD13MY_RENEW26_PHYSICAL_PHONE.md)
 
 최신 D: 후보는 `renew-23`이다. 설치본은 `D:/GD13MY-Dev-Interim/Workspace/work/renew-23-oem-native/installed.img`다. `Ops/Start-Home-Trial.ps1 -Version 23 -OemInstalled`로 두 FAT의 APP를 대조하고 WinCE 한 개를 시작한다. [현재 인계](../AGENT_README.md) · [설치·복원 기록](testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-23-oem-설치-일반-복원과-저장-공간)
 
