@@ -2,6 +2,8 @@
 
 ## 최신 통합 홈 PC 후보
 
+`renew-26` OEM 설치본의 삼성폰 시험에서 로컬 CA·핀을 적용해 AOA 2, AAP 1.7, TLS 1.2, 서비스 검색, 800×480 투사와 TMAP 터치를 확인했다. 가상 후방 화면은 정상 선점했으나 해제 후 기존 투사가 종료됐다. 케이블을 유지한 수동 재실행은 TLS 응답 대기에서 멈췄고 물리 재연결로 복구했다. 제공된 공개 인증서는 기존 수신기 인증서와 일치했으며 상대 CA와 핀은 제공 자료에 없었다. 배포 승인은 확인되지 않아 물리 USB와 본체 쓰기는 HOLD다. [실폰과 인증 자료 검증](docs/testing/GD13MY_RENEW26_PHYSICAL_PHONE.md)
+
 `renew-26`의 .061 WinCE에서 방향·축척 패널, 모젠 TPEG 메뉴, 지도 복귀를 확인했다. TPEG 버튼 테두리를 통과하던 지도 픽셀은 불투명한 네이비 가장자리로 가렸다. `renew-23` 대비 APP 설치 할당량은 같고 압축 페이로드는 95,244B 줄었다. 32KiB FAT32 가상 USB로 OEM 설치, 공식 APP 119개 복원과 각각의 USB 없는 콜드 부팅을 마쳤다. 승인된 배포용 상대폰 CA와 인증서 핀이 없어 물리 USB와 실기 쓰기는 **HOLD**다. [화면과 삼성폰 시험](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-26의-지도-보조-패널과-모젠-tpeg) · [최신 OEM 결과](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-26의-32kib-fat32-oem-시험)
 
 같은 `renew-26` 설치본의 가상폰에서 3,604.693초, 영상 ACK 1,755/1,755, 후방 선점·복귀 6회 및 USB 재연결 5회를 확인했다. 수동 재실행의 추가 영상과 PCM도 확인했다. 게스트 가용 RAM 최저는 106.703MiB였다. [장시간 시험 범위](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-26-설치본의-android-auto-장시간-시험)

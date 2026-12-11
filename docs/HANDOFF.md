@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+최신 D: OEM 설치본은 `Workspace/work/renew-26-oem-native/installed.img`다. 삼성폰 시험용 DiskA 사본의 파일 125개를 같은 APP에 대조했고, 로컬 상대폰 인증 자료 두 파일만 별도 적용했다. 시험 사본과 설치 매체는 각각의 해시를 유지한다. [실폰 시험 기록](testing/GD13MY_RENEW26_PHYSICAL_PHONE.md)
+
 최신 D: 후보는 `renew-23`이다. 설치본은 `D:/GD13MY-Dev-Interim/Workspace/work/renew-23-oem-native/installed.img`다. `Ops/Start-Home-Trial.ps1 -Version 23 -OemInstalled`로 두 FAT의 APP를 대조하고 WinCE 한 개를 시작한다. [현재 인계](../AGENT_README.md) · [설치·복원 기록](testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-23-oem-설치-일반-복원과-저장-공간)
 
 홈 조작·미디어 개발 후보는 `build/native-home-controls-v3/app/GD13MY`다. 빌더는 `tools/build_gd13my_home_trial.py`를 사용한다. WinCE에서 전체 지도의 집 아이콘으로 홈을 연다. 실기 설치는 **HOLD**다. [후보와 검증](testing/GD13MY_HOME_CONTROLS.md)
