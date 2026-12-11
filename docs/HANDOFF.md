@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+`renew-27` 설치 중단 사본은 정상 UI에 진입하지 못했다. 같은 사본에서 가상 강제 복구로 공식 APP 119개를 복원하고 USB 없는 콜드 부팅을 확인했다. [시험 조건과 원시 기록 위치](testing/GD13MY_RENEW27_FAULT_RECHECK.md)
+
 renew-27은 D:/GD13MY-Dev-Interim의 Workspace/work/renew-27-oem-preflight/USB에 있다. 설치·복원 저널, 실제 APP SHA-256과 세 매니페스트는 Reports/renew-27-*와 시험 폴더에 남겼다. 정확한 실폰 사본에는 APP 125개와 PC에서만 쓴 신뢰 자료 두 파일이 있다. [최신 인계](testing/GD13MY_RENEW27_BENCH.md)
 
 보존한 renew-26 OEM 기준 설치본은 `Workspace/work/renew-26-oem-native/installed.img`다. 삼성폰 시험용 DiskA 사본의 파일 125개를 같은 APP에 대조했고, 로컬 상대폰 인증 자료 두 파일만 별도 적용했다. 시험 사본과 설치 매체는 각각의 해시를 유지한다. [실폰 시험 기록](testing/GD13MY_RENEW26_PHYSICAL_PHONE.md)

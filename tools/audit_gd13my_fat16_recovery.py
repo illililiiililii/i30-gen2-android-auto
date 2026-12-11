@@ -157,9 +157,18 @@ def main():
     if 'compact_diska' in report and report['compact_diska'] != bool(args.disk):
         raise ValueError('Supply the original compact DiskA precisely when the recovery report used one')
     result = audit(args.media, args.journal, args.stock, args.update_journal, args.disk)
-    if not args.update_journal and result['journal_sectors'] != 1 + next(
-            item['overlay_sectors'] for item in report['internal_partitions'] if item['index'] == 0):
-        raise ValueError('Expected only the recorded original DiskA changes and the MBR record')
+    if not args.update_journal:
+        with args.media.open('rb') as stream:
+            source_mbr = stream.read(512)
+        original = next(item for item in disk_partition_ranges(source_mbr) if item['index'] == 0)
+        reported = next(item for item in report['internal_partitions'] if item['index'] == 0)
+        first, last = original['lba']
+        # The report counts writes within the original partitions. A validated
+        # relocation also puts some new DiskA sectors in the old leading gap.
+        records = iter_recovery_journal(args.journal, source_mbr, args.media.stat().st_size // 512)
+        recorded_in_original = sum(first <= lba <= last for lba, _ in records)
+        if reported['lba'] != original['lba'] or reported['overlay_sectors'] != recorded_in_original:
+            raise ValueError('Recovery journal and original DiskA write count disagree')
     print(json.dumps(result, indent=2))
 
 

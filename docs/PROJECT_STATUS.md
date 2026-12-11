@@ -1,5 +1,9 @@
 # 현재 프로젝트 상태
 
+## renew-27 설치 장애 재시험
+
+APP 적용 중단과 USB 읽기 오류를 WinCE에서 재현했다. 설치 준비 중 DiskA3에 신규 캐시와 로그가 기록됐고 APP 적용 단계의 변경은 DiskA에 한정됐다. [장애 재시험](testing/GD13MY_RENEW27_FAULT_RECHECK.md)
+
 renew-27의 47ecf8a 후방 복귀 수정 두 파일은 최종 벤치 APP에서 확인했다. 새 OEM 설치, 공식 복원, USB 없는 두 콜드 부팅을 WinCE에서 검증했다. 개인 본체에 대한 쓰기와 승인된 USB 제작은 HOLD 상태다. [최신 해시와 결과](testing/GD13MY_RENEW27_BENCH.md)
 
 `renew-26`의 .061 OEM 설치와 공식 순정 복원은 FAT32 32KiB 가상 매체에서 통과했다. 삼성폰은 기존 로컬 신뢰 자료에서 30분 연속 영상과 TMAP 경로·터치를 확인했다. 별도 DLL 수정 사본은 가상 후방 해제 뒤 실폰의 투사 복귀를 두 번 검증했다. 배포 인증 자료와 실제 오디오·마이크, 수정 사본의 OEM 시험이 남아 물리 USB 제작 및 실제 본체 쓰기는 HOLD다. [renew-26 검증](testing/GD13MY_RENEW26_PHYSICAL_PHONE.md)
