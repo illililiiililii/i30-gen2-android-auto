@@ -27,6 +27,7 @@ from build_ce_minimal import import_assembly, native_sections, pe_image
 from build_gd13my_aa_lab import AV_PATH
 from build_gd13my_diska import PARTITION_OFFSET
 from gd13my_display import RGB565
+from gd13my_guest_memory import sample_free_pages
 from gd13my_mmio import ReadOnlyHsMmc
 from gd13my_musb import INTRTX, HostMusb, UsbTransferError, UsbTransferPending
 from gd13my_software_gl import GuestGL
@@ -1197,8 +1198,14 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         self.queue_contact()
         if self.soak_started is not None and self.soak_seconds and now >= self.next_resources:
             self.next_resources = now + 60
-            resource = {'wall_seconds': round(now - self.soak_started, 3), 'acks': phone.acks,
-                        'session': len(self.completed) + (self.stage != 'detached')}
+            resource = {
+                'wall_seconds': round(now - self.soak_started, 3),
+                'acks': phone.acks,
+                'session': len(self.completed) + (self.stage != 'detached'),
+                'host_uart_retained_bytes': len(self.uart.output),
+                'host_mmc_overlay_sectors': len(self.card.overlay),
+                **sample_free_pages(self),
+            }
             if self.host_process is not None:
                 memory = self.host_process.memory_info()
                 resource['host_rss_bytes'] = memory.rss
@@ -1206,6 +1213,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                     resource['host_private_bytes'] = memory.private
                 count_handles = getattr(self.host_process, 'num_handles', None)
                 resource['host_handles'] = count_handles() if count_handles else self.host_process.num_fds()
+                resource['host_threads'] = self.host_process.num_threads()
             self.log_milestone('soak-sample', **resource)
         if self.stage == 'map-button' and monotonic() >= self.restore_at:
             self.map_offset = len(uart)

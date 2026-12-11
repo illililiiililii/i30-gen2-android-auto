@@ -1,9 +1,12 @@
+from contextlib import ExitStack
 from importlib.util import find_spec
+import json
 from pathlib import Path
-from struct import pack, pack_into
+from struct import pack, pack_into, unpack_from
 from tempfile import TemporaryDirectory
 import sys
 from threading import Event
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -11,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from view_gd13my import DISK_START_LBA, NAVIGATION_MENU_ACK, WindowedRun
 
 if find_spec('pyfatfs') is not None:
+    from gd13my_usb_32k import staged_usb_32k
     from stage_gd13my_media import inventory, verify_copy
     from verify_gd13my_oem_media import (AppSnapshots, OemMediaRun, installer_stage_passed, read_partition_journal,
                                         read_recovery_journal, read_recovery_series, read_update_journal)
@@ -63,6 +67,42 @@ class OemMediaRunTests(unittest.TestCase):
             (usb / 'extra.bin').write_bytes(b'extra')
             with self.assertRaisesRegex(ValueError, 'extra.bin'):
                 verify_copy(usb, expected)
+
+    def test_32k_virtual_media_has_one_read_only_partition_and_verified_payload(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            tree = root / 'USB' / 'GD13MY'
+            tree.mkdir(parents=True)
+            member = tree / 'APP.spd.000'
+            member.write_bytes(bytes(range(251)) * 173)
+            (root / 'manifest.json').write_text(json.dumps({'files': inventory(root / 'USB')}))
+            start, sectors = 2048, 6 * 1024 * 1024
+            mbr = bytearray(512)
+            mbr[450] = 0x0c
+            pack_into('<II', mbr, 454, start, sectors)
+            mbr[510:] = b'\x55\xaa'
+            carrier = root / 'carrier.img'
+            carrier.write_bytes(mbr)
+            size = SimpleNamespace(st_size=(start + sectors) * 512)
+            with (carrier.open('rb') as source, patch('gd13my_usb_32k.fstat', return_value=size),
+                  patch('gd13my_shell_recovery_usb.fstat', return_value=size), ExitStack() as stack):
+                usb, stats = staged_usb_32k(source, root, stack)
+                self.assertEqual((stats['files_verified'], stats['partition_count'], stats['cluster_bytes']),
+                                 (1, 1, 32768))
+                usb.seek(start * 512)
+                bpb = usb.read(512)
+                self.assertEqual(bpb[13], 64)
+                usb.seek((start + 6) * 512)
+                self.assertEqual(usb.read(512), bpb)
+                fat_bytes = unpack_from('<I', bpb, 36)[0] * 512
+                usb.seek((start + 32) * 512)
+                self.assertEqual(usb.read(fat_bytes), usb.read(fat_bytes))
+                self.assertFalse(usb.writable())
+            member.write_bytes(b'X' * member.stat().st_size)
+            with (carrier.open('rb') as source, patch('gd13my_usb_32k.fstat', return_value=size),
+                  patch('gd13my_shell_recovery_usb.fstat', return_value=size), ExitStack() as stack):
+                with self.assertRaisesRegex(ValueError, 'readback failed'):
+                    staged_usb_32k(source, root, stack)
 
     def test_completion_branch_does_not_hide_failed_marker_removal(self):
         report = {'stop': 'guest_stopped', 'media': {'write_outcomes': {'started': 10, 'completed': 10}},

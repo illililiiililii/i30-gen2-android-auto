@@ -1,7 +1,7 @@
 """Boot stock CE with an OEM USB image and a disposable installer launcher."""
 
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -530,6 +530,8 @@ def main():
     writes_arg.add_argument('--volatile-writes', action='store_true', help='Permit internal MMC writes only in RAM')
     writes_arg.add_argument('--volatile-partition', type=int, choices=range(4),
                             help='Permit RAM-only writes in one internal MBR partition')
+    parser.add_argument('--staged-usb-32k', action='store_true',
+                        help='Use a read-only FAT32 32 KiB virtual layout for --staged-usb')
     args = parser.parse_args()
     if not 1 <= args.seconds <= 3600:
         parser.error('--seconds must be between 1 and 3600')
@@ -547,6 +549,8 @@ def main():
         parser.error('--calibrate requires --frame for its serial log and final screen')
     if args.staged_usb and (not args.usb_disk or args.shell_profile_probe):
         parser.error('--staged-usb requires a base FAT --usb-disk and cannot add a shell probe')
+    if args.staged_usb_32k and not args.staged_usb:
+        parser.error('--staged-usb-32k requires --staged-usb')
     if args.attach_marker and not args.calibrate:
         parser.error('Delayed attachment requires --calibrate')
     if args.attach_with_panel and not (args.usb_disk and args.ui_control and args.calibrate):
@@ -606,7 +610,7 @@ def main():
                 fs.writebytes(startup, exe.read_bytes())
         app_source = disk.open('rb') if disk else nullcontext()
         usb_source = args.usb_disk.open('rb') if args.usb_disk else nullcontext()
-        with (app_source as app, args.media.open('rb') as media, usb_source as removable):
+        with (app_source as app, args.media.open('rb') as media, usb_source as removable, ExitStack() as mappings):
             mbr = media.read(512)
             end = DISK_START_LBA + args.media.stat().st_size // 512
             recovery_seed = {}
@@ -643,7 +647,11 @@ def main():
                 parser.error(str(error))
             shell_probe = None
             staged = None
-            if args.staged_usb:
+            if args.staged_usb_32k:
+                from gd13my_usb_32k import staged_usb_32k
+
+                removable, staged = staged_usb_32k(removable, args.staged_usb, mappings)
+            elif args.staged_usb:
                 from gd13my_shell_recovery_usb import staged_usb
 
                 removable, staged = staged_usb(removable, args.staged_usb)
