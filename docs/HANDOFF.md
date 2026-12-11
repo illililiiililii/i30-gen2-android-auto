@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+`renew-27` 유지. APP 부재 상태의 강제 복구 및 재시도 검증과 실기 진입 전 확인 사항은 [독립 복구 후속 기록](testing/GD13MY_RENEW27_RECOVERY_FOLLOWUP.md)에 있다.
+
 `renew-27` 설치 중단 사본은 정상 UI에 진입하지 못했다. 같은 사본에서 가상 강제 복구로 공식 APP 119개를 복원하고 USB 없는 콜드 부팅을 확인했다. [시험 조건과 원시 기록 위치](testing/GD13MY_RENEW27_FAULT_RECHECK.md)
 
 renew-27은 D:/GD13MY-Dev-Interim의 Workspace/work/renew-27-oem-preflight/USB에 있다. 설치·복원 저널, 실제 APP SHA-256과 세 매니페스트는 Reports/renew-27-*와 시험 폴더에 남겼다. 정확한 실폰 사본에는 APP 125개와 PC에서만 쓴 신뢰 자료 두 파일이 있다. [최신 인계](testing/GD13MY_RENEW27_BENCH.md)

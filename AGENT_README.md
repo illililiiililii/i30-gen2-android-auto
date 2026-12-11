@@ -2,6 +2,8 @@
 
 ## renew-27 개인 본체 시험 후보
 
+USB 읽기 실패와 FAT 차이 사본의 강제 복구를 확인했다. APP 전체 누락 사본에서 중단한 비상 복구의 재시도도 공식 APP 119개를 복원했다. 실제 강제 진입 절차는 미확인으로 설치는 HOLD다. [독립 복구 후속 검증](docs/testing/GD13MY_RENEW27_RECOVERY_FOLLOWUP.md)
+
 APP 적용 중단 사본은 로더 생성 뒤 시스템 장애 상태에 머물렀다. USB 읽기 오류에서도 부분 기록이 남았다. 실기 설치는 HOLD다. [장애 주입·보호 영역·복구 재개 기록](docs/testing/GD13MY_RENEW27_FAULT_RECHECK.md)
 
 로컬 신뢰 자료로 케이블 조작 없이 실제 삼성폰을 두 번 연결하고, 가상 후방 해제 뒤 같은 TLS 세션의 새 영상을 확인했다. 재생 지연과 WaveOut의 음악 PCM 미수신이 남았다. 소프트웨어 USB 분리 직후의 자동 전환은 미확인이며, 순정 현위치 입력 후에는 표시권이 돌아왔다. [실폰 음향·복귀 결과](docs/testing/GD13MY_RENEW27_BENCH.md#새-실폰-재시험)
