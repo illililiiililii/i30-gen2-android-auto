@@ -1,7 +1,10 @@
-from struct import pack_into
+from struct import pack, pack_into
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 from gd13my_field_accel_log import summarize
+from gd13my_guest_memory import sample_free_pages, sample_root_store
 from gd13my_install_space import FatUsage, member_allocation
 
 
@@ -41,6 +44,22 @@ class InstallationSpace(unittest.TestCase):
         boot[-2:] = b'\x55\xaa'
         with self.assertRaisesRegex(ValueError, 'FAT32 layout'):
             FatUsage(lambda _: boot, 1, 65000)
+
+    def test_guest_sampling_skips_unmapped_boot_page(self):
+        run = Mock()
+        with patch('gd13my_guest_memory.translate', return_value=SimpleNamespace(physical=None)):
+            self.assertEqual(sample_free_pages(run), {})
+            self.assertEqual(sample_root_store(run), {})
+        run.contains_ram.assert_not_called()
+        run.cpu.mem_read.assert_not_called()
+
+    def test_root_store_excludes_the_win_ce_reserve(self):
+        run = Mock()
+        run.cpu.mem_read.return_value = pack('<2I', 626472, 1028096)
+        with patch('gd13my_guest_memory.translate', return_value=SimpleNamespace(physical=4096)):
+            self.assertEqual(sample_root_store(run), {'root_store_total_bytes': 1003520,
+                                                      'root_store_free_bytes': 601896,
+                                                      'root_store_used_bytes': 401624})
 
 
 class FieldAcceleration(unittest.TestCase):

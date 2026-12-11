@@ -51,7 +51,7 @@ OEM 적용의 RAM-only 재실행에서 두 FAT의 클러스터 사용량을 섹�
 
 같은 적용 디스크의 폐기용 사본에서 최신 CE SDK 진단을 실행했다. 일반 설정에서는 최초 설치 마커가 깨끗했고 DiskA와 DiskA3의 형식·32MiB 및 8MiB 여유 검사를 통과했다. 시험용 UTC 파일을 사본에 추가한 회차에서는 최초 설치 마커 판정이 차단됐다. 안전 모드 마커도 같은 차단 조건으로 취급한다. 두 회차 모두 게스트의 UTC가 1601년으로 확인됐고 물리 설치 상태는 HOLD였다.
 
-진단 시작 시 `/Temp`와 WinCE 객체 저장소는 총 1,003,520B, 가용 946,176B, 점유 57,344B를 보고했다. 객체 저장소는 `GetStoreInformation`으로 별도 조회한다. 설치 중 최대 점유 및 객체 저장소 요구량은 미계측이다. [Microsoft 객체 저장소 정보](https://learn.microsoft.com/en-us/previous-versions/windows/embedded/ms896367%28v%3Dmsdn.10%29)
+진단 시작 시 `/Temp`와 WinCE 객체 저장소는 총 1,003,520B, 가용 946,176B, 점유 57,344B를 보고했다. 객체 저장소는 `GetStoreInformation`으로 별도 조회한다. renew-26의 준비·적용·복원 표본에서는 공유 저장소 사용량이 최대 401,852B였다. 실제 본체에서 시작 시점의 확보 용량을 다시 대조한다. [Microsoft 객체 저장소 정보](https://learn.microsoft.com/en-us/previous-versions/windows/embedded/ms896367%28v%3Dmsdn.10%29) · [OEM 설치 중 RAM 저장소](GD13MY_NATIVE_UI_RENEWAL.md#설치-중-ram-저장소)
 
 사전 검사 관련 Python 회귀 11건이 통과했다. 별도 입력에서 안전 모드 및 UTC 파일의 경로를 각각 대문자로 공급해 대소문자와 무관하게 PC 사전 검사가 차단하는지 확인했다.
 
