@@ -16,6 +16,11 @@ from build_gd13my_diska import app_files
 NAVI = '/application/navi/'
 FROZEN_HEADER = 'efa20d46c92f55880da05b2cc5a663c16762376e4c512947cfd893f42216a826'
 FROZEN_VOLUME = '439fc51da7d0674953f952cbbbb5cf3031cbc5163fe7095f0b0f306864daae77'
+PC_CAPACITY_PROFILES = {
+    (FROZEN_HEADER, FROZEN_VOLUME): '6aee528',
+    ('3e5ef99ac01bd44fad697a2ea097928d269933d030a75bc2105ae7bb47eb9513',
+     '6eda3840f21cfcec8ac7dfe8982869001cf8e46af979dc09048910bd9f538a40'): 'renew-22',
+}
 
 
 def check(archive, at):
@@ -25,8 +30,9 @@ def check(archive, at):
     members = {name.casefold(): data for name, data in entries}
     failures = []
     certificate_dates = {}
-    if hashes != [FROZEN_HEADER, FROZEN_VOLUME]:
-        failures.append('APP archive differs from the capacity-qualified 6aee528 baseline')
+    capacity_profile = PC_CAPACITY_PROFILES.get(tuple(hashes))
+    if capacity_profile is None:
+        failures.append('APP archive has no matching PC capacity qualification')
     if len(entries) != len(members):
         failures.append('APP archive has path collisions')
 
@@ -76,6 +82,7 @@ def check(archive, at):
     return {
         'archive': dict(zip(ARCHIVE_NAMES, hashes)),
         'app_count': len(members),
+        'pc_capacity_profile': capacity_profile,
         'certificates': certificate_dates,
         'failures': failures,
         'physical_installation': 'HOLD',

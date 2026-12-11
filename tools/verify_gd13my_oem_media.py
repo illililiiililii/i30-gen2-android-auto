@@ -212,7 +212,7 @@ def micom_stock_version(source):
     return image[0x3660:0x3680].split(b'\0', 1)[0].ljust(32, b'\0')
 
 
-def trace_native_checkpoints(run, data, checkpoints, *, inspect=None, progress=None, observer=None):
+def trace_native_checkpoints(run, data, checkpoints, *, inspect=None, context=None, progress=None, observer=None):
     image = pe(data)
     if image is None or image['machine'] not in ('0x1c0', '0x1c2') or image['image_base'] != '0x10000':
         raise ValueError('Native trace requires the original GD13MY ARM PE layout')
@@ -232,6 +232,8 @@ def trace_native_checkpoints(run, data, checkpoints, *, inspect=None, progress=N
                 report = {'va': hex(address), 'ticks': run.clock_ticks(), 'r0': hex(r0), 'r1': hex(r1)}
                 if inspect is not None and name == 'register_installer_request':
                     report['device_ids'] = inspect(cpu, r0)
+                if context is not None:
+                    report.update(context(cpu, name))
                 reports[name] = report
                 if observer is not None:
                     observer(name, report)
@@ -252,6 +254,29 @@ def trace_native_checkpoints(run, data, checkpoints, *, inspect=None, progress=N
 
 def trace_oem_installer(run, path):
     frame = getattr(run, 'output', None)
+
+    def temp_context(cpu, name):
+        def word(address):
+            target = translate(cpu, address)
+            if target and target.physical is not None and run.contains_ram(target.physical, 4):
+                return int.from_bytes(cpu.mem_read(target.physical, 4), 'little')
+            return None
+
+        sp = cpu.reg_read(RM[13])
+        result = cpu.reg_read(RM[0])
+        if name == 'temp_space_result':
+            if not result:
+                return {'success': False}
+            state = word(cpu.reg_read(RM[4]) + 4)
+            low, high = word(sp + 12), word(sp + 16)
+            return {'success': True, 'required_bytes': word(state + 36) if state else None,
+                    'free_bytes': low | (high << 32) if low is not None and high is not None else None}
+        if name == 'temp_memory_division_result' and result:
+            return {'store_pages': word(sp), 'page_bytes': word(sp + 4), 'ram_pages': word(sp + 8)}
+        if name == 'temp_resize_request':
+            return {'requested_store_pages': result}
+        return {}
+
     return trace_native_checkpoints(run, path.read_bytes(), (
         ('entry', None, None),
         ('find_ucomh_return', 0x24260, None),
@@ -280,6 +305,10 @@ def trace_oem_installer(run, path):
         ('handoff_second_return', 0x2055c, None),
         ('handoff_kernel_ioctl', 0x20580, None),
         ('apply_after_marker', 0x20b8c, None),
+        ('temp_space_result', 0x24934, None),
+        ('temp_memory_division_result', 0x249a8, None),
+        ('temp_resize_request', 0x249e8, None),
+        ('temp_resize_result', 0x249ec, None),
         ('component_dispatch', 0x21124, None),
         ('app_format_decision', 0x143b0, None),
         ('app_force_format_call', 0x143e8, None),
@@ -293,7 +322,7 @@ def trace_oem_installer(run, path):
         ('component_cleanup', 0x21654, None),
         ('marker_delete_return', 0x2166c, None),
         ('apply_completion_status', 0x217b8, None),
-    ), progress=frame.with_suffix('.checkpoints.jsonl') if frame is not None else None,
+    ), context=temp_context, progress=frame.with_suffix('.checkpoints.jsonl') if frame is not None else None,
         observer=run.app_snapshots.checkpoint if getattr(run, 'app_snapshots', None) else None)
 
 
