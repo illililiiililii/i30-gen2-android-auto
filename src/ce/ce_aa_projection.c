@@ -314,6 +314,22 @@ static void reset_video(Projection *video)
     video->granted_focus = NATIVE;
 }
 
+static void stop_video(Projection *video)
+{
+    const int streaming = video->state == STREAMING;
+    /* STOP after yielding to a stock screen closes the decoder. Keep the
+     * phone's projected focus request so it can receive the return grant. */
+    const unsigned resume_focus = streaming && video->granted_focus == NATIVE &&
+        i30_projection_surface() != video->window ? video->requested_focus : 0;
+    if (streaming && video->rendered && video->video_stopped)
+        SetEvent(video->video_stopped);
+    reset_video(video);
+    if (streaming) {
+        video->state = CONFIGURED;
+        video->requested_focus = resume_focus;
+    }
+}
+
 static CE_HANDLE begin_paint(void *window)
 {
 #ifdef I30_VIRTUAL_LCD_BENCH
@@ -1120,11 +1136,7 @@ static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
 #endif
         return 1;
     case STOP:
-        if (video->state == STREAMING && video->rendered && video->video_stopped)
-            SetEvent(video->video_stopped);
-        reset_video(video);
-        if (video->state == STREAMING)
-            video->state = CONFIGURED;
+        stop_video(video);
         return 1;
     case FOCUS: {
         if (!(present & 2))

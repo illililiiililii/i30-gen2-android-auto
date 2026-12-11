@@ -5,6 +5,7 @@
 
 static I30Playback device;
 static unsigned acquires, releases, writes, losses, gains, acks, stock_focus_replies, video_gains;
+static unsigned video_stops, decoder_closes;
 static Projection session;
 static const BYTE *last_pcm;
 static unsigned pcm_head, pcm_tail;
@@ -14,6 +15,13 @@ void *LocalAlloc(uint32_t flags, uint32_t bytes) { (void)flags; return bytes == 
 void *LocalFree(void *buffer) { (void)buffer; return 0; }
 
 void OutputDebugStringW(const CE_WCHAR *text) { (void)text; }
+void i30_video_close(I30Video *decoder) { if (decoder) ++decoder_closes; }
+int EventModify(CE_HANDLE event, uint32_t action)
+{
+    if (event == session.video_stopped && action == 3U)
+        ++video_stops;
+    return 1;
+}
 I30Playback *i30_playback_acquire(void)
 {
     ++acquires;
@@ -130,5 +138,29 @@ int exercise(void)
         !audio_message(&session, 0, DATA, full, sizeof(full)) ||
         acquires != 3 || releases != 3 || losses != 2 || session.audio_focused)
         return 17;
+    /* A phone can stop video during rear-camera preemption. Close the
+     * decoder and make the original focus request eligible on return. */
+    session.state = STREAMING;
+    session.granted_focus = NATIVE;
+    session.requested_focus = PROJECTED;
+    session.decoder = (I30Video *)1;
+    session.rendered = 1;
+    session.video_stopped = (CE_HANDLE)3;
+    stop_video(&session);
+    if (session.state != CONFIGURED || session.requested_focus != PROJECTED ||
+        session.granted_focus != NATIVE || session.decoder || video_stops != 1 || decoder_closes != 1)
+        return 18;
+    const unsigned grants_before = video_gains;
+    if (!update_focus(&channel, &session, 1) || video_gains != grants_before)
+        return 19;
+    session.window = (CE_HANDLE)1;
+    if (!update_focus(&channel, &session, 1) || video_gains != grants_before + 1 ||
+        session.granted_focus != PROJECTED)
+        return 20;
+    session.state = STREAMING;
+    stop_video(&session);
+    if (session.state != CONFIGURED || session.requested_focus ||
+        !update_focus(&channel, &session, 1) || video_gains != grants_before + 1)
+        return 21;
     return 0;
 }

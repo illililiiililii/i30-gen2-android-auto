@@ -692,11 +692,15 @@ void refresh(CE_HANDLE window, Projection *state)
     const bool media_ready = status == I30_USB_MEDIA &&
         (picture_ready || (!state->resume_picture && video_active(state)));
     const bool stopped = WaitForSingleObject(state->video_stopped, 0) == CE_WAIT_OBJECT_0;
-    if (stopped && !state->video_stop_pending)
+    const bool stock_display_safe = i30_stock_display_safe();
+    const bool wait_for_video_restart = stopped && stock_display_safe;
+    // A phone can stop its video while the stock camera has display priority.
+    // Start the grace period when the stock display can accept projection again.
+    if (wait_for_video_restart && !state->video_stop_pending)
         state->video_stopped_since = now;
-    state->video_stop_pending = stopped;
+    state->video_stop_pending = wait_for_video_restart;
     if (stopped && (status == I30_USB_RECONNECT ||
-                    now - state->video_stopped_since >= stopped_video_grace_ms)) {
+                    (wait_for_video_restart && now - state->video_stopped_since >= stopped_video_grace_ms))) {
         manual_hold = true;
         close_projection(window, state);
         if (!IsWindowVisible(window))
@@ -714,7 +718,7 @@ void refresh(CE_HANDLE window, Projection *state)
     if (!out_pending || !state->out_waiting || out_progress)
         state->out_since = now;
     state->out_waiting = out_pending;
-    if (!i30_stock_display_safe()) {
+    if (!stock_display_safe) {
         if (media_ready) {
             state->resume_picture = true;
             InterlockedExchange(&state->picture_ready, 0);
