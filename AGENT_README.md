@@ -2,7 +2,7 @@
 
 ## 최신 통합 홈 PC 후보
 
-`renew-23`은 모젠 TPEG 표시 중 지도 홈 버튼이 제목 위에 겹치는 문제를 수정했다. APP 125개 중 `GDdNavi.exe`만 변경됐다. WinCE에서 TPEG 열기·닫기 3회, 홈·지도 12회, FM→CLOCK→홈 3회와 ARM 홈·AV 34건을 확인했다. 새 해시의 OEM 적용과 공식 APP 119개 복원, 개조 파일 6개 삭제 및 두 USB 없는 콜드 부팅을 검증했다. 물리 USB 제작과 실기 설치는 HOLD다. [수정과 화면 검증](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-23의-tpeg-화면-표시권) · [최신 설치·복원](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-23-oem-설치-일반-복원과-저장-공간)
+`renew-23`은 모젠 TPEG 표시 중 지도 홈 버튼이 제목 위에 겹치는 문제를 수정했다. APP 125개 중 `GDdNavi.exe`만 변경됐다. ARM 홈·AV 34건과 WinCE 설치본의 홈·지도 24회, FM→CLOCK→홈 4회, TPEG와 전체 지도 및 홈 복귀를 확인했다. 새 해시의 OEM 적용과 공식 APP 119개 복원, 개조 파일 6개 삭제 및 두 USB 없는 콜드 부팅을 검증했다. 같은 설치본의 가상폰 연속 시험은 605.041초, 영상 262/262, 후방 선점·복귀 4회와 수동 재실행 1회를 통과했다. 물리 USB 제작과 실기 설치는 HOLD다. [화면 검증](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-23의-tpeg-화면-표시권) · [최신 설치·복원](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-23-oem-설치-일반-복원과-저장-공간) · [최신 AA 연속 시험](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-23-oem-설치본의-android-auto-연속-시험)
 
 `renew-22`의 OEM 적용본으로 주·야간 지도, 메인 메뉴, 내비 설정, 통합검색 키보드, FM, DMB 무수신과 iPod 연결 대기를 확인했다. CLOCK의 시계 선택을 같은 WinCE의 시동 끄기·켜기 이후 기타 탭 마지막 행에서 다시 확인했다. 읽기 전용 실기 사전 검사는 안전 모드 및 시험용 UTC 마커를 첫 설치 차단 조건으로 검사하고 RAM 객체 저장소를 조회한다. 실제 삼성폰의 재연결과 승인된 상대폰 신뢰 구성은 미검증 상태다. 실기 설치용 USB 제작은 보류한다. [매체 규격과 설치 준비 조건](docs/testing/GD13MY_FINAL_INSTALL_SAFETY.md#renew-23의-실기-및-usb-준비-조건)
 
