@@ -2,7 +2,7 @@
 
 ## 최신 통합 홈 PC 후보
 
-`renew-26`의 .061 WinCE에서 방향·축척 패널과 모젠 TPEG 메뉴의 네이비·밝은 버튼, TPEG 진입 및 지도 복귀를 확인했다. TPEG 버튼 테두리에 비치던 지도 픽셀은 버튼 바깥 면을 불투명하게 만들어 가렸다. `renew-23` 대비 APP 설치 할당량은 같고 압축 페이로드는 95,244B 줄었다. 32KiB FAT32 설치·복원 시험을 진행 중이며 물리 USB와 실기 쓰기는 **HOLD**다. [화면과 삼성폰 시험](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-26의-지도-보조-패널과-모젠-tpeg)
+`renew-26`의 .061 WinCE에서 방향·축척 패널, 모젠 TPEG 메뉴, 지도 복귀를 확인했다. TPEG 버튼 테두리를 통과하던 지도 픽셀은 불투명한 네이비 가장자리로 가렸다. `renew-23` 대비 APP 설치 할당량은 같고 압축 페이로드는 95,244B 줄었다. 32KiB FAT32 가상 USB로 OEM 설치, 공식 APP 119개 복원과 각각의 USB 없는 콜드 부팅을 마쳤다. 승인된 배포용 상대폰 CA와 인증서 핀이 없어 물리 USB와 실기 쓰기는 **HOLD**다. [화면과 삼성폰 시험](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-26의-지도-보조-패널과-모젠-tpeg) · [최신 OEM 결과](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-26의-32kib-fat32-oem-시험)
 
 `renew-23`은 모젠 TPEG 표시 중 지도 홈 버튼이 제목 위에 겹치는 문제를 수정했다. APP 125개 중 `GDdNavi.exe`만 변경됐다. ARM 홈·AV 34건과 WinCE 설치본의 홈·지도 24회, FM→CLOCK→홈 4회, TPEG와 전체 지도 및 홈 복귀를 확인했다. 새 해시의 OEM 적용과 공식 APP 119개 복원, 개조 파일 6개 삭제 및 두 USB 없는 콜드 부팅을 검증했다. 같은 설치본의 가상폰 연속 시험은 605.041초, 영상 262/262, 후방 선점·복귀 4회와 수동 재실행 1회를 통과했다. 물리 USB 제작과 실기 설치는 HOLD다. [화면 검증](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-23의-tpeg-화면-표시권) · [최신 설치·복원](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-23-oem-설치-일반-복원과-저장-공간) · [최신 AA 연속 시험](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-23-oem-설치본의-android-auto-연속-시험)
 
