@@ -466,7 +466,9 @@ def main():
     parser.add_argument('--destination-rail', action='store_true')
     parser.add_argument('--rebuild-av-bridge', action='store_true')
     parser.add_argument('--native-clock-row', action='store_true')
-    parser.add_argument('--map-controls', action='store_true')
+    map_style = parser.add_mutually_exclusive_group()
+    map_style.add_argument('--map-controls', action='store_true', help='Reproduce the earlier icon-only map update')
+    map_style.add_argument('--map-layout', action='store_true', help='Rearrange the native map controls and artwork')
     args = parser.parse_args()
     if args.home_source and not (args.compiler and args.rom_exports):
         parser.error('--home-source requires --compiler and --rom-exports')
@@ -496,10 +498,14 @@ def main():
         if args.rebuild_av_bridge:
             from reflow_gd13my_av_layout import reflow_radio
             updated[AV_EXE] = reflow_radio(patch_av(original[AV_EXE], args.compiler, exports))
-    if args.map_controls:
+    if args.map_controls or args.map_layout:
         from build_gd13my_home_trial import center_map_clock
         updated[NAVI_EXE] = center_map_clock(updated.get(NAVI_EXE,members[NAVI_EXE]))
-        updated[NAV] = refresh_map_icons(updated[NAV])
+        if args.map_layout:
+            from reflow_gd13my_map import reflow_map
+            updated[NAV] = reflow_map(updated[NAV])
+        else:
+            updated[NAV] = refresh_map_icons(updated[NAV])
     if args.native_clock_row:
         updated[NAV] = other_clock_controls(updated[NAV])
         updated[LOCALE] = clock_locale(members[LOCALE])
