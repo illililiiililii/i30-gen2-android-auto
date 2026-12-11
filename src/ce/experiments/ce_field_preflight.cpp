@@ -1,6 +1,7 @@
 /* Standalone .061 bench diagnostic. No installer launch or guest storage writes. */
 #include <windows.h>
 #include <storemgr.h>
+#include <windbase.h>
 
 #if !defined(_WIN32_WCE) || _WIN32_WCE != 0x600
 #error Build with a Windows Embedded CE 6.0 SDK.
@@ -143,22 +144,22 @@ static void discover(const wchar_t *name)
 
 static bool inspect_paths()
 {
-    static const wchar_t *paths[] = {
-        L"\\DiskA\\install.a", L"\\DiskA\\i30-aa-usb-pending.opt",
-        L"\\DiskA\\i30auto.opt", L"\\DiskA\\i30boot.opt",
-        L"\\DiskA\\i30-aa-safe.opt", L"\\DiskA3\\i30-aa-usb-audio.opt",
-        L"\\DiskA3\\i30-aa-diagnostics.opt", L"\\DiskA3\\i30-aa-diagnostics.log",
-        L"\\DiskA\\Application\\NAVI\\i30usb.dll",
-        L"\\DiskA\\Application\\NAVI\\i30-aare-ca.der",
-        L"\\DiskA\\Application\\NAVI\\i30-aare-peer-sha256.txt",
-        L"\\DiskA\\Application\\NAVI\\i30-emu-utc.bin",
-        L"\\DiskA3\\i30-aa-neon-bgra.opt"
+    static const struct { const wchar_t *path; bool require_absent; } paths[] = {
+        {L"\\DiskA\\install.a", true}, {L"\\DiskA\\i30-aa-usb-pending.opt", true},
+        {L"\\DiskA\\i30auto.opt", true}, {L"\\DiskA\\i30boot.opt", true},
+        {L"\\DiskA\\i30-aa-safe.opt", true}, {L"\\DiskA3\\i30-aa-usb-audio.opt", false},
+        {L"\\DiskA3\\i30-aa-diagnostics.opt", false}, {L"\\DiskA3\\i30-aa-diagnostics.log", false},
+        {L"\\DiskA\\Application\\NAVI\\i30usb.dll", false},
+        {L"\\DiskA\\Application\\NAVI\\i30-aare-ca.der", false},
+        {L"\\DiskA\\Application\\NAVI\\i30-aare-peer-sha256.txt", false},
+        {L"\\DiskA\\Application\\NAVI\\i30-emu-utc.bin", true},
+        {L"\\DiskA3\\i30-aa-neon-bgra.opt", true}
     };
     bool markers_clear = true;
     for (unsigned i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
-        unsigned status = inspect_path(paths[i]);
-        log_status(paths[i], status == 0 ? L"ABSENT" : status == 1 ? L"PRESENT" : L"UNKNOWN");
-        if ((i < 4 || i == sizeof(paths) / sizeof(paths[0]) - 1) && status != 0)
+        unsigned status = inspect_path(paths[i].path);
+        log_status(paths[i].path, status == 0 ? L"ABSENT" : status == 1 ? L"PRESENT" : L"UNKNOWN");
+        if (paths[i].require_absent && status != 0)
             markers_clear = false;
     }
     return markers_clear;
@@ -285,12 +286,24 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int)
         cores_ok = cores_ok && valid;
     }
     const bool clean = inspect_paths();
+    log_status(L"first install markers", clean ? L"CLEAR" : L"BLOCKED/UNKNOWN");
     const bool software_default = first_install_software();
     MEMORYSTATUS memory = {sizeof(memory)};
     SYSTEM_INFO cpu = {0};
     OSVERSIONINFOW version = {sizeof(version)};
     SYSTEMTIME utc = {0};
     GlobalMemoryStatus(&memory);
+    STORE_INFORMATION object_store = {0};
+    if (GetStoreInformation(&object_store) && object_store.dwStoreSize &&
+        object_store.dwFreeSize <= object_store.dwStoreSize) {
+        wchar_t line[120];
+        wsprintfW(line, L"GD13MY RAM object store total=%lu free=%lu used=%lu before install\r\n",
+                  object_store.dwStoreSize, object_store.dwFreeSize,
+                  object_store.dwStoreSize - object_store.dwFreeSize);
+        OutputDebugStringW(line);
+    } else {
+        log_status(L"RAM object store", L"UNKNOWN");
+    }
     GetSystemInfo(&cpu);
     const bool os = GetVersionExW(&version) && version.dwMajorVersion == 6 && version.dwMinorVersion == 0;
     GetSystemTime(&utc);

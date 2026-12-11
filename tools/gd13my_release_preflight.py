@@ -76,7 +76,8 @@ def check(archive, at):
                 failures.append('APP client certificate and key do not pair')
         except (ValueError, TypeError):
             failures.append('APP client key cannot be verified by this checker')
-    for entry in ('/i30auto.opt', '/i30boot.opt', '/i30-aa-usb-pending.opt', NAVI + 'i30-emu-utc.bin'):
+    for entry in ('/i30auto.opt', '/i30boot.opt', '/i30-aa-usb-pending.opt',
+                  '/i30-aa-safe.opt', NAVI + 'i30-emu-utc.bin'):
         if entry in members:
             failures.append(f'unexpected deployable startup or host clock setting: {entry}')
     return {

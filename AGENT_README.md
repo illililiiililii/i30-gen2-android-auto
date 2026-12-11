@@ -2,6 +2,8 @@
 
 ## 최신 통합 홈 PC 후보
 
+`renew-22`의 OEM 적용본으로 주·야간 지도, 메인 메뉴, 내비 설정, 통합검색 키보드, FM, DMB 무수신과 iPod 연결 대기를 확인했다. CLOCK의 시계 선택을 같은 WinCE의 시동 끄기·켜기 이후 기타 탭 마지막 행에서 다시 확인했다. 읽기 전용 실기 사전 검사는 안전 모드 및 시험용 UTC 마커를 첫 설치 차단 조건으로 검사하고 RAM 객체 저장소를 조회한다. 실제 삼성폰의 재연결과 승인된 상대폰 신뢰 구성은 미검증 상태다. 실기 설치용 USB 제작은 보류한다. [매체 규격과 설치 준비 조건](docs/testing/GD13MY_FINAL_INSTALL_SAFETY.md#renew-22의-실기-및-usb-준비-조건)
+
 `renew-22`에서 800×480 순정 지도의 상단 즐겨찾기·홈·시계, 하단 동작·현위치 띠를 재배치했다. 실제 WinCE에서 지도↔홈 24회, FM→CLOCK→홈 4회와 지도 지점 등록 진입을 확인했다. 같은 후보의 가상폰에서 후방카메라 선점·복귀, USB 재연결, 수동 재실행과 USB PCM을 확인했다. OEM APP 125개 적용과 공식 119개 일반 복원, 두 USB 없는 콜드 부팅이 통과했다. 실폰의 후방 해제 뒤 새 프레임·재연결과 실기 독립 복구는 미확인이다. 실기 설치 **HOLD**. [지도 UI, 계측과 AA](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-22의-전체-지도-조작부) · [최종 OEM WinCE 시험](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-22의-oem-설치와-공식-복원)
 
 `renew-19`에서 남아 있는 홈 패널 창만으로 순정 FM의 표시권을 판단하던 조건을 수정했다. 동일 WinCE 세션에서 홈·지도 20회와 FM→CLOCK→홈 5회를 확인했다. 연속 전환 시험 초반에는 빌드 및 ARM 검증이 병행됐으므로 성능 비교에는 쓰지 않는다. 실기 설치 **HOLD**. [반복 시험과 삼성폰 진단](docs/testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-19의-fm-표시권과-실폰-진단)

@@ -19,7 +19,7 @@ PROBES = {
 }
 FIELD_PREFLIGHT = ('ce_field_preflight.cpp', {'coredll.dll': {
     'GetDiskFreeSpaceExW', 'FindFirstStore', 'FindFirstPartition', 'FindFirstDevice',
-    'GetFileAttributesW', 'GetVersionExW', 'GlobalMemoryStatus', 'ReadFile',
+    'GetFileAttributesW', 'GetVersionExW', 'GlobalMemoryStatus', 'GetStoreInformation', 'ReadFile',
     'OutputDebugStringW', 'MessageBoxW',
 }})
 FIELD_PREFLIGHT_IMPORTS = FIELD_PREFLIGHT[1]['coredll.dll'] | {
