@@ -123,10 +123,11 @@ struct Projection {
     CE_HANDLE map, cancel, worker, video, render_pending, heading, body;
     CE_HANDLE out_pending, out_progress;
     CE_HANDLE video_stopped;
-    uint32_t out_since, video_stopped_since;
+    uint32_t out_since, video_stopped_since, resume_since;
     volatile int32_t references, status, picture_ready;
     int32_t displayed, painted;
     bool closing, aare, automatic, out_waiting, video_stop_pending, worker_exited;
+    bool resume_picture, resume_waiting;
     Button pressed;
     unsigned guide_page;
     bool touch_enabled, touch_pressed, touch_reset, failure_counted;
@@ -347,9 +348,8 @@ void report_status(void *argument, I30UsbProjectionStatus status)
     if (status != I30_USB_MEDIA)
         InterlockedExchange(&state->picture_ready, 0);
     InterlockedExchange(&state->status, status);
-    if (state->automatic && state->render_pending) {
-        bool active = state->video && WaitForSingleObject(state->video, 0) == CE_WAIT_OBJECT_0;
-        EventModify(state->render_pending, status == I30_USB_MEDIA && !active ? 3U : 2U);
+    if (state->automatic && state->render_pending && status != I30_USB_MEDIA) {
+        EventModify(state->render_pending, 2U);
     }
 }
 
@@ -688,8 +688,9 @@ void refresh(CE_HANDLE window, Projection *state)
     const bool out_progress = WaitForSingleObject(state->out_progress, 0) == CE_WAIT_OBJECT_0;
     const uint32_t now = GetTickCount();
     const int32_t status = InterlockedCompareExchange(&state->status, 0, 0);
+    const bool picture_ready = InterlockedCompareExchange(&state->picture_ready, 0, 0);
     const bool media_ready = status == I30_USB_MEDIA &&
-        (video_active(state) || InterlockedCompareExchange(&state->picture_ready, 0, 0));
+        (picture_ready || (!state->resume_picture && video_active(state)));
     const bool stopped = WaitForSingleObject(state->video_stopped, 0) == CE_WAIT_OBJECT_0;
     if (stopped && !state->video_stop_pending)
         state->video_stopped_since = now;
@@ -714,6 +715,11 @@ void refresh(CE_HANDLE window, Projection *state)
         state->out_since = now;
     state->out_waiting = out_pending;
     if (!i30_stock_display_safe()) {
+        if (media_ready) {
+            state->resume_picture = true;
+            InterlockedExchange(&state->picture_ready, 0);
+        }
+        state->resume_waiting = false;
         state->pressed = Button::None;
         reset_touch(state);
         hide(window);
@@ -730,17 +736,28 @@ void refresh(CE_HANDLE window, Projection *state)
         hide(window);
         return;
     }
-    /* Keep the OEM map visible until there is a complete decoded picture to draw. */
-    if (state->automatic && state->render_pending)
-        EventModify(state->render_pending, media_ready ? 2U :
-                    status == I30_USB_MEDIA ? 3U : 2U);
-    if (state->automatic && !media_ready) {
+    /* On return from stock video, keep the map visible while the phone prepares its next frame. */
+    const bool wait_for_picture = (state->automatic || state->resume_picture) && !media_ready;
+    if (state->resume_picture && !media_ready) {
+        if (!state->resume_waiting) {
+            state->resume_waiting = true;
+            state->resume_since = now;
+        } else if (now - state->resume_since >= stopped_video_grace_ms) {
+            OutputDebugStringW(L"I30_AA_DIAG event=projection_resume_frame_timeout_map_return\r\n");
+            manual_hold = true;
+            close_projection(window, state);
+            return;
+        }
+    }
+    if (state->render_pending)
+        EventModify(state->render_pending, wait_for_picture && status == I30_USB_MEDIA ? 3U : 2U);
+    if (wait_for_picture) {
         state->pressed = Button::None;
         reset_touch(state);
         hide(window);
     }
     const bool showing = !IsWindowVisible(window);
-    if (showing && (!state->automatic || media_ready) &&
+    if (showing && !wait_for_picture &&
         (!SetWindowPos(window, nullptr, 0, 0, 0, 0, visibility_flags | swp_show) ||
          !i30_projection_above_map(window, state->map))) {
         hide(window);
@@ -822,11 +839,15 @@ int32_t window_proc(CE_HANDLE window, uint32_t message, uint32_t param, int32_t 
         if (message == I30_TOUCH_MESSAGE)
             return read_touch(window, state, param);
         if (message == I30_FIRST_PICTURE_MESSAGE) {
-            if (state->closing || !state->automatic || !i30_stock_display_safe() ||
+            if (state->closing || !(state->automatic || state->resume_picture) || !i30_stock_display_safe() ||
                 InterlockedCompareExchange(&state->status, 0, 0) != I30_USB_MEDIA)
                 return 0;
             InterlockedExchange(&state->picture_ready, 1);
             refresh(window, state);
+            if (IsWindowVisible(window)) {
+                state->resume_picture = false;
+                state->resume_waiting = false;
+            }
             return IsWindowVisible(window);
         }
         if (message == wm_cancelmode)
