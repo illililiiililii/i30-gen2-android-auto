@@ -106,6 +106,19 @@ stock_home_refresh_map:
     mov     r1, #0
     b       stock_update_map
 
+/* TPEG covers the map without changing the current navigation shot. */
+.global stock_home_tpeg_visible
+stock_home_tpeg_visible:
+    ldr     ip, =0x4dd88c
+    ldr     r1, [ip]
+    cmp     r1, #0
+    ldrne   r1, [r1, #0x1c]
+    cmp     r1, #0
+    moveq   r0, #0
+    addne   r1, r1, #0x36000
+    ldrne   r0, [r1, #0xee4]
+    bx      lr
+
 .global stock_home_active_shot
 stock_home_active_shot:
     ldr     ip, =0x7baa40

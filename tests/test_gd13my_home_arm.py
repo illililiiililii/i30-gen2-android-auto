@@ -381,6 +381,30 @@ class HomeArmTests(unittest.TestCase):
         self.assertEqual(word(self.cpu,self.state),0)
         self.assertEqual(word(self.cpu,self.state+64),MAP)
 
+    def test_tpeg_hides_home_entry_while_the_stock_map_shot_is_still_active(self):
+        self.map_bounds = True
+        self.tick = 4500
+        self.msg(15,0,0,preprocess=True)
+        self.assertEqual(self.clock_windows,1)
+
+        navigation = STACK + 0x40
+        flags = 0x480000
+        self.cpu.mem_write(0x4dd88c,pack('<I',navigation))
+        self.cpu.mem_write(navigation+0x1c,pack('<I',flags))
+        self.cpu.mem_write(flags+0x36ee4,pack('<I',1))
+        self.tick += 350
+        self.msg(15,0,0,preprocess=True)
+        self.assertEqual(self.destroyed_windows,[0x610])
+        self.msg(0x201,54,86)
+        self.msg(0x202,54,86)
+        self.assertEqual(word(self.cpu,self.state),0)
+        self.assertEqual(self.clock_windows,1)
+
+        self.cpu.mem_write(flags+0x36ee4,pack('<I',0))
+        self.tick += 350
+        self.msg(15,0,0,preprocess=True)
+        self.assertEqual(self.clock_windows,2)
+
     def test_map_favourites_touch_is_scoped_to_the_live_map_and_display(self):
         self.cpu.mem_write(self.state+80,pack('<I',MAP))
         self.cpu.mem_write(self.state+88,pack('<I',self.tick))

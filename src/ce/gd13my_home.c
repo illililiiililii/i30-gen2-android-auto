@@ -79,6 +79,7 @@ static const CE_WCHAR projection_class[] = I30_HOME_PROJECTION_CLASS;
 void stock_home_navigation(unsigned action);
 CE_HANDLE stock_home_map_window(void);
 CE_HANDLE stock_home_current_window(void);
+int stock_home_tpeg_visible(void);
 void stock_home_refresh_map(void);
 unsigned stock_home_active_shot(void);
 static const CeRect shortcuts[] = {
@@ -641,6 +642,7 @@ static int display_allowed(CE_HANDLE map)
 {
     CE_HANDLE foreground = GetForegroundWindow();
     return map && (foreground == map || (home_state.panel && foreground == home_state.panel)) &&
+           !stock_home_tpeg_visible() &&
            i30_stock_display_safe() &&
            !FindWindowW(projection_class, 0);
 }
