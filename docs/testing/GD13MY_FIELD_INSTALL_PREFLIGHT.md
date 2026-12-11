@@ -47,7 +47,7 @@ OEM 적용의 RAM-only 재실행에서 두 FAT의 클러스터 사용량을 섹�
 
 디스크 수집 도구 `tools/gd13my_install_space.py archives <순정 GD13MY> <동결 USB/GD13MY>`는 APP 두 파일을 읽고 할당량을 계산한다. `tools/gd13my_release_preflight.py <동결 USB/GD13MY>`는 후보 해시와 TLS 구성만 읽고 문제 목록을 출력한다. 실제 본체 자격과 독립 복구가 확인되기 전에는 항상 설치 HOLD로 표시한다.
 
-최신 `renew-22`의 PC OEM 적용에서 DiskA 92.01MiB와 DiskA3 62.74MiB의 최소 여유를 확인했다. 해당 APP 두 파일의 해시를 읽기 전용 사전 검사 프로필에 등록했다. 승인된 상대폰 CA와 핀 및 실제 본체의 검증 항목은 기존 조건을 적용한다. [최신 APP 적용과 일반 복원](GD13MY_NATIVE_UI_RENEWAL.md#renew-22의-oem-설치와-공식-복원)
+최신 `renew-23`의 PC OEM 적용에서 DiskA 92.01MiB와 DiskA3 62.74MiB의 최소 여유를 확인했다. 해당 APP 두 파일의 해시를 읽기 전용 사전 검사 프로필에 등록했다. 승인된 상대폰 CA와 핀 및 실제 본체의 검증 항목은 기존 조건을 적용한다. [최신 APP 적용과 일반 복원](GD13MY_NATIVE_UI_RENEWAL.md#renew-23-oem-설치-일반-복원과-저장-공간)
 
 같은 적용 디스크의 폐기용 사본에서 최신 CE SDK 진단을 실행했다. 일반 설정에서는 최초 설치 마커가 깨끗했고 DiskA와 DiskA3의 형식·32MiB 및 8MiB 여유 검사를 통과했다. 시험용 UTC 파일을 사본에 추가한 회차에서는 최초 설치 마커 판정이 차단됐다. 안전 모드 마커도 같은 차단 조건으로 취급한다. 두 회차 모두 게스트의 UTC가 1601년으로 확인됐고 물리 설치 상태는 HOLD였다.
 

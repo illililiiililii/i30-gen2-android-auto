@@ -1,6 +1,6 @@
 # 최신 인계 진입점
 
-최신 D: 후보는 `renew-22`다. 설치본은 `D:/GD13MY-Dev-Interim/Workspace/work/renew-22-oem-native/installed.img`다. `Ops/Start-Home-Trial.ps1 -Version 22 -OemInstalled`로 두 FAT의 APP를 대조하고 WinCE 한 개를 시작한다. 최신 읽기 전용 사전 검사 변경은 APP 해시를 유지한다. [현재 인계](../AGENT_README.md) · [시험 기록](testing/GD13MY_NATIVE_UI_RENEWAL.md#oem-설치본의-ui-재검사)
+최신 D: 후보는 `renew-23`이다. 설치본은 `D:/GD13MY-Dev-Interim/Workspace/work/renew-23-oem-native/installed.img`다. `Ops/Start-Home-Trial.ps1 -Version 23 -OemInstalled`로 두 FAT의 APP를 대조하고 WinCE 한 개를 시작한다. [현재 인계](../AGENT_README.md) · [설치·복원 기록](testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-23-oem-설치-일반-복원과-저장-공간)
 
 홈 조작·미디어 개발 후보는 `build/native-home-controls-v3/app/GD13MY`다. 빌더는 `tools/build_gd13my_home_trial.py`를 사용한다. WinCE에서 전체 지도의 집 아이콘으로 홈을 연다. 실기 설치는 **HOLD**다. [후보와 검증](testing/GD13MY_HOME_CONTROLS.md)
 

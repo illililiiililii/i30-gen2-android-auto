@@ -1,6 +1,6 @@
 # 현재 프로젝트 상태
 
-`renew-22`에서 .061 WinCE의 지도 도구막대 재배치, 홈·지도 24회, FM→CLOCK→홈 4회, 기타 설정 마지막 행의 재기동 후 선택 유지를 확인했다. 같은 APP 125개의 OEM 적용, 공식 119개와 개조 파일 6개 삭제, 두 USB 없는 콜드 부팅을 검증했다. 실폰 재연결과 실제 본체의 독립 복구가 남아 실기 설치 및 물리 USB 제작은 HOLD다. [최신 검증](testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-22의-oem-설치와-공식-복원)
+`renew-23`의 .061 WinCE에서 지도용 홈 아이콘의 TPEG 화면 겹침을 수정했다. TPEG 복귀, 지도·홈 반복, OEM APP 125개 적용, 공식 119개 복원과 개조 파일 6개 삭제, 두 USB 없는 콜드 부팅을 확인했다. 실폰 재연결과 실제 본체의 독립 복구가 남아 실기 설치 및 물리 USB 제작은 HOLD다. [최신 검증](testing/GD13MY_NATIVE_UI_RENEWAL.md#renew-23-oem-설치-일반-복원과-저장-공간)
 
 통합 홈 PC 후보에 지도 집 아이콘, 순정 마이 메뉴, 시작 화면 선택, 소스별 미디어 표시와 조작을 추가했다. 최신 PC 빌드는 `build/native-home-controls-v3/app/GD13MY`다. 순정 설치기로 APP 본 적용을 완료했고 두 FAT에서 125개 파일과 USB 없는 콜드 부팅을 확인했다. 순정 복원은 공식 APP 쓰기 중 시간 제한에 닿았다. 실기 설치는 **HOLD**다. [조작·미디어 검증](testing/GD13MY_HOME_CONTROLS.md)
 
