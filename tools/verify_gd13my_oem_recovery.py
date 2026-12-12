@@ -150,7 +150,8 @@ def inventory(fs):
     return {name.casefold(): sha256(fs.readbytes(name)).hexdigest() for name in fs.walk.files('/')}
 
 
-def recovery_launcher(exe, *, removable=False, internal=False):
+def recovery_launcher(exe, *, removable=False, internal=False, retained_temp=False):
+    """Model copy and launch separately. Never assume a failed copy cleared Temp."""
     data = exe.read_bytes()
     assert sha256(data).hexdigest() == '3da922bf687d5574f1890bbbc05e41192b06d964a0f0bf45e25b5dbd90e4f770'
     pe = pefile.PE(data=data)
@@ -185,7 +186,8 @@ def recovery_launcher(exe, *, removable=False, internal=False):
             file, command = unpack('<II', cpu.mem_read(a + 0x10, 8))
             name = wide(file)
             calls.append(['shell_execute', name, wide(command) if command else ''])
-            value = int(copied or name.casefold().endswith('explorer.exe'))
+            value = int(name.casefold().endswith('explorer.exe') or
+                        (name.casefold() == r'\temp\install.exe' and (copied or retained_temp)))
         elif pc == 0x11B84:
             cpu.mem_write(a, bytes(c))
         elif pc == 0x114F8:
@@ -357,7 +359,11 @@ def main():
     recovery = {label: recovery_launcher(args.recovery, removable=removable, internal=internal)
                 for label, removable, internal in (('removable', True, False), ('internal_fallback', False, True),
                                                    ('both_sources_missing', False, False))}
+    recovery['both_copies_failed_temp_retained'] = recovery_launcher(args.recovery, retained_temp=True)
+    emergency = ['shell_execute', r'\temp\install.exe', '/emergency']
+    assert recovery['both_sources_missing'][-2] == emergency
     assert recovery['both_sources_missing'][-1][1].casefold().endswith('explorer.exe')
+    assert recovery['both_copies_failed_temp_retained'][-1] == emergency
     result = {'scope': 'stock ARM launchers, storage/GUI API doubles, host FAT restore',
               'scenarios': reports, 'avn_recovery': recovery, 'fresh_host_restore_verified_files': len(expected)}
     if args.wince_media:

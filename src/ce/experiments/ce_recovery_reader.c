@@ -248,12 +248,18 @@ static int verify(Scan *s, const WCHAR *root, const WCHAR *model)
     unsigned i, j;
     WCHAR path[260];
     HANDLE unit = open_read(model);
-    const char expected[] = "GD13MY.KOR.SOP.00.061\r\n";
+    DWORD hi = 0;
+    br_sha256_context sha;
+    unsigned char digest[32];
     int match;
     if (unit == INVALID_HANDLE_VALUE) return 1;
-    match = exact(unit, s->input, sizeof(expected)-1) &&
-            !memcmp(s->input, expected, sizeof(expected)-1);
+    match = files[0].size == 59 && GetFileSize(unit, &hi) == files[0].size &&
+            !hi && exact(unit, s->input, files[0].size);
     if (!CloseHandle(unit) || !match) return 1;
+    br_sha256_init(&sha);
+    br_sha256_update(&sha, s->input, files[0].size);
+    br_sha256_out(&sha, digest);
+    if (memcmp(digest, files[0].digest, 32)) return 1;
     for (i = 0; i < 256; ++i) {
         unsigned v = i;
         for (j = 0; j < 8; ++j) v = (v >> 1) ^ ((v & 1) ? 0xedb88320U : 0);
@@ -273,6 +279,9 @@ static int verify(Scan *s, const WCHAR *root, const WCHAR *model)
     for (i = 0; i < COUNT(files); ++i) {
         if (!scan_file(s, i)) return 4;
         if (i == 2 && !archive(s)) return 5;
+#ifndef HOST_TEST
+        if (i == 2) OutputDebugStringW(L"GD13MY reader APP verified\r\n");
+#endif
     }
     memset(s->seen, 0, sizeof(s->seen));
     if (!inventory(s, root, L"")) return 6;
@@ -303,11 +312,33 @@ int wmain(int argc, WCHAR **argv)
     return run(argv[1], argv[2]);
 }
 #else
+extern void Sleep(DWORD ms);
+
 void i30_ce_entry(void)
 {
-    int status = run(L"\\DiskB", L"\\DiskA\\Model.bin");
-    OutputDebugStringW(status ? L"GD13MY media rejected; HOLD\r\n"
-                              : L"GD13MY 57 files + 119 members matched; HOLD\r\n");
+    int status;
+    unsigned attempts;
+    WCHAR rejected[] = L"GD13MY reader rejected 0 HOLD\r\n";
+    OutputDebugStringW(L"GD13MY reader waiting\r\n");
+    /* A probe started with the CE shell can precede USB enumeration.
+       Only wait for initial mount. A failed scan is never retried. */
+    for (attempts = 0; attempts < 360; ++attempts) {
+        HANDLE media = open_read(L"\\DiskB\\model.bin");
+        if (media != INVALID_HANDLE_VALUE) {
+            if (CloseHandle(media)) break;
+            attempts = 360;
+            break;
+        }
+        Sleep(500);
+    }
+    if (attempts == 360) {
+        OutputDebugStringW(L"GD13MY reader unavailable HOLD\r\n");
+        ExitThread(9);
+    }
+    OutputDebugStringW(L"GD13MY reader start\r\n");
+    status = run(L"\\DiskB", L"\\DiskA\\Model.bin");
+    rejected[23] = (WCHAR)('0' + status);
+    OutputDebugStringW(status ? rejected : L"GD13MY reader 57 matched HOLD\r\n");
     ExitThread(status);
 }
 #endif

@@ -16,7 +16,7 @@ PIN = 'a20699142efc22b8765c793bcd1ed49ee49bccbfa5ea7e5824705e0319fa7fcc'
 MODEL = 'GD13MY.KOR.SOP.00.061'
 API = ('CreateFileW', 'GetFileSize', 'ReadFile', 'SetFilePointer', 'CloseHandle',
        'FindFirstFileW', 'FindNextFileW', 'FindClose', 'GetLastError',
-       'GetProcessHeap', 'HeapAlloc', 'HeapFree', 'OutputDebugStringW', 'ExitThread')
+       'GetProcessHeap', 'HeapAlloc', 'HeapFree', 'OutputDebugStringW', 'Sleep', 'ExitThread')
 
 
 def array(data):

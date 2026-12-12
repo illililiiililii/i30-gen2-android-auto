@@ -61,11 +61,19 @@ def scenario(pe, imports, root, fault, expected):
         if name == 'HeapFree':
             del allocations[c]
             return 1
+        if name == 'Sleep':
+            if a != 500:
+                raise ValueError('Unexpected delay')
+            return 0
         if name == 'CreateFileW':
             creation, flags, template = struct.unpack('<III', cpu.mem_read(cpu.reg_read(UC_ARM_REG_SP), 12))
             if (b, c, d, creation, flags, template) != (0x80000000, 1, 0, 3, 0, 0):
                 raise ValueError('Non-read-only request')
             key = string(a)
+            if fault == 'no-usb' or calls[name] == 1:
+                if fault == 'no-usb':
+                    injected = True
+                return FAILED
             if key == r'\diska\model.bin':
                 if fault == 'absent-unit':
                     injected = True
@@ -99,6 +107,10 @@ def scenario(pe, imports, root, fault, expected):
                 injected = True
                 return 0
             data = stream.read(c)
+            # Keep the entire first model line correct. Damage only the version suffix.
+            if path == root / 'model.bin' and fault == 'unit-tail' and calls[name] == 1:
+                injected = True
+                data = data[:-1] + bytes([data[-1] ^ 1])
             if ((path == root / 'app.hdr' and fault == 'bad-header') or
                     (path == root / 'app.spd.000' and fault == 'bad-payload')):
                 injected = True
@@ -163,7 +175,8 @@ def main():
     if tuple(item['name'] for item in imports) != API:
         raise ValueError('Unexpected API surface')
     pe = pefile.PE(data=args.reader.read_bytes())
-    cases = [('absent-unit', 1), ('different-unit', 1), ('missing-file', 2),
+    cases = [('no-usb', 9), ('absent-unit', 1), ('different-unit', 1),
+             ('unit-tail', 1), ('missing-file', 2),
              ('bad-header', 4), ('read-error', 4)]
     if args.archive:
         cases.extend([('bad-payload', 4), ('after-archive', 4)])
