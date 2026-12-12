@@ -9,6 +9,7 @@ from struct import pack, unpack
 import av
 from unicorn.arm_const import UC_ARM_REG_SP
 
+import emulate_ce_usb
 from emulate_ce_usb import Machine, RAM
 from gd13my_field_accel_log import summarize
 from verify_h264_neon_chroma import video_sample
@@ -17,7 +18,7 @@ from verify_h264_neon_chroma import video_sample
 CLAIM, DEVICE, HEAP = 0x41, 0x42, 0x43
 FIELD_FILE = 0x45
 INPUT, OUTPUT, PACKET = 0x24000000, 0x24100000, 0x24200000
-ALLOC, FREE, INIT, DECODE, CLEANUP, DEINIT = (0x220800, 0x220804, 0x220808, 0x22080c, 0x220810, 0x22081c)
+ALLOC, FREE, INIT, DECODE, CLEANUP = (0x220800, 0x220804, 0x220808, 0x22080c, 0x220810)
 
 
 class Vid1(Machine):
@@ -39,6 +40,7 @@ class Vid1(Machine):
         self.events = []
         self.error = 0
         self.decodes = 0
+        self.open_attempts = 0
         self.buffers = []
         self.claim_open = self.device_open = False
         self.expected = b''
@@ -140,6 +142,7 @@ class Vid1(Machine):
 
     def CreateFileW(self, name, access, share, security, disposition, flags, template):
         assert self.text(name) == 'VID1:'
+        self.open_attempts += 1
         assert (access, share, security, disposition, flags, template) == (0, 0, 0, 3, 0, 0)
         if self.mode == 'no-device':
             return -1
@@ -212,14 +215,18 @@ class Vid1(Machine):
                 self.put(output, 0x80004001)
                 self.put(request + 4, 0x76d)
                 return 1
+            if self.mode == 'second-positive-status' and self.decodes == 2:
+                self.put(output, 1)
+                self.put(request + 4, 0x76e)
+                return 1
             self.cpu.mem_write(OUTPUT, b'\x80\x51\x80\x52' * (self.width * self.height // 2))
             self.put(output, 0)
-            self.put(request + 4, 0x65)
+            self.put(request + 4, 0 if self.mode == 'zero-status' else 0x65)
         else:
-            assert command in (CLEANUP, DEINIT) and r[29] == 3 and not r[0x18c // 4]
-            if command == CLEANUP and self.mode == 'cleanup-foreign-table':
+            assert command == CLEANUP and r[29] == 3 and not r[0x18c // 4]
+            if self.mode == 'cleanup-foreign-table':
                 self.put(request + 0x18c, 1)
-            if command == CLEANUP and self.mode == 'cleanup-fails':
+            if self.mode == 'cleanup-fails':
                 return 0
         return 1
 
@@ -286,19 +293,20 @@ def verify(build, mode, width, height):
     assert not test.allocations
 
     commands = [entry for entry in test.events if isinstance(entry, int)]
-    normal = [ALLOC, ALLOC, INIT, DECODE, DECODE, DECODE, CLEANUP, DEINIT, FREE, FREE]
-    if mode in ('normal', 'split-headers', 'gdi-output', 'device-close-fails', 'claim-close-fails'):
+    release = [CLEANUP, FREE, FREE]
+    normal = [ALLOC, ALLOC, INIT, DECODE, DECODE, DECODE] + release
+    if mode in ('normal', 'zero-status', 'split-headers', 'gdi-output', 'device-close-fails', 'claim-close-fails'):
         assert commands == normal
         assert (test.hardware_frames, test.software_frames) == (3, 0)
     elif mode == 'large-history':
         assert commands == normal and (test.hardware_frames, test.software_frames) == (3, 0)
         assert test.history_requests == [131072, 262144]
     elif mode == 'history-grow-fails':
-        assert commands == normal[:4] + normal[-4:]
+        assert commands == normal[:4] + release
         assert (test.hardware_frames, test.software_frames) == (1, 2)
         assert test.history_requests[:2] == [65536, 131072]
     elif mode == 'present-alloc-fails':
-        assert commands == normal[:5] + normal[-4:]
+        assert commands == normal[:5] + release
         assert (test.hardware_frames, test.software_frames) == (1, 2)
     elif mode in ('no-device', 'software-selected', 'neon-unavailable'):
         assert not commands and (test.hardware_frames, test.software_frames) == (0, 3)
@@ -311,7 +319,8 @@ def verify(build, mode, width, height):
         assert (test.hardware_frames, test.software_frames) == (0, 3)
     elif mode in ('bad-slot', 'init-foreign-table'):
         assert commands == normal[:3] and test.software_frames == 3
-    elif mode in ('second-decode-fails', 'second-status-fails', 'second-slot-change', 'second-foreign-table'):
+    elif mode in ('second-decode-fails', 'second-status-fails', 'second-slot-change',
+                  'second-foreign-table', 'second-positive-status'):
         assert commands == normal[:5] and (test.hardware_frames, test.software_frames) == (1, 2)
     elif mode == 'restart-idr-then-fail':
         assert commands == normal[:6] + [DECODE] and (test.hardware_frames, test.software_frames) == (3, 1)
@@ -320,7 +329,7 @@ def verify(build, mode, width, height):
 
     retained_dma = mode in ('bad-slot', 'init-foreign-table', 'cleanup-foreign-table',
                             'second-decode-fails', 'second-status-fails', 'second-slot-change', 'second-foreign-table',
-                            'restart-idr-then-fail', 'cleanup-fails')
+                            'restart-idr-then-fail', 'cleanup-fails', 'second-positive-status')
     retained_device = retained_dma or mode == 'device-close-fails'
     retained_claim = retained_device or mode == 'claim-close-fails'
     retained = retained_claim, retained_device, retained_dma
@@ -365,6 +374,8 @@ def verify_admission(build):
         return bytes((0x60 | kind,)) + int(bits, 2).to_bytes(len(bits) // 8, 'big')
 
     for label, entries in (
+            ('truncated PPS', (sps, b'\x68\xc8', idr)),
+            ('IDR with nonzero frame_num', (sps, pps, slice_nal(5, 0, 2, 0, 1))),
             ('foreign SPS', (sps, b'\x68\xa2', idr)),
             ('foreign PPS', (sps, pps, slice_nal(1, 0, 0, 1))),
             ('B slice', (sps, pps, slice_nal(1, 0, 1, 0))),
@@ -374,18 +385,21 @@ def verify_admission(build):
         assert decoder
         test.send(decoder, b''.join(b'\x00\x00\x01' + entry for entry in entries))
         test.call('i30_video_close', decoder)
+        assert not test.open_attempts and not any(isinstance(event, int) for event in test.events), label
         assert not test.claim_open and not test.device_open and not test.decodes and not test.allocations, label
         assert any('switching to h264bsd' in line for line in test.events if isinstance(line, str)), label
-    print('4 unsupported H.264 header/access-unit cases reached software without opening VID1')
+    print('6 unsupported H.264 header/access-unit cases reached software without opening VID1')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('build', type=Path)
+    parser.add_argument('--rom-exports', type=Path, default=emulate_ce_usb.FORMAT)
     args = parser.parse_args()
+    emulate_ce_usb.FORMAT = args.rom_exports.resolve(strict=True)
     for dims in ((320, 240), (480, 272), (640, 352), (800, 480)):
         verify(args.build, 'normal', *dims)
-    for case in ('split-headers', 'gdi-output', 'present-alloc-fails', 'no-device',
+    for case in ('zero-status', 'second-positive-status', 'split-headers', 'gdi-output', 'present-alloc-fails', 'no-device',
                  'second-alloc-fails', 'short-input', 'short-output', 'bad-slot',
                  'second-decode-fails', 'second-status-fails', 'second-slot-change', 'second-foreign-table',
                  'init-foreign-table', 'cleanup-foreign-table', 'restart-idr-then-fail', 'cleanup-fails',

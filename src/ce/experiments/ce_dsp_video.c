@@ -3,6 +3,7 @@
 #include "../ce_aa_field_diag.h"
 #include "h264bsd_byte_stream.h"
 #include "h264bsd_nal_unit.h"
+#include "h264bsd_pic_param_set.h"
 #include "h264bsd_seq_param_set.h"
 #include "h264bsd_vlc.h"
 
@@ -16,7 +17,7 @@ void SetLastError(uint32_t);
 
 enum {
     VID_ALLOC = 0x220800, VID_FREE = 0x220804, VID_INIT = 0x220808,
-    VID_DECODE = 0x22080c, VID_CLEANUP = 0x220810, VID_DEINIT = 0x22081c,
+    VID_DECODE = 0x22080c, VID_CLEANUP = 0x220810,
     INPUT_CAPACITY = 300 * 1024, HISTORY_CAPACITY = 2 * 1024 * 1024,
     INITIAL_HISTORY_CAPACITY = 64 * 1024,
     CODEC_H264 = 6, ALREADY_EXISTS = 183,
@@ -83,11 +84,10 @@ static void stop(I30DspVideo *video)
     if (video->quarantined)
         return;
     if (video->active) {
-        /* 0x220810 releases the decoder slot at +0x74. The stock follow-up
-         * 0x22081c addresses a different table, so leave +0x18c zero. */
+        /* Match GDDTDMB CloseDSPsession-DecodeVideoCleanup. 0x22081c is
+         * encoder cleanup and accesses PM state before checking its slot. */
         if (!ioctl_call(video, VID_CLEANUP, &video->request, sizeof(video->request), &status) ||
-            video->request.other_slot ||
-            !ioctl_call(video, VID_DEINIT, &video->request, sizeof(video->request), &status)) {
+            video->request.other_slot) {
             video->quarantined = 1;
             return;
         }
@@ -200,11 +200,18 @@ static int read_pps(I30DspVideo *video)
     memcpy(copy, video->pps, video->pps_size);
     strmData_t data;
     u32 groups;
-    return nal_stream(copy, video->pps_size, &data, PPS) &&
-           !h264bsdDecodeExpGolombUnsigned(&data, &video->pps_id) && video->pps_id < 256U &&
-           !h264bsdDecodeExpGolombUnsigned(&data, &video->pps_sps_id) && video->pps_sps_id < 32U &&
-           h264bsdGetBits(&data, 2U) <= 1U && /* CAVLC, optional bottom-field POC flag. */
-           !h264bsdDecodeExpGolombUnsigned(&data, &groups) && !groups;
+    if (!nal_stream(copy, video->pps_size, &data, PPS))
+        return 0;
+    /* Reject FMO before the full parser can allocate any slice-group maps.
+     * The IDs and group count alone also accept a truncated PPS. */
+    strmData_t prefix = data;
+    if (h264bsdDecodeExpGolombUnsigned(&prefix, &video->pps_id) || video->pps_id >= 256U ||
+        h264bsdDecodeExpGolombUnsigned(&prefix, &video->pps_sps_id) || video->pps_sps_id >= 32U ||
+        h264bsdGetBits(&prefix, 2U) > 1U ||
+        h264bsdDecodeExpGolombUnsigned(&prefix, &groups) || groups)
+        return 0;
+    picParamSet_t pps;
+    return !h264bsdDecodePicParamSet(&data, &pps);
 }
 
 typedef struct SliceIdentity {
@@ -233,7 +240,7 @@ static int read_slice(const I30DspVideo *video, const uint8_t *bytes, unsigned s
     slice->nal_type = kind;
     slice->frame = h264bsdGetBits(&data, video->frame_num_bits);
     slice->idr = 0;
-    return slice->frame != UINT32_MAX &&
+    return slice->frame != UINT32_MAX && (kind != IDR || !slice->frame) &&
            (kind != IDR || (!h264bsdDecodeExpGolombUnsigned(&data, &slice->idr) && slice->idr <= 65535U));
 }
 
