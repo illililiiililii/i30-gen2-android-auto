@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+2026-12-12 [역공학 재검증](testing/GD13MY_ASTRA_RECHECK.md) · **설치 HOLD**. 기존 FAT32 설치·복원 합격 취소. 별도 대조군에서 renew-27 적용·복원 후 USB 없는 메뉴 부팅 확인. 응급 복구 시 축소 지속. CE 57개 검사 통과, 독립 진입 미확인. VendorCo 읽기 불일치 재현. 진단본 배포 금지.
+
 2026-12-12 [독립 감사](testing/GD13MY_ASTRA_AUDIT.md) · **실기·매체 기록 HOLD**. renew-27 보존. 기존 VendorCo 재독 불일치, 독립 진입 미확인, DiskA 축소 지속. CE 검사기와 AA 수정본은 시험 전용이다.
 
 `renew-27`의 강제 복구 벤치는 `--recovery-preflight`로 고정된 구조의 USB 이미지를 검증할 수 있다. 사용 조건, 시험 기록, 미해결 실기 시작 경로는 [복구 사전 검사](testing/GD13MY_RENEW27_RECOVERY_PREFLIGHT.md)에 있다.
