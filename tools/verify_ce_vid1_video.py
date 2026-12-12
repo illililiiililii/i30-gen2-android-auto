@@ -31,7 +31,7 @@ class Vid1(Machine):
         super().__init__(binary, base=0x30000000)
         self.functions = manifest['video_function_rvas']
         self.field_diag = RAM + 0x800 if manifest.get('field_accel_detail') and mode in (
-            'normal', 'second-decode-fails') else 0
+            'normal', 'second-decode-fails', 'second-slot-change', 'second-foreign-table') else 0
         self.field_log = bytearray()
         self.field_ms = 0
         self.mode = mode
@@ -63,7 +63,7 @@ class Vid1(Machine):
         else:
             decoder = self.call('i30_video_open')
         if self.field_diag:
-            self.cpu.mem_write(self.field_diag, pack('<I', FIELD_FILE) + bytes(124))
+            self.cpu.mem_write(self.field_diag, pack('<I', FIELD_FILE) + bytes(252))
             self.call('i30_video_measure', decoder, self.field_diag)
         return decoder
 
@@ -193,6 +193,8 @@ class Vid1(Machine):
             assert r[0] == 6 and r[8:13] == (0, 0, 0, 0, 0)
             self.put(output, 0)
             self.put(request + 0x74, 17 if self.mode == 'bad-slot' else 3)
+            if self.mode == 'init-foreign-table':
+                self.put(request + 0x18c, 1)
         elif command == DECODE:
             assert r[0] == 6 and r[1] == 0xffffffff and r[29] == 3
             assert r[8:13] == (INPUT, 0, len(self.expected), OUTPUT, 0)
@@ -202,6 +204,10 @@ class Vid1(Machine):
                 return 0
             if self.mode == 'restart-idr-then-fail' and self.decodes == 4:
                 return 0
+            if self.decodes == 2 and self.mode == 'second-slot-change':
+                self.put(request + 0x74, 4)
+            if self.decodes == 2 and self.mode == 'second-foreign-table':
+                self.put(request + 0x18c, 1)
             if self.mode == 'second-status-fails' and self.decodes == 2:
                 self.put(output, 0x80004001)
                 self.put(request + 4, 0x76d)
@@ -211,6 +217,8 @@ class Vid1(Machine):
             self.put(request + 4, 0x65)
         else:
             assert command in (CLEANUP, DEINIT) and r[29] == 3 and not r[0x18c // 4]
+            if command == CLEANUP and self.mode == 'cleanup-foreign-table':
+                self.put(request + 0x18c, 1)
             if command == CLEANUP and self.mode == 'cleanup-fails':
                 return 0
         return 1
@@ -301,16 +309,17 @@ def verify(build, mode, width, height):
         count = 1 if mode == 'short-input' else 2
         assert commands == [ALLOC] * count + [FREE] * count
         assert (test.hardware_frames, test.software_frames) == (0, 3)
-    elif mode == 'bad-slot':
+    elif mode in ('bad-slot', 'init-foreign-table'):
         assert commands == normal[:3] and test.software_frames == 3
-    elif mode in ('second-decode-fails', 'second-status-fails'):
+    elif mode in ('second-decode-fails', 'second-status-fails', 'second-slot-change', 'second-foreign-table'):
         assert commands == normal[:5] and (test.hardware_frames, test.software_frames) == (1, 2)
     elif mode == 'restart-idr-then-fail':
         assert commands == normal[:6] + [DECODE] and (test.hardware_frames, test.software_frames) == (3, 1)
-    elif mode == 'cleanup-fails':
+    elif mode in ('cleanup-fails', 'cleanup-foreign-table'):
         assert commands == normal[:7] and test.hardware_frames == 3
 
-    retained_dma = mode in ('bad-slot', 'second-decode-fails', 'second-status-fails',
+    retained_dma = mode in ('bad-slot', 'init-foreign-table', 'cleanup-foreign-table',
+                            'second-decode-fails', 'second-status-fails', 'second-slot-change', 'second-foreign-table',
                             'restart-idr-then-fail', 'cleanup-fails')
     retained_device = retained_dma or mode == 'device-close-fails'
     retained_claim = retained_device or mode == 'claim-close-fails'
@@ -378,7 +387,8 @@ if __name__ == '__main__':
         verify(args.build, 'normal', *dims)
     for case in ('split-headers', 'gdi-output', 'present-alloc-fails', 'no-device',
                  'second-alloc-fails', 'short-input', 'short-output', 'bad-slot',
-                 'second-decode-fails', 'second-status-fails', 'restart-idr-then-fail', 'cleanup-fails',
+                 'second-decode-fails', 'second-status-fails', 'second-slot-change', 'second-foreign-table',
+                 'init-foreign-table', 'cleanup-foreign-table', 'restart-idr-then-fail', 'cleanup-fails',
                  'device-close-fails', 'claim-close-fails', 'large-history', 'history-grow-fails'):
         verify(args.build, case, 320, 240)
     runtime = json.loads((args.build / 'abi.json').read_bytes())['i30usb.dll']['video_function_rvas']

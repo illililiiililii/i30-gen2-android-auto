@@ -239,6 +239,9 @@ static void aa_diag_number(const CE_WCHAR *label, uint32_t value)
 
 static int finish(UsbLink *link, CE_HANDLE transfer, unsigned capacity, int reading, unsigned kind)
 {
+#ifdef I30_VIDEO_FAST_POLL
+    unsigned pause_ms = reading && link->stage == USB_STAGE_VIDEO ? 1U : 10U;
+#endif
     uint32_t length = 0, error = 1;
     int result = -1, completed = 0, interrupted = 0;
 #if I30_AA_DIAGNOSTICS
@@ -294,7 +297,16 @@ static int finish(UsbLink *link, CE_HANDLE transfer, unsigned capacity, int read
 #else
         (void)reading;
 #endif
+#ifdef I30_FIELD_ACCEL_DETAIL
+        if (reading && link->stage == USB_STAGE_VIDEO && link->diag.file)
+            ++link->diag.stages.rx_waits;
+#endif
+#ifdef I30_VIDEO_FAST_POLL
+        Sleep(pause_ms);
+        pause_ms = 10U;
+#else
         Sleep(10);
+#endif
     }
     /* Stock CloseTransfer aborts unfinished transfers before releasing the handle. */
 #if I30_AA_DIAGNOSTICS
@@ -410,9 +422,18 @@ static int read_link(void *opaque, uint8_t *data, unsigned capacity)
         if (link->read_size >= sizeof(link->staged))
             flags |= USB_SHORT_TRANSFER_OK;
         for (;;) {
+#ifdef I30_FIELD_ACCEL_DETAIL
+            I30FieldDiag *diag = link->stage == USB_STAGE_VIDEO ? &link->diag : 0;
+            I30_STAGE_BEGIN(rx_tick, diag);
+#endif
             length = finish(link, link->api->bulk_transfer(link->input, 0, 0, flags, link->read_size,
                                                           link->staged, 0), link->read_size, 1,
                             USB_TRANSFER_BULK_IN);
+#ifdef I30_FIELD_ACCEL_DETAIL
+            I30_STAGE_END(rx_tick, diag, rx_ms);
+            I30_FIELD_COUNT(diag, stages.rx_calls, 1);
+            I30_FIELD_COUNT(diag, stages.rx_bytes, length > 0 ? (unsigned)length : 0U);
+#endif
 #ifdef I30_NATIVE_TLS
             if (length == 0 && link->stage != USB_STAGE_VERSION) {
                 if (link->poll && !link->poll(link->poll_context))

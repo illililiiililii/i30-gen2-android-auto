@@ -225,6 +225,7 @@ static int paint_from_yuv_bgra(I30Video *video, const I30VideoTarget *target,
     u32 *pixels = bgra_buffer(video, geometry->coded_w * geometry->coded_h);
     if (!pixels)
         return -1;
+    I30_STAGE_BEGIN(bgra_tick, video->diag);
 #ifdef I30_VIDEO_NEON_BGRA
     if (
 #ifdef I30_VIDEO_NEON_BGRA_OPT_IN
@@ -235,6 +236,7 @@ static int paint_from_yuv_bgra(I30Video *video, const I30VideoTarget *target,
     else
 #endif
         h264bsdConvertToBGRA(geometry->coded_w, geometry->coded_h, (u8 *)data, pixels);
+    I30_STAGE_END(bgra_tick, video->diag, bgra_ms);
 
     const BitmapHeader info = {sizeof(info), (int32_t)geometry->coded_w, -(int32_t)geometry->coded_h,
                                1, 32, 0, geometry->coded_w * geometry->coded_h * 4U, 0, 0, 0, 0};
@@ -244,10 +246,12 @@ static int paint_from_yuv_bgra(I30Video *video, const I30VideoTarget *target,
 #ifdef I30_VIRTUAL_LCD_BENCH
     OutputDebugStringW(L"i30 LCD blit begin\r\n");
 #endif
+    I30_STAGE_BEGIN(gdi_tick, video->diag);
     int painted = StretchDIBits(dc, 0, 0, I30_VIDEO_WIDTH, I30_VIDEO_HEIGHT,
                                 (int)geometry->left, (int)geometry->top,
                                 (int)geometry->width, (int)geometry->height,
                                 pixels, &info, 0, I30_SRCCOPY);
+    I30_STAGE_END(gdi_tick, video->diag, gdi_ms);
     target->end(target->context, dc);
 #ifdef I30_VIRTUAL_LCD_BENCH
     OutputDebugStringW(L"i30 LCD blit end\r\n");

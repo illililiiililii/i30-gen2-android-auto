@@ -14,6 +14,8 @@ FALLBACK = {1: 'unsupported stream', 2: 'history limit', 3: 'input limit',
             7: 'state allocation failed', 8: 'return not confirmed', 9: 'presentation failed'}
 DETAIL = {'vid_init_try_ok', 'vid_decode_try_ok', 'vid_fail_sw_pictures', 'vid_return_ok_unknown',
           'ddraw_submit_ok', 'ddraw_unavailable', 'presentation_samples_ms', 'presentation_max_ms'}
+STAGES = {'rx_calls_bytes', 'rx_waits_ms', 'tls_chunks_ms', 'plain_copy_bytes_ms',
+          'aap_messages_ms', 'video_bytes_ack_ms', 'bgra_gdi_ms', 'ddraw_copy_send_ms'}
 AUDIO = {'pcm_rx_queued_bytes', 'pcm_busy_unfocused_bytes', 'mic_sent_bytes_acks'}
 BASE = {'decode_calls_ms', 'display_dropped_suppressed', 'system_busy_ms_ram_free', 'ram_total_va_free'}
 
@@ -46,7 +48,7 @@ def summarize(data):
             if BASE <= sample.keys():
                 windows.append(sample)
             sample = {'tick': tick, 'elapsed_ms': a, 'presented_frames': b}
-        elif sample.get('tick') == tick and event in BASE | DETAIL | AUDIO:
+        elif sample.get('tick') == tick and event in BASE | DETAIL | AUDIO | STAGES:
             sample[event] = (a, b)
     if BASE <= sample.keys():
         windows.append(sample)
@@ -56,6 +58,7 @@ def summarize(data):
     results = {
         'requested_modes': requested or 'UNKNOWN',
         'audio': 'UNKNOWN',
+        'guest_stage_totals': 'UNKNOWN',
         'rendered_fps': round(frames * 1000 / elapsed, 3) if elapsed else 'UNKNOWN',
         'measured_seconds': elapsed / 1000,
         'fallback_events': dict(fallback),
@@ -80,6 +83,16 @@ def summarize(data):
             'pcm_unfocused_bytes': sum(row['pcm_busy_unfocused_bytes'][1] for row in audio),
             'mic_sent_bytes': sum(row['mic_sent_bytes_acks'][0] for row in audio),
             'mic_acks': sum(row['mic_sent_bytes_acks'][1] for row in audio),
+        }
+    stages = [row for row in windows if STAGES <= row.keys()]
+    if stages:
+        # receive_ms includes USB IN, wait callbacks, TLS and assembly. These
+        # are nested elapsed intervals, not additive CPU measurements.
+        results['guest_stage_totals'] = {
+            'windows': len(stages),
+            'elapsed_ms': sum(row['elapsed_ms'] for row in stages),
+            **{event: [sum(row[event][i] for row in stages) for i in (0, 1)]
+               for event in sorted(STAGES | {'decode_calls_ms'})},
         }
     if detail:
         sums = {event: [sum(row[event][i] for row in detail) for i in (0, 1)] for event in DETAIL}

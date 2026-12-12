@@ -127,7 +127,8 @@ void i30_field_sample(I30FieldDiag *diag, uint32_t pictures, int final)
     GlobalMemoryStatus(&memory);
     /* Keep the sample together when the bounded log rolls over. */
 #ifdef I30_FIELD_ACCEL_DETAIL
-    char records[16 * EVENT_LINE_CAPACITY];
+    /* Three uint32 values, three delimiters and at most 40 fixed label bytes. */
+    char records[24 * 80];
 #else
     char records[5 * EVENT_LINE_CAPACITY];
 #endif
@@ -147,6 +148,14 @@ void i30_field_sample(I30FieldDiag *diag, uint32_t pictures, int final)
     end = append_event(end, now, "ddraw_submit_ok", diag->dd_attempts, diag->dd_presented);
     end = append_event(end, now, "ddraw_unavailable", diag->dd_unavailable, 0);
     end = append_event(end, now, "presentation_samples_ms", diag->frame_latency_samples, diag->frame_latency_ms);
+    end = append_event(end, now, "rx_calls_bytes", diag->stages.rx_calls, diag->stages.rx_bytes);
+    end = append_event(end, now, "rx_waits_ms", diag->stages.rx_waits, diag->stages.rx_ms);
+    end = append_event(end, now, "tls_chunks_ms", diag->stages.tls_chunks, diag->stages.tls_ms);
+    end = append_event(end, now, "plain_copy_bytes_ms", diag->stages.copy_bytes, diag->stages.copy_ms);
+    end = append_event(end, now, "aap_messages_ms", diag->stages.messages, diag->stages.receive_ms);
+    end = append_event(end, now, "video_bytes_ack_ms", diag->stages.video_bytes, diag->stages.ack_ms);
+    end = append_event(end, now, "bgra_gdi_ms", diag->stages.bgra_ms, diag->stages.gdi_ms);
+    end = append_event(end, now, "ddraw_copy_send_ms", diag->stages.dd_copy_ms, diag->stages.dd_send_ms);
     end = append_event(end, now, "presentation_max_ms", diag->frame_latency_max, 0);
 #endif
     write_records(diag, records, (uint32_t)(end - records));
@@ -162,6 +171,7 @@ void i30_field_sample(I30FieldDiag *diag, uint32_t pictures, int final)
     diag->vid_requests = diag->vid_completed = diag->vid_failed = 0;
     diag->vid_return_ok = diag->vid_return_unconfirmed = diag->software_pictures = 0;
     diag->dd_attempts = diag->dd_presented = diag->dd_unavailable = 0;
+    diag->stages = (I30StageTotals){0};
     diag->frame_latency_samples = diag->frame_latency_ms = diag->frame_latency_max = 0;
 #endif
 }

@@ -2,9 +2,7 @@
 #include "ce_minimal.h"
 #include "ce_aa_usb.h"
 #include "bearssl.h"
-#ifdef I30_FIELD_DIAGNOSTICS
 #include "ce_aa_field_diag.h"
-#endif
 #ifdef I30_NATIVE_VIDEO
 #include "ce_aa_projection.h"
 #include "ce_aa_video.h"
@@ -201,6 +199,9 @@ typedef struct Session {
     unsigned dn_size, fragment_remaining, message_remaining;
 #if I30_AA_DIAGNOSTICS
     unsigned diag_tx_messages, diag_rx_messages, diag_rx_fragments;
+#endif
+#ifdef I30_FIELD_ACCEL_DETAIL
+    I30FieldDiag *diag;
 #endif
 } Session;
 
@@ -1463,9 +1464,12 @@ static int secure_read_payload(Session *s, const I30Link *link, unsigned channel
 #if I30_AA_DIAGNOSTICS
         record_bytes += (unsigned)capacity;
 #endif
+        I30_STAGE_BEGIN(tls_tick, s->diag);
         br_ssl_engine_recvrec_ack(engine, capacity);
         length -= (unsigned)capacity;
         uint8_t *app = br_ssl_engine_recvapp_buf(engine, &capacity);
+        I30_STAGE_END(tls_tick, s->diag, tls_ms);
+        I30_FIELD_COUNT(s->diag, stages.tls_chunks, 1);
         if (app) {
             if (capacity > limit - decoded) {
 #if I30_AA_DIAGNOSTICS
@@ -1473,7 +1477,10 @@ static int secure_read_payload(Session *s, const I30Link *link, unsigned channel
 #endif
                 return -1;
             }
+            I30_STAGE_BEGIN(copy_tick, s->diag);
             memcpy(output + decoded, app, capacity);
+            I30_STAGE_END(copy_tick, s->diag, copy_ms);
+            I30_FIELD_COUNT(s->diag, stages.copy_bytes, capacity);
             decoded += capacity;
             br_ssl_engine_recvapp_ack(engine, capacity);
         }
@@ -1605,7 +1612,10 @@ static int secure_read(Session *s, const I30Link *link, unsigned *channel, unsig
                     return -1;
                 }
                 output = s->video_buffer;
+                I30_STAGE_BEGIN(copy_tick, s->diag);
                 memcpy(output, fragment, (unsigned)size);
+                I30_STAGE_END(copy_tick, s->diag, copy_ms);
+                I30_FIELD_COUNT(s->diag, stages.copy_bytes, (unsigned)size);
             }
 #endif
         }
@@ -1794,6 +1804,9 @@ static int discover(Session *s, const I30Link *link, void (*start_video)(void *)
 #endif
         OutputDebugStringW(L"i30 CE authenticated service discovery completed.\r\n");
         start_video(link->context);
+#ifdef I30_FIELD_ACCEL_DETAIL
+        s->diag = diag;
+#endif
 #ifdef I30_FIELD_DIAGNOSTICS
         i30_field_event(diag, usb_audio ? "route_aa_usb" : "route_stock_bt", playback, microphone);
 #endif

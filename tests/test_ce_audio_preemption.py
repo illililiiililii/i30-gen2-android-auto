@@ -34,6 +34,11 @@ class AudioPreemption(unittest.TestCase):
     def test_extended_field_sample_stays_together_after_rotation(self):
         self.run_arm('ce_field_diag.c', '-DI30_FIELD_ACCEL_DETAIL')
 
+    @unittest.skipUnless(CC.is_file(), 'ARM GNU compiler required')
+    def test_diagnostic_video_wait_preserves_handshake_output_poll_and_cancel(self):
+        self.run_arm('ce_usb_wait.c')
+        self.run_arm('ce_usb_wait.c', '-DI30_VIDEO_FAST_POLL')
+
     def run_arm(self, source, *defines):
         with TemporaryDirectory() as folder:
             elf = Path(folder) / 'audio.elf'

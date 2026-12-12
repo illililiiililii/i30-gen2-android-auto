@@ -421,11 +421,15 @@ static int present_ddraw(void *context, const I30VideoGeometry *geometry, const 
         video->ddraw_frame = larger;
         video->ddraw_capacity = packet_size;
     }
+    I30_STAGE_BEGIN(dd_copy_tick, video->diag);
     __builtin_memcpy(video->ddraw_frame, geometry, sizeof(*geometry));
     __builtin_memcpy(video->ddraw_frame + sizeof(*geometry), pixels, size);
     const I30DdrawCopy copy = {tag, packet_size, video->ddraw_frame};
+    I30_STAGE_END(dd_copy_tick, video->diag, dd_copy_ms);
     I30_FIELD_COUNT(video->diag, dd_attempts, 1);
+    I30_STAGE_BEGIN(dd_send_tick, video->diag);
     const int result = SendMessageW(window, I30_DDRAW_COPY_MESSAGE, 0, (int32_t)(uintptr_t)&copy);
+    I30_STAGE_END(dd_send_tick, video->diag, dd_send_ms);
     I30_FIELD_COUNT(video->diag, dd_presented, result == 1);
     I30_FIELD_COUNT(video->diag, dd_unavailable, result == -1);
     if (result != 1)
@@ -1085,7 +1089,11 @@ static int paint_packet(const I30SecureChannel *wire, Projection *video, unsigne
     ack[end++] = (uint8_t)session;
     ack[end++] = 16;
     ack[end++] = 1;
-    return wire->send(wire->context, VIDEO_CHANNEL, 0, ack, end);
+    I30_FIELD_COUNT(video->diag, stages.video_bytes, length - prefix);
+    I30_STAGE_BEGIN(ack_tick, video->diag);
+    int acknowledged = wire->send(wire->context, VIDEO_CHANNEL, 0, ack, end);
+    I30_STAGE_END(ack_tick, video->diag, ack_ms);
+    return acknowledged;
 }
 
 static int media(const I30SecureChannel *wire, Projection *video, unsigned code,
@@ -1217,7 +1225,10 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
         if (video.mic_active)
             poll = poll_projection;
 #endif
+        I30_STAGE_BEGIN(receive_tick, video.diag);
         int size = wire->receive(wire->context, &channel, &flags, &message, poll, &video);
+        I30_STAGE_END(receive_tick, video.diag, receive_ms);
+        I30_FIELD_COUNT(video.diag, stages.messages, size > 0);
         if (size < 2) {
             OutputDebugStringW(L"i30 CE projection could not receive a protected AAP message.\r\n");
             exit_reason = 1U;

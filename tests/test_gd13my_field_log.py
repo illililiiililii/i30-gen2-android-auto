@@ -55,3 +55,18 @@ class FieldLogSummary(unittest.TestCase):
                          dict(windows=2, pcm_received_bytes=16384, waveout_queued_bytes=7680,
                               waveout_busy_blocks=2, pcm_unfocused_bytes=8, mic_sent_bytes=1280, mic_acks=2))
         self.assertEqual(accel(b'3 projection_cleanup 100 1')['last_observed_session_cleanup'], 'UNKNOWN')
+
+    def test_stage_totals_do_not_mix_ticks_or_missing_records(self):
+        from gd13my_field_accel_log import summarize as accel
+        base = (b'1 perf_ms_frames 5000 25\n1 decode_calls_ms 50 400\n'
+                b'1 display_dropped_suppressed 1 3\n1 system_busy_ms_ram_free 1000 2000000\n'
+                b'1 ram_total_va_free 4000000 900000\n')
+        sample = base + (b'1 rx_calls_bytes 10 5120\n1 rx_waits_ms 1 11\n1 tls_chunks_ms 4 14\n'
+                         b'1 plain_copy_bytes_ms 5000 12\n1 aap_messages_ms 2 42\n'
+                         b'1 video_bytes_ack_ms 3000 2\n1 bgra_gdi_ms 20 100\n1 ddraw_copy_send_ms 5 6\n')
+        for bad in (base, sample[:-1], sample.replace(b'1 rx_waits', b'9 rx_waits')):
+            self.assertEqual(accel(bad)['guest_stage_totals'], 'UNKNOWN')
+        totals = accel(sample + base + sample)['guest_stage_totals']
+        self.assertEqual(totals['elapsed_ms'], 10000)
+        self.assertEqual(totals['rx_calls_bytes'], [20, 10240])
+        self.assertEqual(totals['decode_calls_ms'], [100, 800])

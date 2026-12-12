@@ -83,7 +83,12 @@ int exercise(void)
     diag.dropped = 1;
     diag.suppressed = 2;
 #ifdef I30_FIELD_ACCEL_DETAIL
-    const unsigned sample_lines = 16;
+    const unsigned sample_lines = 24;
+    I30_STAGE_BEGIN(start, &diag);
+    ++clock_ms;
+    I30_STAGE_END(start, &diag, rx_ms);
+    if (diag.stages.rx_ms != 1)
+        return 7;
     I30_FIELD_COUNT(&diag, pcm_received, 8192);
     I30_FIELD_COUNT(&diag, mic_sent, 640);
     I30_FIELD_COUNT(&diag, vid_requests, 4);
@@ -100,7 +105,7 @@ int exercise(void)
         diag.pictures != 60 || diag.decode_calls || diag.dropped || diag.suppressed)
         return 4;
 #ifdef I30_FIELD_ACCEL_DETAIL
-    if (diag.pcm_received || diag.mic_sent || diag.vid_requests || diag.vid_completed || diag.vid_failed || diag.dd_presented || diag.frame_latency_ms)
+    if (diag.stages.rx_ms || diag.pcm_received || diag.mic_sent || diag.vid_requests || diag.vid_completed || diag.vid_failed || diag.dd_presented || diag.frame_latency_ms)
         return 6;
 #endif
     short_write = 1;

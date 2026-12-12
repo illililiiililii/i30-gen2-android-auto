@@ -3,11 +3,25 @@
 
 #include "ce_minimal.h"
 
+#ifdef I30_FIELD_ACCEL_DETAIL
+typedef struct {
+    uint32_t rx_calls, rx_bytes;
+    uint32_t rx_waits, rx_ms;
+    uint32_t tls_chunks, tls_ms;
+    uint32_t copy_bytes, copy_ms;
+    uint32_t messages, receive_ms;
+    uint32_t video_bytes, ack_ms;
+    uint32_t bgra_ms, gdi_ms;
+    uint32_t dd_copy_ms, dd_send_ms;
+} I30StageTotals;
+#endif
+
 typedef struct I30FieldDiag {
     CE_HANDLE file;
     uint32_t bytes, sample_tick, idle_ms, pictures, decode_ms, decode_calls;
     uint32_t dropped, suppressed;
 #ifdef I30_FIELD_ACCEL_DETAIL
+    I30StageTotals stages;
     uint32_t pcm_received, pcm_queued, pcm_busy, pcm_unfocused, mic_sent, mic_acks;
     uint32_t vid_init_attempts, vid_init_ok, vid_requests, vid_completed, vid_failed;
     uint32_t vid_return_ok, vid_return_unconfirmed, software_pictures;
@@ -17,8 +31,12 @@ typedef struct I30FieldDiag {
 } I30FieldDiag;
 
 #ifdef I30_FIELD_ACCEL_DETAIL
+#define I30_STAGE_BEGIN(name, diag) const uint32_t name = i30_field_decode_start(diag)
+#define I30_STAGE_END(name, diag, member) I30_FIELD_COUNT(diag, stages.member, GetTickCount() - (name))
 #define I30_FIELD_COUNT(diag, member, value) do { if ((diag) && (diag)->file) (diag)->member += (value); } while (0)
 #else
+#define I30_STAGE_BEGIN(name, diag) ((void)0)
+#define I30_STAGE_END(name, diag, member) ((void)0)
 #define I30_FIELD_COUNT(diag, member, value) ((void)0)
 #endif
 

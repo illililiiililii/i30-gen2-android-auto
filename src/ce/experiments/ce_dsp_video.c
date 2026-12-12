@@ -34,11 +34,12 @@ typedef struct VidRequest {
     uint32_t surface_width, surface_height, pitch;
     uint32_t input_va, input_pa, input_size, output_va, output_pa;
     uint32_t reserved34[16];
-    uint32_t slot, csc[3], reserved84[106];
+    uint32_t slot, csc[3], reserved84[66], other_slot, reserved190[39];
 } VidRequest;
 
 _Static_assert(sizeof(VidMemory) == 12, "VID memory ABI");
 _Static_assert(sizeof(VidRequest) == 556, "VID decoder ABI");
+_Static_assert(offsetof(VidRequest, other_slot) == 0x18c, "VID separate table slot");
 _Static_assert(offsetof(VidRequest, slot) == 0x74, "VID decoder slot");
 
 struct I30DspVideo {
@@ -85,6 +86,7 @@ static void stop(I30DspVideo *video)
         /* 0x220810 releases the decoder slot at +0x74. The stock follow-up
          * 0x22081c addresses a different table, so leave +0x18c zero. */
         if (!ioctl_call(video, VID_CLEANUP, &video->request, sizeof(video->request), &status) ||
+            video->request.other_slot ||
             !ioctl_call(video, VID_DEINIT, &video->request, sizeof(video->request), &status)) {
             video->quarantined = 1;
             return;
@@ -151,7 +153,7 @@ static int start(I30DspVideo *video)
     request->csc[2] = 0x29020000;
     uint32_t status;
     if (!ioctl_call(video, VID_INIT, request, sizeof(*request), &status) ||
-        status || !request->slot || request->slot > 16U) {
+        status || !request->slot || request->slot > 16U || request->other_slot) {
         /* INIT can have sent commands before the failing return. */
         video->quarantined = 1;
         return 0;
@@ -435,12 +437,14 @@ int i30_dsp_video_push(I30DspVideo *video, uint8_t *bytes, unsigned size, void *
     uint32_t started = video->diag ? i30_field_decode_start(video->diag) : 0;
 #endif
     I30_FIELD_COUNT(video->diag, vid_requests, 1);
+    /* An in-place driver response must not redirect later decode or cleanup. */
+    const uint32_t owned_slot = request->slot;
     int completed = ioctl_call(video, VID_DECODE, request, sizeof(*request), &status);
 #ifdef I30_FIELD_DIAGNOSTICS
     if (video->diag)
         i30_field_decode_end(video->diag, started);
 #endif
-    if (!completed ||
+    if (!completed || request->slot != owned_slot || request->other_slot ||
         status || (request->status != 0U && request->status != 0x65U)) {
         I30_FIELD_COUNT(video->diag, vid_failed, 1);
         video->quarantined = 1;
