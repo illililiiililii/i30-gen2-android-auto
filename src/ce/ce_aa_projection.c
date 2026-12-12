@@ -966,6 +966,21 @@ static int microphone_message(Projection *video, unsigned flags, unsigned code,
     } else if (!video->mic_active) {
         accepted = video->mic_state == CONFIGURED && video->rendered &&
                    i30_projection_surface() == video->window;
+#ifdef I30_MIC_DIRECT_TRIAL
+#ifndef I30_VIRTUAL_LCD_BENCH
+#error The direct-request hypothesis is limited to a virtual receiver.
+#endif
+        /* Some peers appear to send OPEN followed by MIC_REQUEST without SETUP.
+         * Exercise only a single, explicitly selected fixed PCM source on the bench.
+         * No implicit configuration or capture on OPEN, on focus loss or on resume. */
+        if (video->mic_state == OPENED && video->microphone && video->rendered &&
+            video->state == STREAMING && video->granted_focus == PROJECTED &&
+            i30_projection_surface() == video->window && (present & 1) && one == 1U)
+            accepted = 1;
+#endif
+#ifdef I30_FIELD_ACCEL_DETAIL
+        FIELD_EVENT(video, "mic_open_gate", video->mic_state, accepted);
+#endif
         if (accepted) {
             video->mic_input = i30_capture_acquire();
             accepted = video->mic_input != NULL;

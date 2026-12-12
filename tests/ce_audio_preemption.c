@@ -23,6 +23,7 @@ static I30Playback device;
 static int deny_acquire;
 static unsigned mic_frames, mic_reads, mic_closes;
 static I30Capture capture;
+static unsigned mic_responses, mic_last_ok;
 uint32_t GetTickCount(void) { return 500; }
 int32_t SendMessageTimeout(CE_HANDLE window, unsigned message, uint32_t request, int32_t data,
                            unsigned flags, unsigned timeout, uint32_t *result)
@@ -125,8 +126,16 @@ static int immediate_receive(void *context, unsigned *channel, unsigned *flags, 
 static int record(void *context, unsigned channel, unsigned flags, const uint8_t *data, unsigned size)
 {
     (void)context;
+    if (channel == I30_PROJECTION_MIC_CHANNEL && flags == CONTROL &&
+        size == 4 && data[1] == 8 && data[3] == 0)
+        return 1;
     if (flags)
         return 0;
+    if (channel == I30_PROJECTION_MIC_CHANNEL && size >= 4 && data[1] == 6) {
+        ++mic_responses;
+        mic_last_ok = data[3] == 0;
+        return 1;
+    }
     if (!channel && size == 2 && data[1] == 16)
         return 1;
     if (channel == I30_PROJECTION_AUDIO_CHANNEL && size == 6 && data[1] == 4)
@@ -286,5 +295,37 @@ int exercise(void)
     if (!i30_projection_video(&stream, (CE_HANDLE)1, 0, 0, 1, 0, 0, NULL) ||
         mic_frames != 3 || mic_reads != 3 || mic_closes != 2)
         return 27;
+
+    /* OPEN, explicit request, close. No intervening source SETUP. */
+    Projection probe = {.wire = &channel, .window = (CE_HANDLE)1, .microphone = 1,
+                        .state = STREAMING, .granted_focus = PROJECTED};
+    const uint8_t open[] = {0, 7, 8, 1, 16, I30_PROJECTION_MIC_CHANNEL};
+    const uint8_t request[] = {0x80, 5, 8, 1, 32, 1};
+    const uint8_t done[] = {0x80, 5, 8, 0};
+    if (!microphone_message(&probe, CONTROL, OPEN, open, sizeof(open)) ||
+        probe.mic_state != OPENED || probe.mic_input)
+        return 29;
+    if (!microphone_message(&probe, 0, 0x8005, request, sizeof(request)) ||
+        mic_last_ok || probe.mic_input)
+        return 30;
+    probe.rendered = 1;
+    probe.window = (CE_HANDLE)2;
+    if (!microphone_message(&probe, 0, 0x8005, request, sizeof(request)) ||
+        mic_last_ok || probe.mic_input)
+        return 31;
+    probe.window = (CE_HANDLE)1;
+    if (!microphone_message(&probe, 0, 0x8005, request, sizeof(request)) || mic_responses != 3)
+        return 32;
+#ifdef I30_MIC_DIRECT_TRIAL
+    if (!mic_last_ok || !probe.mic_input || !pump_microphone(&probe) || mic_frames != 4 ||
+        !pump_microphone(&probe) || mic_frames != 4)
+        return 33;
+#else
+    if (mic_last_ok || probe.mic_input || mic_frames != 3)
+        return 34;
+#endif
+    if (!microphone_message(&probe, 0, 0x8005, done, sizeof(done)) ||
+        !mic_last_ok || probe.mic_input || probe.mic_pending || probe.mic_active)
+        return 35;
     return 0;
 }
