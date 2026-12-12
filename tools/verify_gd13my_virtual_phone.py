@@ -52,6 +52,8 @@ API = ('GetModuleHandleW', 'RegisterClassW', 'CreateWindowExW', 'DefWindowProcW'
        'CreateProcessW', 'CloseHandle', 'WaitForSingleObject', 'OutputDebugStringW', 'ExitThread', 'Sleep')
 FIRST_FRAME = b'i30 CE projection frame presented.'
 DISPLAY_RELEASED = b'i30 CE projection released the display.'
+MANUAL_DESTROYED = b'event=manual_session_ended_window_destroyed'
+LISTENER_STOPPED = b'Android Auto projection listener stopped.'
 LCD_SIZE = (800, 480)
 LCD_RGB_ERROR_LIMIT = 8
 GUEST_TICKS_PER_SECOND = 32768
@@ -967,6 +969,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
     """Use actual guest touch sampling, a changing stream and USB re-enumeration."""
 
     startup_error = None
+    expect_manual_return = False
 
     def __init__(self, *args, cycles, camera, restore_map, reopen=False, soak_seconds=0, min_free_bytes=0,
                  detach_in_reverse=False, **kwargs):
@@ -1187,6 +1190,8 @@ class NativeIntegrationRun(NativeMenuVideoRun):
         serial = self.uart.output[self.detached_at:]
         detached = (b'USB Driver STATUS Detach!!!' in serial or
                     b'EXT_USB_PortChange(No MassStroage)' in serial and b'SetWaitingStatus g_bAttach' in serial)
+        if self.expect_manual_return and (MANUAL_DESTROYED not in serial or LISTENER_STOPPED not in serial):
+            return False
         return not self.phone_port.controller.connected and DISPLAY_RELEASED in serial and detached
 
     def inspect_projection(self):
@@ -1225,13 +1230,17 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             else:
                 self.tap(400, 345)
                 self.stage = 'map-close'
-        elif self.stage == 'map-close' and b'Android Auto projection listener stopped.' in uart[self.map_offset:]:
+        elif self.stage == 'map-close' and LISTENER_STOPPED in uart[self.map_offset:]:
             self.manual_closed = True
             self.log_milestone('manual-close')
             self.map_offset = len(uart)
             self.micom.reply(NAVIGATION_MENU_PACKET)
             self.stage = 'map-menu'
         elif self.stage == 'map-menu' and NAVIGATION_MENU_ACK in uart[self.map_offset:]:
+            if self.expect_manual_return and len(self.completed) < self.cycles:
+                self.stage = 'map-cycle-launch'
+                self.restore_at = now + 2
+                return
             self.map_returned = True
             self.stage = 'map-restored'
             self.log_milestone('stock-menu-after-close')
@@ -1242,11 +1251,13 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 self.restore_at = monotonic() + 2
             else:
                 self.closing.set()
-        elif self.stage == 'map-reopen-menu' and monotonic() >= self.restore_at:
+        elif self.stage in ('map-reopen-menu', 'map-cycle-launch') and now >= self.restore_at:
             # The guest's listener-ready marker triggers attachment.
             self.replace_phone(attach=False)
             self.tap(*self.native_menu_touch)
-            self.stage = 'map-reopen-frame'
+            self.restore_at = None
+            self.stage = 'frame' if self.stage == 'map-cycle-launch' else 'map-reopen-frame'
+            return
         elif self.stage == 'map-reopen-frame' and phone.tls.ready and phone.acks:
             pixels = self.projection_pixels()
             if pixels and all(r > 210 and g < 35 and b < 35 for r, g, b in pixels):
@@ -1280,6 +1291,15 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 self.completed[-1]['display_released'] = True
                 self.sample_map_activity('display-released')
                 self.log_milestone('display-released', session=len(self.completed))
+                if self.expect_manual_return:
+                    # No tap on the old AA panel. Require teardown before the stock menu key.
+                    self.completed[-1]['manual_session_destroyed'] = True
+                    self.manual_closed = True
+                    self.log_milestone('manual-session-destroyed', session=len(self.completed))
+                    self.map_offset = len(uart)
+                    self.micom.reply(NAVIGATION_MENU_PACKET)
+                    self.stage = 'map-menu'
+                    return
                 if len(self.completed) == self.cycles:
                     if self.restore_map:
                         self.stage = 'map-button'
@@ -1675,6 +1695,8 @@ def verify(args):
                             if args.stream_frames else {}),
                          **({'display_mode': 2, 'assist_navi_start': True, 'assist_touch_calibration': True}
                             if native_navigation else {}))
+            if args.stream_frames:
+                run.expect_manual_return = args.expect_manual_return
             run.capture_ddraw = bool(args.ce_ddraw_provider)
             if args.native_menu_touch is not None:
                 run.native_menu_touch = tuple(args.native_menu_touch)
@@ -1905,6 +1927,7 @@ def verify(args):
                 (not args.detach_in_reverse or (status['cycles'][0]['detached_in_reverse'] and
                                                 status['reverse_reattach_version'])) and
                 (not args.restore_map or status['stock_ui_restored']) and
+                (not args.expect_manual_return or all(c.get('manual_session_destroyed') for c in status['cycles'])) and
                 (not args.reopen or (status['manual_closed'] and status['manual_reopened'])) and
                 (not (args.reopen and args.capture_guest_pcm) or status['manual_reopen_av']) and
                 (not args.camera or (status['camera_resumed_tick'] is not None and status['camera_touch_suppressed'])))
@@ -2014,6 +2037,8 @@ def main():
                         help='Keep reverse engaged through first USB detach and the next version exchange')
     parser.add_argument('--restore-map', action='store_true', help='Tap the stock map button after the last USB detach')
     parser.add_argument('--reopen', action='store_true', help='Check a fresh TLS session after manually reopening AA')
+    parser.add_argument('--expect-manual-return', action='store_true',
+                        help='Require listener shutdown and window teardown on detach, then relaunch via stock menu')
     parser.add_argument('--usb-clock-mhz', type=float, default=64)
     parser.add_argument('--host-filetime', action='store_true',
                         help='Provide host UTC through the emulated FILETIME API without modifying APP members')
@@ -2081,6 +2106,8 @@ def main():
         parser.error('--cycles, --camera and --restore-map require the native streaming test')
     if args.reopen and (not args.restore_map or not args.stock_ui or args.auto_preferences != 'off'):
         parser.error('--reopen requires --restore-map, --stock-ui and --auto-preferences off')
+    if args.expect_manual_return and (not args.reopen or args.detach_in_reverse):
+        parser.error('--expect-manual-return requires --reopen without --detach-in-reverse')
     if not 4.5 <= args.usb_clock_mhz <= 100:
         parser.error('--usb-clock-mhz must be between 4.5 and 100')
     if not 1 <= args.boot_clock_mhz <= 64:

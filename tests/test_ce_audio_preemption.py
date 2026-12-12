@@ -19,6 +19,10 @@ class AudioPreemption(unittest.TestCase):
         self.run_arm('ce_audio_preemption.c')
 
     @unittest.skipUnless(CC.is_file(), 'ARM GNU compiler required')
+    def test_manual_disconnect_after_frame_and_rear_priority(self):
+        self.run_arm('ce_manual_disconnect.cpp', '-fno-exceptions', '-fno-rtti')
+
+    @unittest.skipUnless(CC.is_file(), 'ARM GNU compiler required')
     def test_native_pcm_counters_and_mic_ack(self):
         self.run_arm('ce_audio_preemption.c', '-DI30_FIELD_DIAGNOSTICS', '-DI30_FIELD_ACCEL_DETAIL')
 

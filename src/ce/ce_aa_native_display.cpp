@@ -119,12 +119,14 @@ constexpr uint32_t release_qr[] = {
     0x1749139dU, 0x1751ec93U, 0x10494538U, 0x1fda7919U,
 };
 
+enum ManualStream { NoFrame, Presented, Ended };
+
 struct Projection {
     CE_HANDLE map, cancel, worker, video, render_pending, heading, body;
     CE_HANDLE out_pending, out_progress;
     CE_HANDLE video_stopped;
     uint32_t out_since, video_stopped_since, resume_since;
-    volatile int32_t references, status, picture_ready;
+    volatile int32_t references, status, picture_ready, manual_stream;
     int32_t displayed, painted;
     bool closing, aare, automatic, out_waiting, video_stop_pending, worker_exited;
     bool resume_picture, resume_waiting;
@@ -345,6 +347,13 @@ void report_status(void *argument, I30UsbProjectionStatus status)
                 SetEvent(state->cancel);
         }
     }
+    // Detach may end the transport without an AAP video STOP. Latch the
+    // terminal result before a second attach can replace the reported status.
+    // A camera-induced STOP alone never terminates the USB session.
+    if ((status == I30_USB_RECONNECT || status == I30_USB_MEDIA_FAILED ||
+         status == I30_USB_VERSION_FAILED || status == I30_USB_UNAVAILABLE) &&
+        InterlockedCompareExchange(&state->manual_stream, Ended, Presented) == Presented)
+        SetEvent(state->cancel);
     if (status != I30_USB_MEDIA)
         InterlockedExchange(&state->picture_ready, 0);
     InterlockedExchange(&state->status, status);
@@ -673,6 +682,11 @@ void refresh(CE_HANDLE window, Projection *state)
         close_projection(window, state);
         return;
     }
+    if (InterlockedCompareExchange(&state->manual_stream, 0, 0) == Ended) {
+        manual_hold = true;
+        close_projection(window, state);
+        return;
+    }
     if (state->worker && WaitForSingleObject(state->worker, 0) == CE_WAIT_OBJECT_0) {
         if (state->automatic || WaitForSingleObject(state->cancel, 0) == CE_WAIT_OBJECT_0) {
             close_projection(window, state);
@@ -689,8 +703,11 @@ void refresh(CE_HANDLE window, Projection *state)
     const uint32_t now = GetTickCount();
     const int32_t status = InterlockedCompareExchange(&state->status, 0, 0);
     const bool picture_ready = InterlockedCompareExchange(&state->picture_ready, 0, 0);
+    const bool active = status == I30_USB_MEDIA && video_active(state);
+    if (!state->automatic && active)
+        InterlockedCompareExchange(&state->manual_stream, Presented, NoFrame);
     const bool media_ready = status == I30_USB_MEDIA &&
-        (picture_ready || (!state->resume_picture && video_active(state)));
+        (picture_ready || (!state->resume_picture && active));
     const bool stopped = WaitForSingleObject(state->video_stopped, 0) == CE_WAIT_OBJECT_0;
     const bool stock_display_safe = i30_stock_display_safe();
     const bool wait_for_video_restart = stopped && stock_display_safe;
@@ -887,6 +904,8 @@ int32_t window_proc(CE_HANDLE window, uint32_t message, uint32_t param, int32_t 
 #endif
             SetWindowLongW(window, CE_GWL_USERDATA, 0);
             KillTimer(window, display_timer);
+            if (state->closing && InterlockedCompareExchange(&state->manual_stream, 0, 0) == Ended)
+                OutputDebugStringW(L"I30_AA_DIAG event=manual_session_ended_window_destroyed\r\n");
             SetEvent(state->cancel);
             if (state->worker)
                 CloseHandle(state->worker);

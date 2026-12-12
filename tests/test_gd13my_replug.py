@@ -16,6 +16,7 @@ from pyfatfs.PyFatFS import PyFatFS
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from verify_gd13my_virtual_phone import (
     AV_PATH, DISK_START_LBA, DISPLAY_RELEASED, GUEST_TICKS_PER_SECOND,
+    LISTENER_STOPPED, MANUAL_DESTROYED, NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET,
     NativeIntegrationRun, NativeMenuVideoRun, bench_settings, load_ce_candidate,
     read_field_log, sample_uyvy_overlay, verify_display_publishers,
 )
@@ -167,6 +168,59 @@ class ReplugTests(unittest.TestCase):
         self.assertFalse(self.run.detach_finished())
         self.run.uart.output += marker
         self.assertTrue(self.run.detach_finished())
+
+    def test_manual_detach_requires_fresh_teardown_before_relaunch(self):
+        run = self.run
+        run.expect_manual_return = True
+        run.stage, run.restore_at, run.completed, run.cycles = 'detached', None, [{}], 2
+        run.phone_port = SimpleNamespace(controller=SimpleNamespace(connected=False))
+        run.log_milestone, run.sample_map_activity, run.micom = Mock(), Mock(), Mock()
+        run.replace_phone, run.tap = Mock(), Mock()
+        run.uart.output = MANUAL_DESTROYED + LISTENER_STOPPED
+        run.detached_at = len(run.uart.output)
+        run.uart.output += DISPLAY_RELEASED + b'USB Driver STATUS Detach!!!'
+        run.inspect_projection()
+        run.uart.output += LISTENER_STOPPED
+        run.inspect_projection()
+        run.micom.reply.assert_not_called()
+        run.uart.output += MANUAL_DESTROYED
+        run.inspect_projection()
+        run.micom.reply.assert_called_once_with(NAVIGATION_MENU_PACKET)
+        self.assertTrue(run.completed[-1]['manual_session_destroyed'])
+        run.tap.assert_not_called()
+        run.uart.output += NAVIGATION_MENU_ACK
+        run.inspect_projection()
+        self.assertEqual(run.stage, 'map-cycle-launch')
+        run.restore_at = 0
+        run.inspect_projection()
+        self.assertEqual(run.stage, 'frame')
+        self.assertIsNone(run.restore_at)
+        run.replace_phone.assert_called_once_with(attach=False)
+        run.tap.assert_called_once_with(*run.native_menu_touch)
+
+    def test_manual_return_final_cycle_waits_for_new_menu_ack(self):
+        run = self.run
+        run.expect_manual_return = run.reopen = True
+        run.stage, run.restore_at, run.completed, run.cycles = 'detached', None, [{}], 1
+        run.phone_port = SimpleNamespace(controller=SimpleNamespace(connected=False))
+        run.log_milestone, run.sample_map_activity, run.micom = Mock(), Mock(), Mock()
+        run.replace_phone, run.tap, run.capture_evidence = Mock(), Mock(), Mock()
+        run.detached_at = 0
+        run.uart.output = (DISPLAY_RELEASED + b'USB Driver STATUS Detach!!!' +
+                           LISTENER_STOPPED + MANUAL_DESTROYED + NAVIGATION_MENU_ACK)
+        run.inspect_projection()
+        run.inspect_projection()
+        self.assertEqual(run.stage, 'map-menu')
+        run.tap.assert_not_called()
+        run.uart.output += NAVIGATION_MENU_ACK
+        run.inspect_projection()
+        self.assertEqual(run.stage, 'map-reopen-menu')
+        self.assertTrue(run.map_returned and run.manual_closed)
+        run.restore_at = 0
+        run.inspect_projection()
+        self.assertEqual(run.stage, 'map-reopen-frame')
+        run.replace_phone.assert_called_once_with(attach=False)
+        run.tap.assert_called_once_with(*run.native_menu_touch)
 
     def test_manual_reopen_arms_the_new_peer_before_guest_usb_request(self):
         run = self.run
