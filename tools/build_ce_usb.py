@@ -246,7 +246,12 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           night_sensor=False, audio_playback=False, audio_capture=False, neon_bgra=False,
           h264_neon_chroma=False, directdraw_output=False, video_decoder='h264bsd', neon_uyvy=False,
           neon_bgra_opt_in=False, runtime_acceleration=False, field_accel_detail=False,
-          settings_only=False, rom_evidence=None, video_fast_poll=False):
+          settings_only=False, rom_evidence=None, video_fast_poll=False, device_build=False):
+    if device_build and (aa_diagnostics or local_mtls_test or custom_peer_validation or virtual_lcd_bench or
+                         field_accel_detail or video_fast_poll or ui_config_experiment or ui_config_discovery or
+                         h264_profile or h264_fast_copy or h264_neon_chroma or neon_bgra or
+                         video_format != 'bgra' or video_decoder != 'h264bsd' or codegen != 'armv4t-os'):
+        raise ValueError('Device builds must exclude bench-only options')
     if video_fast_poll and not field_accel_detail:
         raise ValueError('Experimental video polling requires field acceleration diagnostics')
     if field_accel_detail and not runtime_acceleration:
@@ -302,7 +307,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
             decoder_flags_extra = ('-finstrument-functions',) if h264_profile else ()
             decoder = build_library(compiler, decoder_source, work, options, 'h264',
                                     (f'-I{decoder_source}', *decoder_flags, *decoder_flags_extra), run_tool)
-        settings_target = ('i30aa.exe', 'ce_aa_usb_settings.c', SETTINGS_API, False)
+        settings_api = tuple(name for name in SETTINGS_API if not device_build or name != 'SetSystemTime')
+        settings_target = ('i30aa.exe', 'ce_aa_usb_settings.c', settings_api, False)
         targets = (settings_target,) if settings_only else (
             (DRIVER, 'ce_aa_usb_client.c', DRIVER_API, True), settings_target,
             (NAVIGATION_MODULE, 'ce_aa_native_display.cpp', NATIVE_API, True))
@@ -337,6 +343,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
             asm.write_text(import_assembly(exports, api), encoding='ascii')
             elf = work / (target + '.elf')
             units = [asm]
+            if device_build:
+                units.append('-DI30_DEVICE_BUILD')
             if runtime_acceleration and target != NAVIGATION_MODULE:
                 units.append('-DI30_RUNTIME_ACCELERATION')
             if target == DRIVER:
@@ -433,6 +441,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
             exe.write_bytes(image)
             report[target] = inspect(exe, exports)
             report[target]['codegen'] = codegen
+            if device_build:
+                report[target]['device_build'] = True
             if local_mtls_test:
                 report[target]['local_mtls_test'] = True
             if target == DRIVER:
@@ -518,6 +528,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--compiler', type=Path, required=True)
     parser.add_argument('--rom-exports', type=Path, help='Use a local GD13MY CE ROM export inventory')
+    parser.add_argument('--device-build', action='store_true', help='Omit the PC clock helper and reject test flags')
     parser.add_argument('--settings-only', action='store_true', help='Build only the WinCE settings executable')
     parser.add_argument('--bearssl-source', type=Path, help='Include the native TLS stage from an extracted BearSSL release')
     parser.add_argument('--h264-source', type=Path, help='Include the guest video channel and decoder for an authorized surface')
@@ -660,7 +671,7 @@ def main():
                    video_decoder=args.video_decoder, neon_uyvy=args.neon_uyvy,
                    neon_bgra_opt_in=args.neon_bgra_opt_in, runtime_acceleration=args.runtime_acceleration,
                    settings_only=args.settings_only, rom_evidence=args.rom_exports,
-                   field_accel_detail=args.field_accel_detail, video_fast_poll=args.video_fast_poll)
+                   field_accel_detail=args.field_accel_detail, video_fast_poll=args.video_fast_poll, device_build=args.device_build)
     print(json.dumps(report, indent=2))
 
 

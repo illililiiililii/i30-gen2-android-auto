@@ -29,12 +29,20 @@ PC_CAPACITY_PROFILES = {
 }
 
 
+def embedded_bench_clock(members):
+    # The clock switch can still be present even when its data file is missing.
+    markers = (b'I30UTC01', '-i30clock'.encode('utf-16le'), 'i30-emu-utc.bin'.encode('utf-16le'))
+    for path, blob in members.items():
+        if path.endswith(('.exe', '.dll')) and any(marker in blob for marker in markers):
+            yield path
+
+
 def check(archive, at):
     payloads = [(archive / name).read_bytes() for name in ARCHIVE_NAMES]
     hashes = [sha256(data).hexdigest() for data in payloads]
     entries = list(app_files(*payloads))
     members = {name.casefold(): data for name, data in entries}
-    failures = []
+    failures = [f'PC clock helper embedded in {path}' for path in embedded_bench_clock(members)]
     certificate_dates = {}
     capacity_profile = PC_CAPACITY_PROFILES.get(tuple(hashes))
     if capacity_profile is None:

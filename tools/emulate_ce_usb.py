@@ -423,6 +423,11 @@ class TlsUsbClient(UsbClient):
     def __init__(self, path, files, context, *, video=None, preempt=False, clock=None, silent=False,
                  video_deadline=False, handshake_reply=None, interleave_control=False):
         super().__init__(path, 'version')
+        profile = json.loads(path.with_name('abi.json').read_text(encoding='utf-8'))[path.name]
+        # Default stock Bluetooth path advertises the media channel but denies
+        # USB playback focus. This fixture has no microphone device.
+        self.optional_channels = ([2] if profile.get('night_sensor') else []) + (
+            [4] if profile.get('audio_playback') else [])
         self.rgb565 = artifact_video_format(path) == 'rgb565'
         self.ui_config_experiment = artifact_ui_config_experiment(path)
         self.ui_config_requests = []
@@ -515,7 +520,7 @@ class TlsUsbClient(UsbClient):
             from i30_receiver import schema
             self.services = schema.parse(schema.CTL + 'ServiceDiscoveryResponse', message[2:])
             if self.video:
-                assert [item.id for item in self.services.channels] in ([3], [3, 2])
+                assert [item.id for item in self.services.channels] == [3, *self.optional_channels]
                 self.service_frame(b'\x00\x12\x08\x01')
         elif message == b'\x00\x13\x08\x03\x10\x00':
             assert self.video
@@ -579,6 +584,12 @@ class TlsUsbClient(UsbClient):
                 self.service_frame(b'\x00\x0f\x08\x01')
         else:
             raise AssertionError(f'Unexpected video response {code:#x}')
+
+    def waveInOpen(self, handle, device, fmt, callback, instance, flags, *_):
+        # This transport fixture has no microphone. Only a format query is valid.
+        assert (handle, device, callback, instance, flags) == (0, 0xffffffff, 0, 0, 1)
+        assert struct.unpack('<HHIIHHH', self.cpu.mem_read(fmt, 18)) == (1, 1, 16000, 32000, 2, 16, 0)
+        return 32  # WAVERR_BADFORMAT
 
     def CreateFileW(self, name, *_):
         filename = self.text(name).rsplit('\\', 1)[-1]
@@ -935,7 +946,7 @@ class NativeUsbStress(TlsUsbClient):
                     self.end_video()
         elif message.startswith(b'\x00\x06'):
             self.services = schema.parse(schema.CTL + 'ServiceDiscoveryResponse', message[2:])
-            assert [item.id for item in self.services.channels] in ([3, 1], [3, 1, 2])
+            assert [item.id for item in self.services.channels] == [3, 1, *self.optional_channels]
             touch = self.services.channels[1].input_source_service
             assert [(entry.width, entry.height) for entry in touch.touchscreen] == [(800, 480)]
             assert not touch.keycodes_supported
@@ -2556,6 +2567,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rom-exports', type=Path, default=FORMAT, help='Local GD13MY ROM export inventory')
     parser.add_argument('artifacts', type=Path)
+    parser.add_argument('--device-build', action='store_true', help='Require the PC clock helper to be absent')
     parser.add_argument('--tls-openssl', type=Path, help='Exercise the native TLS build with an ephemeral test identity')
     parser.add_argument('--local-mtls-test', type=Path,
                         help='Exercise an isolated local mTLS profile with generated throwaway credentials')
@@ -2608,7 +2620,12 @@ def main():
     assert not settings['already-running']['registrations'] and not settings['missing-driver']['registrations']
     assert not settings['boot-disabled']['registrations']
     assert not settings['clock-boot']['registrations']
-    assert settings['clock-boot']['result'] == 'i30 CE clock set from emulator UTC.\r\n'
+    if args.device_build:
+        assert settings['clock-boot']['result'] == 'skipped' and not settings['clock-boot']['files']
+        launcher = (args.artifacts / 'i30aa.exe').read_bytes()
+        assert b'I30UTC01' not in launcher and '-i30clock'.encode('utf-16le') not in launcher
+    else:
+        assert settings['clock-boot']['result'] == 'i30 CE clock set from emulator UTC.\r\n'
     assert settings['resident']['result'] == 'Android Auto auto-connect stopped.'
     assert settings['resident']['status_resets'] == [4, 4]
     assert settings['usb-auto']['result'].startswith('Phone answered')

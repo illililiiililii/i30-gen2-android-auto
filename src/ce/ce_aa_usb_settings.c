@@ -448,6 +448,7 @@ static CE_HANDLE projection_owner(void)
     return (CE_HANDLE)value;
 }
 
+#ifndef I30_DEVICE_BUILD
 static void sync_emulator_clock(void)
 {
     static const uint8_t expected[] = "I30UTC01";
@@ -470,17 +471,21 @@ static void sync_emulator_clock(void)
     OutputDebugStringW(SetSystemTime(clock.system_time) ? L"i30 CE clock set from emulator UTC.\r\n" :
                                                         L"i30 CE failed to set emulator UTC.\r\n");
 }
+#endif
 
 void i30_ce_entry(void)
 {
     static const CE_WCHAR start[] = WIDE_STRING(I30_STARTUP_COMMAND);
     static const CE_WCHAR launch[] = WIDE_STRING(I30_MANUAL_COMMAND);
-    static const CE_WCHAR clock[] = WIDE_STRING(I30_EMULATOR_CLOCK_COMMAND);
     static const CE_WCHAR wake[] = L"-i30wake";
     CE_HANDLE owner = projection_owner();
+#ifndef I30_DEVICE_BUILD
+    static const CE_WCHAR clock[] = WIDE_STRING(I30_EMULATOR_CLOCK_COMMAND);
     if (has_command(clock, sizeof(clock) / sizeof(*clock) - 1)) {
         sync_emulator_clock();
-    } else if (has_command(start, sizeof(start) / sizeof(*start) - 1)) {
+    } else
+#endif
+    if (has_command(start, sizeof(start) / sizeof(*start) - 1)) {
         if (i30_usb_file_exists(autostart)) {
             OutputDebugStringW(L"i30 USB startup requested.\r\n");
             const int aare = i30_usb_file_exists(I30_AA_AARE_MODE);
