@@ -247,6 +247,10 @@ static int verify(Scan *s, const WCHAR *root, const WCHAR *model)
 {
     unsigned i, j;
     WCHAR path[260];
+#ifdef GD13MY_MANUAL_INVENTORY
+    /* Separate service diagnostic. Never claim model approval, even on a match. */
+    (void)model;
+#else
     HANDLE unit = open_read(model);
     DWORD hi = 0;
     br_sha256_context sha;
@@ -260,6 +264,7 @@ static int verify(Scan *s, const WCHAR *root, const WCHAR *model)
     br_sha256_update(&sha, s->input, files[0].size);
     br_sha256_out(&sha, digest);
     if (memcmp(digest, files[0].digest, 32)) return 1;
+#endif
     for (i = 0; i < 256; ++i) {
         unsigned v = i;
         for (j = 0; j < 8; ++j) v = (v >> 1) ^ ((v & 1) ? 0xedb88320U : 0);
@@ -286,7 +291,11 @@ static int verify(Scan *s, const WCHAR *root, const WCHAR *model)
     memset(s->seen, 0, sizeof(s->seen));
     if (!inventory(s, root, L"")) return 6;
     for (i = 0; i < COUNT(files); ++i) if (!s->seen[i]) return 6;
+#ifdef GD13MY_MANUAL_INVENTORY
+    return 10; /* Data matched. Unit identity unknown. Installation remains on hold. */
+#else
     return 0;
+#endif
 }
 
 static int run(const WCHAR *root, const WCHAR *model)
@@ -309,7 +318,23 @@ int wmain(int argc, WCHAR **argv)
     if (argc != 4) return 9;
     fault = _wtoi(argv[3]);
     printf("scan_bytes=%u\n", (unsigned)sizeof(Scan));
+#ifdef GD13MY_MANUAL_INVENTORY
+    return run(argv[1], NULL);
+#else
     return run(argv[1], argv[2]);
+#endif
+}
+#elif defined(GD13MY_MANUAL_INVENTORY)
+/* Explicit launch from an already available CE service shell only.
+   Keep the inspected 57-file tree below USB, away from OEM root launch paths. */
+void i30_ce_entry(void)
+{
+    int status;
+    OutputDebugStringW(L"GD13MY inventory only, unit unknown, HOLD\r\n");
+    status = run(L"\\DiskB\\USB", NULL);
+    OutputDebugStringW(status == 10 ? L"GD13MY 57 files match, unit unknown, HOLD\r\n"
+                                   : L"GD13MY inventory rejected, HOLD\r\n");
+    ExitThread(status);
 }
 #else
 extern void Sleep(DWORD ms);

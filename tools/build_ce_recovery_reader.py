@@ -66,8 +66,27 @@ def constants(manifest, tree):
         offsets.extend(int(c['header_md5_offset'], 16) for c in chunks)
     if (members, len(offsets), len(files)) != (119, 122, 57):
         raise ValueError('Unexpected archive')
-    names = ['model.bin', 'app.hdr', 'app.spd.000', 'install.exe']
-    names += sorted(files.keys() - set(names), key=lambda k: files[k]['bytes'])
+    # Freeze the actual 57 rows from the ARM PE tested in full2. Re-sorting
+    # equal-length files from a Python set previously varied with the hash seed.
+    names = """
+        model.bin app.hdr app.spd.000 install.exe
+        gd13my/acc.spd.000 gd14my/acc.spd.000 gd/acc.spd.000 acc.spd.000
+        install.md5 gd13my/model.bin gd/model.bin gd14my/model.bin
+        gd/micom.hdr micom.hdr gd14my/micom.hdr gd13my/micom.hdr
+        acc.hdr gd14my/acc.hdr gd/acc.hdr gd13my/acc.hdr
+        gd13my/bsp.hdr bsp.hdr gd14my/bsp.hdr gd/bsp.hdr
+        gd13my/install.crc gd14my/install.crc gd/install.crc install.crc
+        i30_2013.ver gd13my/install.ini gd/install.ini gd14my/install.ini
+        install.ini tfat16.exe avnrecovery.exe gd13my/app.hdr
+        gd14my/app.hdr gd/app.hdr common/map.hdr gd13my/micom.spd.000
+        micom.spd.000 gd/micom.spd.000 gd14my/micom.spd.000 gd14my/bkgnd.bmp
+        bkgnd.bmp gd/bkgnd.bmp gd13my/bkgnd.bmp gd14my/bsp.spd.000
+        bsp.spd.000 gd13my/bsp.spd.000 gd/bsp.spd.000 gd13my/app.spd.000
+        gd14my/app.spd.000 gd/app.spd.000 common/map.spd.002 common/map.spd.000
+        common/map.spd.001
+    """.split()
+    if len(names) != len(files) or set(names) != files.keys():
+        raise ValueError("Unrecognized inventory")
     lines = ['static const unsigned offsets[] = ' + array(offsets) + ';',
              'static const unsigned char installer_md5[] = ' + array(checked('install.md5')) + ';',
              'static const File files[] = {']
@@ -88,6 +107,8 @@ def main():
     parser.add_argument('--gcc', type=Path)
     parser.add_argument('--rom', type=Path)
     parser.add_argument('--host', action='store_true', help='Use cl in a desktop VS developer prompt')
+    parser.add_argument('--manual-inventory', action='store_true',
+                        help='Separate PC experiment, nested data only, always exits HOLD')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     b, z = args.bearssl.resolve(), args.zlib.resolve()
@@ -95,25 +116,29 @@ def main():
     sources = [ce / 'experiments/ce_recovery_reader.c', b / 'src/hash/md5.c', b / 'src/hash/sha2small.c']
     sources += [b / f'src/codec/{op}32{order}.c' for op in ('enc', 'dec') for order in ('le', 'be')]
     sources += [z / (name + '.c') for name in ('inflate', 'inffast', 'inftrees', 'adler32', 'zutil')]
-    exe = args.output.resolve() / ('host-reader.exe' if args.host else 'ce-reader.exe')
+    target = 'inventory' if args.manual_inventory else 'reader'
+    exe = args.output.resolve() / (('host-' if args.host else 'ce-') + target + '.exe')
+    api = tuple(name for name in API if not (args.manual_inventory and name == 'Sleep'))
     with TemporaryDirectory() as temp:
         tmp = Path(temp)
         (tmp / 'trusted.h').write_text(constants(args.manifest, args.tree), encoding='ascii')
         flags = ['-DZ_SOLO', '-DNO_GZIP', *['-I' + str(p) for p in (tmp, ce, z, b / 'inc', b / 'src')]]
+        if args.manual_inventory:
+            flags.append('-DGD13MY_MANUAL_INVENTORY')
         if args.host:
             subprocess.run(['cl', '/nologo', '/O2', '/DHOST_TEST', *flags, *sources, f'/Fe:{exe}'],
                            cwd=tmp, check=True)
             return
         exports = rom_exports(args.rom)
         asm, elf = tmp / 'api.S', tmp / 'reader.elf'
-        asm.write_text(import_assembly(exports, API), encoding='ascii')
+        asm.write_text(import_assembly(exports, api), encoding='ascii')
         subprocess.run([args.gcc.resolve(), '-march=armv4t', '-marm', '-O2', '-ffreestanding',
                         '-fshort-wchar', '-ffunction-sections', '-fdata-sections', '-nostdlib',
                         '-static', f'-Wl,--gc-sections,-T,{ce / "ce_minimal.ld"}', *flags, *sources,
                         asm, '-lc', '-lgcc', '-o', elf], cwd=tmp, check=True)
-        exe.write_bytes(pe_image(*native_sections(elf), api=API))
+        exe.write_bytes(pe_image(*native_sections(elf), api=api))
         report = inspect(exe, exports)
-        if [i['name'] for i in report['imports']] != list(API):
+        if [i['name'] for i in report['imports']] != list(api):
             raise ValueError('Unexpected imports')
         report['sha256'] = sha256(exe.read_bytes()).hexdigest()
         (args.output / 'abi.json').write_text(json.dumps(report, indent=2), encoding='ascii')

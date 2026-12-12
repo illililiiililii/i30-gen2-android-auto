@@ -19,7 +19,7 @@ STUB, STACK, HEAP = 0x70000000, 0x10000000, 0x20000000
 FAILED = 0xffffffff
 
 
-def scenario(pe, imports, root, fault, expected):
+def scenario(pe, imports, root, fault, expected, *, manual=False):
     cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     cpu.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_A8)
     base = pe.OPTIONAL_HEADER.ImageBase
@@ -43,9 +43,10 @@ def scenario(pe, imports, root, fault, expected):
 
     def path_for(name):
         path = PureWindowsPath(name)
-        if path.parts[:2] != ('\\', 'diskb') or '..' in path.parts:
+        prefix = ('\\', 'diskb', 'usb') if manual else ('\\', 'diskb')
+        if path.parts[:len(prefix)] != prefix or '..' in path.parts:
             raise ValueError(name)
-        return root.joinpath(*path.parts[2:])
+        return root.joinpath(*path.parts[len(prefix):])
 
     def dispatch(name, a, b, c, d):
         nonlocal peak, injected, code
@@ -70,7 +71,9 @@ def scenario(pe, imports, root, fault, expected):
             if (b, c, d, creation, flags, template) != (0x80000000, 1, 0, 3, 0, 0):
                 raise ValueError('Non-read-only request')
             key = string(a)
-            if fault == 'no-usb' or calls[name] == 1:
+            if manual:
+                path_for(key)  # Reject any access to DiskA or an OEM root path.
+            if fault == 'no-usb' or (not manual and calls[name] == 1):
                 if fault == 'no-usb':
                     injected = True
                 return FAILED
@@ -108,7 +111,7 @@ def scenario(pe, imports, root, fault, expected):
                 return 0
             data = stream.read(c)
             # Keep the entire first model line correct. Damage only the version suffix.
-            if path == root / 'model.bin' and fault == 'unit-tail' and calls[name] == 1:
+            if path == root / 'model.bin' and fault in ('unit-tail', 'media-tail') and calls[name] == 1:
                 injected = True
                 data = data[:-1] + bytes([data[-1] ^ 1])
             if ((path == root / 'app.hdr' and fault == 'bad-header') or
@@ -170,17 +173,21 @@ def main():
     parser.add_argument('rom', type=Path)
     parser.add_argument('tree', type=Path)
     parser.add_argument('--archive', action='store_true', help='Also hash and unpack the APP with ARM code')
+    parser.add_argument('--manual-inventory', action='store_true')
     args = parser.parse_args()
     imports = inspect(args.reader, rom_exports(args.rom))['imports']
-    if tuple(item['name'] for item in imports) != API:
+    api = tuple(n for n in API if not (args.manual_inventory and n == 'Sleep'))
+    if tuple(item['name'] for item in imports) != api:
         raise ValueError('Unexpected API surface')
     pe = pefile.PE(data=args.reader.read_bytes())
     cases = [('no-usb', 9), ('absent-unit', 1), ('different-unit', 1),
              ('unit-tail', 1), ('missing-file', 2),
              ('bad-header', 4), ('read-error', 4)]
+    if args.manual_inventory:
+        cases = [('media-tail', 4), ('missing-file', 2), ('bad-header', 4), ('read-error', 4)]
     if args.archive:
         cases.extend([('bad-payload', 4), ('after-archive', 4)])
-    results = [scenario(pe, imports, args.tree, *case) for case in cases]
+    results = [scenario(pe, imports, args.tree, *case, manual=args.manual_inventory) for case in cases]
     print(json.dumps(dict(sha256=sha256(args.reader.read_bytes()).hexdigest(), results=results), indent=2))
 
 
