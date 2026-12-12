@@ -48,6 +48,7 @@ class DebugUart(ResetBank):
         self.output = bytearray()
         self.total_bytes = 0
         self.truncated_bytes = 0
+        self.disk_write_errors = 0
         self.diagnostic_limit = diagnostic_limit
         self.diagnostics = bytearray()
         self.diagnostic_dropped_bytes = 0
@@ -69,6 +70,8 @@ class DebugUart(ResetBank):
         if value != 10:
             return
         line = self._diagnostic_line
+        if b'[DoDiskWrite] Disk write error' in line:
+            self.disk_write_errors += 1
         if line.startswith(b'I30_AA_DIAG '):
             if len(self.diagnostics) + len(line) <= self.diagnostic_limit:
                 self.diagnostics.extend(line)

@@ -15,6 +15,7 @@ from view_gd13my import DISK_START_LBA, NAVIGATION_MENU_ACK, WindowedRun
 
 if find_spec('pyfatfs') is not None:
     from audit_gd13my_fat16_recovery import audit_allocation
+    from audit_gd13my_oem_app import fat32_inventory, verify_allocation
     from gd13my_usb_32k import staged_usb_32k
     from stage_gd13my_media import inventory, verify_copy
     from verify_gd13my_oem_media import (AppSnapshots, OemMediaRun, installer_stage_passed, read_partition_journal,
@@ -128,12 +129,57 @@ class OemMediaRunTests(unittest.TestCase):
         self.assertFalse(installer_stage_passed('applied', report))
         report['native_installer']['app_header_md5_ok'] = {}
         self.assertTrue(installer_stage_passed('applied', report))
+        for line in ('[DoDiskWrite] Disk write error(4098, 1) = 0x800003ec',
+                     '[DoDiskWrite] Write failed! argument nStartSecNo = 4113'):
+            report['serial'] = [line]
+            self.assertFalse(installer_stage_passed('applied', report))
+        from gd13my_mmio import DebugUart
+        uart = DebugUart(trace_limit=8)
+        for byte in b'starting trace\n[DoDiskWrite] Disk write error(4098, 1) = 0x800003ec\r\n':
+            uart.write(0, 1, byte)
+        self.assertEqual(uart.disk_write_errors, 1)
+        report['serial'] = uart.output.decode().splitlines()
+        report['disk_write_errors'] = uart.disk_write_errors
+        self.assertFalse(installer_stage_passed('applied', report))
+        report['disk_write_errors'] = 0
         self.assertFalse(installer_stage_passed('unknown', report))
         report['media']['write_outcomes']['completed'] = 9
         self.assertFalse(installer_stage_passed('applied', report))
         report['media']['write_outcomes']['completed'] = 10
         report['stop'] = 'timeout'
         self.assertFalse(installer_stage_passed('applied', report))
+
+    def test_mirror_inventory_identifies_disk_relative_lbas_without_repair(self):
+        volume = bytearray((32 + 2 * 520 + 65525) * 512)
+        pack_into('<HBHB', volume, 11, 512, 1, 32, 2)
+        pack_into('<IIHHI', volume, 32, len(volume) // 512, 520, 0, 0, 2)
+        volume[510:512] = bytes.fromhex('55aa')
+        self.assertTrue(fat32_inventory(volume, 2048)['fats_equal'])
+        volume[32 * 512 + 127 * 4] = 1
+        volume[(32 + 520 + 16) * 512] = 2
+        result = fat32_inventory(volume, 2048)
+        self.assertFalse(result['fats_equal'])
+        self.assertEqual(result['first_last_different_entries'], [127, 2048])
+        self.assertEqual(result['first_copy_different_lbas'], [2080, 2096])
+        self.assertEqual(volume[32 * 512 + 127 * 4], 1)
+        self.assertEqual(volume[(32 + 520 + 16) * 512], 2)
+        pack_into('<H', volume, 40, 0x81)
+        with self.assertRaises(ValueError):
+            fat32_inventory(volume, 2048)
+
+    def test_identical_fats_are_not_sufficient_for_clean_allocation(self):
+        fs = Mock()
+        fs.fs.root_dir.get_cluster.return_value = 2
+        fs.walk.dirs.return_value = []
+        fs._get_dir_entry.return_value.get_cluster.return_value = 3
+        fs.fs.get_cluster_chain.side_effect = lambda n: [n]
+        fs.fs.fat = [0, 0, 0xfffffff, 0xfffffff, 0]
+        self.assertEqual(verify_allocation(fs, ['/x'], 3), 2)
+        fs.fs.fat[4] = 0xfffffff
+        with self.assertRaisesRegex(ValueError, '1 unowned'):
+            verify_allocation(fs, ['/x'], 3)
+        with self.assertRaisesRegex(ValueError, 'shared'):
+            verify_allocation(fs, ['/x', '/y'], 3)
 
     def test_settings_journal_rejects_torn_duplicate_or_outside_records(self):
         with TemporaryDirectory() as folder:

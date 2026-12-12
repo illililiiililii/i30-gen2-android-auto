@@ -373,6 +373,11 @@ def installer_stage_passed(stage, report):
     if report['stop'] != 'guest_stopped' or {
             'file_crc_reject', 'manifest_failure_status', 'model_mismatch', 'app_header_md5_reject'} & trace.keys():
         return False
+    # moviDisk can reject a write before it reaches the emulated MMC counters.
+    if report.get('disk_write_errors') or any(
+            '[DoDiskWrite] Disk write error' in line or '[DoDiskWrite] Write failed!' in line
+            for line in report.get('serial', ())):
+        return False
     writes = report['media']['write_outcomes']
     if (not writes.get('completed') or writes.get('started') != writes['completed']
             or writes.keys() - {'started', 'completed'}):
@@ -743,6 +748,7 @@ def main():
             finally:
                 if renderer is not None:
                     renderer.close()
+            report['disk_write_errors'] = run.uart.disk_write_errors
             if installer_trace is not None:
                 report['native_installer'] = installer_trace
             if args.snapshot_app:

@@ -40,11 +40,12 @@ def run_guard(data, relative, payload):
         cpu.emu_stop()
 
     cpu.hook_add(UC_HOOK_CODE, skip_logger, begin=base + 0xEF7C, end=base + 0xEF7C)
-    for end in (0x11A60, 0x11CAC):
+    # 0x11A60 precedes two additional checks. Stop after all three, before any I/O.
+    for end in (0x11B40, 0x11CAC):
         cpu.hook_add(UC_HOOK_CODE, finish, begin=base + end, end=base + end)
     cpu.emu_start(base + 0x119F0, base + 0x20000, count=128)
     pc = cpu.reg_read(UC_ARM_REG_PC) - base
-    if pc == 0x11A60:
+    if pc == 0x11B40:
         return 'continued'
     if pc == 0x11CAC:
         return hex(cpu.reg_read(UC_ARM_REG_R0))
