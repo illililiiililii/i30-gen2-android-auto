@@ -99,6 +99,12 @@ enum { USB_VERSION_MS = 3000, USB_TLS_MS = 8000, USB_VIDEO_MS = 20000 };
 
 enum UsbDeadlineStage { USB_STAGE_VERSION, USB_STAGE_TLS, USB_STAGE_VIDEO };
 
+#ifdef I30_VIDEO_BATCH_READ
+enum { USB_BATCH_BYTES = 4096 };
+CE_HANDLE LocalAlloc(uint32_t, uint32_t);
+CE_HANDLE LocalFree(CE_HANDLE);
+#endif
+
 typedef struct UsbLink {
     const UsbFunctions *api;
 #ifdef I30_FIELD_DIAGNOSTICS
@@ -115,6 +121,9 @@ typedef struct UsbLink {
     I30ReadPoll poll;
     void *poll_context;
     int resident;
+#endif
+#ifdef I30_VIDEO_BATCH_READ
+    uint8_t *batch;
 #endif
     uint8_t staged[512];
 } UsbLink;
@@ -419,6 +428,17 @@ static int read_link(void *opaque, uint8_t *data, unsigned capacity)
     }
     if (link->offset == link->used) {
         unsigned flags = USB_IN | USB_NO_WAIT;
+        unsigned request = link->read_size;
+        uint8_t *buffer = link->staged;
+#ifdef I30_VIDEO_BATCH_READ
+        /* Only aggregate complete packets requested by read_exact. Reading past
+         * a TLS body can deadlock if the phone is waiting for our response. */
+        if (link->stage == USB_STAGE_VIDEO && link->batch && capacity >= 2U * sizeof(link->staged)) {
+            request = capacity < USB_BATCH_BYTES ? capacity : USB_BATCH_BYTES;
+            request -= request % sizeof(link->staged);
+            buffer = link->batch;
+        }
+#endif
         if (link->read_size >= sizeof(link->staged))
             flags |= USB_SHORT_TRANSFER_OK;
         for (;;) {
@@ -426,8 +446,8 @@ static int read_link(void *opaque, uint8_t *data, unsigned capacity)
             I30FieldDiag *diag = link->stage == USB_STAGE_VIDEO ? &link->diag : 0;
             I30_STAGE_BEGIN(rx_tick, diag);
 #endif
-            length = finish(link, link->api->bulk_transfer(link->input, 0, 0, flags, link->read_size,
-                                                          link->staged, 0), link->read_size, 1,
+            length = finish(link, link->api->bulk_transfer(link->input, 0, 0, flags, request,
+                                                          buffer, 0), request, 1,
                             USB_TRANSFER_BULK_IN);
 #ifdef I30_FIELD_ACCEL_DETAIL
             I30_STAGE_END(rx_tick, diag, rx_ms);
@@ -452,6 +472,13 @@ static int read_link(void *opaque, uint8_t *data, unsigned capacity)
         }
         if (length <= 0)
             return -1;
+#ifdef I30_VIDEO_BATCH_READ
+        if (buffer == link->batch) {
+            for (i = 0; i < (unsigned)length; ++i)
+                data[i] = buffer[i];
+            return length;
+        }
+#endif
         link->offset = 0;
         link->used = (unsigned)length;
     }
@@ -484,6 +511,10 @@ static void start_video(void *opaque)
     link->start = GetTickCount();
     link->timeout = USB_VIDEO_MS;
     link->stage = USB_STAGE_VIDEO;
+#ifdef I30_VIDEO_BATCH_READ
+    if (!link->batch)
+        link->batch = LocalAlloc(0, USB_BATCH_BYTES);
+#endif
 #ifdef I30_LOCAL_MTLS_TEST
     OutputDebugStringW(L"i30 CE USB video deadline started for the local mTLS diagnostic.\r\n");
 #endif
@@ -656,6 +687,11 @@ static int negotiate(UsbLink *link, CE_HANDLE device, const UsbInterface *interf
                 diag = &link->diag;
 #endif
                 enum I30AuthResult result = i30_ce_authenticate(&wire, start_video, video_presented, diag);
+#ifdef I30_VIDEO_BATCH_READ
+                if (link->batch)
+                    LocalFree(link->batch);
+                link->batch = 0;
+#endif
                 USB_FIELD(link, "usb_auth_end", result, link->stage);
 #if I30_AA_DIAGNOSTICS
                 OutputDebugStringW(L"I30_AA_DIAG event=authentication_session_returned\r\n");

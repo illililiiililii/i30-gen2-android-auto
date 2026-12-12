@@ -38,6 +38,7 @@ class AudioPreemption(unittest.TestCase):
     def test_diagnostic_video_wait_preserves_handshake_output_poll_and_cancel(self):
         self.run_arm('ce_usb_wait.c')
         self.run_arm('ce_usb_wait.c', '-DI30_VIDEO_FAST_POLL')
+        self.run_arm('ce_usb_wait.c', '-DI30_VIDEO_BATCH_READ')
 
     def run_arm(self, source, *defines):
         with TemporaryDirectory() as folder:
@@ -54,6 +55,8 @@ class AudioPreemption(unittest.TestCase):
             cpu.mem_write(0x10000, binary.read_bytes())
             cpu.reg_write(UC_ARM_REG_SP, 0xff000)
             cpu.reg_write(UC_ARM_REG_LR, 0xfe000)
-            cpu.emu_start(entry, 0xfe000, count=100000)
+            # The batch fixture fills and verifies several 4 KiB buffers byte by byte.
+            limit = 500000 if '-DI30_VIDEO_BATCH_READ' in defines else 100000
+            cpu.emu_start(entry, 0xfe000, count=limit)
             self.assertEqual(cpu.reg_read(UC_ARM_REG_PC), 0xfe000)
             self.assertEqual(cpu.reg_read(UC_ARM_REG_R0), 0)

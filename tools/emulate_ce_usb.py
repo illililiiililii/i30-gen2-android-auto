@@ -424,6 +424,8 @@ class TlsUsbClient(UsbClient):
                  video_deadline=False, handshake_reply=None, interleave_control=False):
         super().__init__(path, 'version')
         profile = json.loads(path.with_name('abi.json').read_text(encoding='utf-8'))[path.name]
+        self.max_read = 4096 if profile.get('video_batch_read') else 512
+        self.read_requests = {}
         # Default stock Bluetooth path advertises the media channel but denies
         # USB playback focus. This fixture has no microphone device.
         self.optional_channels = ([2] if profile.get('night_sensor') else []) + (
@@ -751,7 +753,8 @@ class TlsUsbClient(UsbClient):
         if ((flag & 0x80 and not self.version_body_sent) or (not flag & 0x80 and not self.wire_writes)):
             return super().bulk(pipe, callback, context, flag, size, data, pa)
         if flag & 0x80:
-            assert (pipe, size, flag) == (0x81, 512, 0x380)
+            assert (pipe, flag) == (0x81, 0x380) and 512 <= size <= self.max_read and size % 512 == 0
+            self.read_requests[size] = self.read_requests.get(size, 0) + 1
             if self.pending and self.inject_handshake_zero and not self.handshake_zero_reads:
                 self.handshake_zero_reads += 1
                 return self.issue(0)
@@ -1335,8 +1338,10 @@ def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
                         report['ui_config'] = {'requests': len(projected.ui_config_requests),
                                                'replies': len(projected.ui_config_replies)}
                 report[mode] = result['debug'][2:]
-            report['projection_video_buffer_requests'] = projected.local_buffer_requests
-            assert projected.local_buffer_requests == [16384], projected.local_buffer_requests
+            batches = [4096] if projected.max_read == 4096 else []
+            assert projected.local_buffer_requests == batches + [16384], projected.local_buffer_requests
+            report['projection_video_buffer_requests'] = projected.local_buffer_requests[len(batches):]
+            report['usb_batch_buffer_requests'] = batches
 
             exhausted = AareTlsUsbClient(path, files, context, video=sample)
             exhausted.fail_media_allocation = True
@@ -2207,6 +2212,7 @@ def test_stress(path, openssl, rounds):
             assert [event[:3] for event in guest.touch_reports] == list(guest.gesture), result
             assert not guest.allocations and not guest.video_active and not guest.touch_armed, result
             streams.append({'nominal_fps': fps, 'sent': len(frames), 'acked': guest.video_acks,
+                            'usb_in_counts_by_request_size': guest.read_requests,
                             'painted': guest.projected, 'keyframes': sum(item[1] for item in packets),
                             'bytes': sum(map(len, frames)), 'peak_guest_requested_bytes': guest.peak_bytes,
                             'frame_ack_wall_ms': guest.frame_times, 'touches': guest.touch_reports})

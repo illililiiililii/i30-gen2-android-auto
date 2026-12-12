@@ -60,8 +60,8 @@ def verify_allocation(fs, paths, data_clusters):
 
 
 def audit(media, disk, archive, journals, marker=False, *, diagnose=False):
-    members = dict(app_files(*((archive / name).read_bytes() for name in ARCHIVE_NAMES)))
-    expected = {path.casefold(): data for path, data in members.items()}
+    members = list(app_files(*((archive / name).read_bytes() for name in ARCHIVE_NAMES)))
+    expected = {path.casefold(): data for path, data in members}
     if len(members) != len(expected):
         raise ValueError('APP archive contains conflicting path case')
     with media.open('rb') as full, disk.open('rb') as app:
