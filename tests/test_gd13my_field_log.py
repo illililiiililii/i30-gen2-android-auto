@@ -56,6 +56,19 @@ class FieldLogSummary(unittest.TestCase):
                               waveout_busy_blocks=2, pcm_unfocused_bytes=8, mic_sent_bytes=1280, mic_acks=2))
         self.assertEqual(accel(b'3 projection_cleanup 100 1')['last_observed_session_cleanup'], 'UNKNOWN')
 
+    def test_sessions_keep_rotation_and_missing_teardown_visible(self):
+        from gd13my_field_accel_log import sessions
+        data = (b'4 projection_cleanup 9 1\n5 video_mode 68 0\n6 projection_cleanup 10 1\n'
+                b'9 video_mode 83 0\n10 projection_cleanup 4294967296 1\n'
+                b'1 video_mode 78 0\n2 projection_cleanup 3 1')
+        reports = sessions(data)
+        self.assertEqual([(r['start_observed'], r['cleanup_observed']) for r in reports],
+                         [(False, True), (True, True), (True, False), (True, False)])
+        self.assertEqual(reports[1]['requested_modes'], ['DirectDraw/software'])
+        self.assertEqual(reports[-1]['last_observed_session_cleanup'], 'UNKNOWN')
+        with self.assertRaises(ValueError):
+            sessions(bytes(LOG_LIMIT + 1))
+
     def test_stage_totals_do_not_mix_ticks_or_missing_records(self):
         from gd13my_field_accel_log import summarize as accel
         base = (b'1 perf_ms_frames 5000 25\n1 decode_calls_ms 50 400\n'

@@ -20,6 +20,13 @@ AUDIO = {'pcm_rx_queued_bytes', 'pcm_busy_unfocused_bytes', 'mic_sent_bytes_acks
 BASE = {'decode_calls_ms', 'display_dropped_suppressed', 'system_busy_ms_ram_free', 'ram_total_va_free'}
 
 
+def _record(line):
+    # A torn final record may end in a valid-looking prefix of a number.
+    row = ROW.fullmatch(line.rstrip(b'\r\n')) if line.endswith(b'\n') else None
+    if row and max(int(row[i]) for i in (1, 3, 4)) <= 0xffffffff:
+        return row
+
+
 def summarize(data):
     if len(data) > LOG_LIMIT:
         raise ValueError('Not a bounded GD13MY field log')
@@ -29,9 +36,8 @@ def summarize(data):
     fallback = Counter()
     sample = {}
     for line in data.splitlines(keepends=True):
-        # A torn final record may end in a valid-looking prefix of a number.
-        row = ROW.fullmatch(line.rstrip(b'\r\n')) if line.endswith(b'\n') else None
-        if row is None or max(int(row[index]) for index in (1, 3, 4)) > 0xffffffff:
+        row = _record(line)
+        if row is None:
             if BASE <= sample.keys():
                 windows.append(sample)
             sample = {}
@@ -110,12 +116,45 @@ def summarize(data):
     return results
 
 
+def sessions(data):
+    """Split diagnostic projections. Rotation can leave an unlabelled tail."""
+    if len(data) > LOG_LIMIT:
+        raise ValueError('Not a bounded GD13MY field log')
+    groups = []
+    current = bytearray()
+    started = False
+
+    def finish(closed):
+        result = summarize(bytes(current))
+        result.update(start_observed=started, cleanup_observed=closed)
+        groups.append(result)
+        current.clear()
+
+    for line in data.splitlines(keepends=True):
+        row = _record(line)
+        event = row[2] if row else None
+        if event == b'video_mode':
+            if current:
+                finish(False)
+            started = True
+        if started or current or event in (b'perf_ms_frames', b'projection_cleanup'):
+            current.extend(line)
+        if event == b'projection_cleanup':
+            finish(True)
+            started = False
+    if current:
+        finish(False)
+    return groups
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('log', type=Path)
+    parser.add_argument('--sessions', action='store_true', help='Show each projection separately')
     args = parser.parse_args()
     with args.log.open('rb') as source:
-        print(json.dumps(summarize(source.read(LOG_LIMIT + 1)), indent=2))
+        report = sessions if args.sessions else summarize
+        print(json.dumps(report(source.read(LOG_LIMIT + 1)), indent=2))
 
 
 if __name__ == '__main__':
