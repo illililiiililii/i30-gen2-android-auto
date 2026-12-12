@@ -480,6 +480,8 @@ def main():
     media_arg = parser.add_mutually_exclusive_group(required=True)
     media_arg.add_argument('--usb-disk', type=Path, help='Read-only official update media image')
     media_arg.add_argument('--without-usb', action='store_true', help='Cold boot a replayed disk with no USB controller')
+    parser.add_argument('--recovery-preflight', type=Path,
+                        help='Verify the pinned .061 rescue manifest before starting a forced PC recovery')
     parser.add_argument('--staged-usb', type=Path, help='Serve the verified USB subdirectory from this local bundle')
     parser.add_argument('--compiler', type=Path, help='ARM GNU compiler for the isolated launch probe')
     launch_arg = parser.add_mutually_exclusive_group()
@@ -557,6 +559,10 @@ def main():
         parser.error('Panel attachment requires --usb-disk, --calibrate and --ui-control')
     if args.virtual_recovery_input and not (args.calibrate and args.stock_launcher):
         parser.error('--virtual-recovery-input requires --calibrate and --stock-launcher')
+    if args.recovery_preflight and (not (args.usb_disk and args.virtual_recovery_input and args.micom_stock_dir
+                                         and args.volatile_writes)
+                                    or args.staged_usb or args.shell_profile_probe):
+        parser.error('--recovery-preflight requires an unmodified rescue image and volatile forced recovery')
     if (args.ui_control or args.ui_replay or args.assist_navigation or args.software_gl_app) and not (args.calibrate and args.stock_launcher):
         parser.error('UI control and navigation boot assist require --calibrate and --stock-launcher')
     if args.stop_after and not (args.calibrate and args.trace_installer):
@@ -609,8 +615,14 @@ def main():
                 fs.remove(startup)
                 fs.writebytes(startup, exe.read_bytes())
         app_source = disk.open('rb') if disk else nullcontext()
-        usb_source = args.usb_disk.open('rb') if args.usb_disk else nullcontext()
+        if args.recovery_preflight:
+            from gd13my_recovery_preflight import locked_image, verify_recovery_image
+
+            usb_source = locked_image(args.usb_disk)
+        else:
+            usb_source = args.usb_disk.open('rb') if args.usb_disk else nullcontext()
         with (app_source as app, args.media.open('rb') as media, usb_source as removable, ExitStack() as mappings):
+            preflight = verify_recovery_image(removable, args.recovery_preflight, ROM_PATH) if args.recovery_preflight else None
             mbr = media.read(512)
             end = DISK_START_LBA + args.media.stat().st_size // 512
             recovery_seed = {}
@@ -750,6 +762,8 @@ def main():
                 partition['overlay_sectors'] = sum(first <= lba <= last for lba in card.overlay)
             if args.ram_journal:
                 save_volatile_journal(args.ram_journal, card.overlay)
+            if preflight is not None:
+                report['recovery_preflight'] = preflight
             report.update(usb_storage=usb.report() if usb else None, write_scope='volatile' if writes else 'read-only',
                           writable_lbas=writes,
                           settings_seed_sectors=settings_seed_count, update_seed_sectors=update_seed_count,
