@@ -1284,8 +1284,16 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                                 'pcm_stopped': phone.pcm_stopped, 'pcm_last_ack_tick': phone.pcm_last_ack_tick}
                 self.log_milestone('manual-reopen-frame', acks=phone.acks, **evidence)
                 self.capture_evidence('manual-reopened')
+                self.detached_at = len(uart)
                 phone.controller.set_cable(False)
-                self.closing.set()
+                if self.expect_manual_return:
+                    self.stage = 'map-final-detach'
+                else:
+                    self.closing.set()
+        elif self.stage == 'map-final-detach' and self.detach_finished():
+            self.log_milestone('manual-reopen-destroyed')
+            self.stage = 'map-reopened'
+            self.closing.set()
         if self.stage.startswith('map-'):
             return
         if self.stage == 'quiesce':
@@ -1933,7 +1941,9 @@ def verify(args):
                 (not args.detach_in_reverse or (status['cycles'][0]['detached_in_reverse'] and
                                                 status['reverse_reattach_version'])) and
                 (not args.restore_map or status['stock_ui_restored']) and
-                (not args.expect_manual_return or all(c.get('manual_session_destroyed') for c in status['cycles'])) and
+                (not args.expect_manual_return or
+                 (status['integration_stage'] == 'map-reopened' and
+                  all(c.get('manual_session_destroyed') for c in status['cycles']))) and
                 (not args.reopen or (status['manual_closed'] and status['manual_reopened'])) and
                 (not (args.reopen and args.capture_guest_pcm) or status['manual_reopen_av']) and
                 (not args.camera or (status['camera_resumed_tick'] is not None and status['camera_touch_suppressed'])))

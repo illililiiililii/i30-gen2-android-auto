@@ -266,6 +266,27 @@ class ReplugTests(unittest.TestCase):
         run.log_milestone.assert_called_once_with('manual-reopen-frame', acks=1)
         run.phone_port.controller.set_cable.assert_called_once_with(False)
 
+    def test_manual_reopen_requires_fresh_final_cleanup_before_snapshot(self):
+        run = self.run
+        run.stage, run.expect_manual_return = 'map-reopen-frame', True
+        run.phone_port = SimpleNamespace(tls=SimpleNamespace(ready=True), acks=1, controller=Mock())
+        run.phone_port.controller.connected = False
+        run.projection_pixels = Mock(return_value=[(255, 0, 0)])
+        run.log_milestone, run.capture_evidence, run.closing = Mock(), Mock(), Event()
+        run.uart.output = DISPLAY_RELEASED + LISTENER_STOPPED + MANUAL_DESTROYED + b'USB Driver STATUS Detach!!!'
+        run.inspect_projection()
+        run.inspect_projection()
+        self.assertEqual(run.stage, 'map-final-detach')
+        self.assertFalse(run.closing.is_set())
+        run.uart.output += DISPLAY_RELEASED + LISTENER_STOPPED + b'USB Driver STATUS Detach!!!'
+        run.inspect_projection()
+        self.assertFalse(run.closing.is_set())
+        run.uart.output += MANUAL_DESTROYED
+        run.inspect_projection()
+        self.assertEqual(run.stage, 'map-reopened')
+        self.assertTrue(run.closing.is_set())
+        run.phone_port.controller.set_cable.assert_called_once_with(False)
+
     def test_closed_scanout_does_not_block_serial_progress(self):
         run = self.run
         run.stage, run.next_frame_time = 'map-close', 0
