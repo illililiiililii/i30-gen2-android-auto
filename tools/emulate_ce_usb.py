@@ -1083,7 +1083,7 @@ def replace_test_validity(cert, start, end):
 
 
 def test_tls(path, openssl, exercise_projection=False, reject_rgb565=False):
-    sys.path.insert(0, str(FORMAT.parents[2] / 'src'))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
     from i30_receiver.mock import test_identity
 
     # The guest is AARE-only now. Legacy fixtures below are remapped to the
@@ -1372,7 +1372,7 @@ def local_mtls_context(openssl, certificate, key, ca, cipher):
 
 def test_local_mtls(path, openssl, fixtures):
     """Exercise the opt-in ARM profile against throwaway locally generated credentials."""
-    sys.path.insert(0, str(FORMAT.parents[2] / 'src'))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
     abi = json.loads(path.with_name('abi.json').read_text(encoding='utf-8'))[path.name]
     assert abi.get('local_mtls_test') is True, abi
     assert sha256(path.read_bytes()).hexdigest() == abi['sha256']
@@ -1427,7 +1427,7 @@ def test_local_mtls(path, openssl, fixtures):
 
 def test_custom_peer_validation(path, openssl, fixtures):
     """Exercise the isolated custom X.509 peer-validation ARM profiles."""
-    sys.path.insert(0, str(FORMAT.parents[2] / 'src'))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
     abi = json.loads(path.with_name('abi.json').read_text(encoding='utf-8'))[path.name]
     policy = abi.get('custom_peer_validation')
     key_type = abi.get('custom_key_type')
@@ -1603,9 +1603,14 @@ class Settings(Machine):
         self.handles = {}
         self.disabled = False
         self.dialog = None
+        self.owner_drawn = False
+        self.view = 0
+        self.ended = None
+        self.positions = {}
         self.audio_options = False
         self.acceleration_options = False
         self.acceleration_file = b''
+        self.short_write = False
         self.projection_owner = None
         self.checks = {}
         self.files = set()
@@ -1643,9 +1648,15 @@ class Settings(Machine):
             assert self.text(template + 22) == 'Android Auto · i30'
             self.projection_owner = owner
             return 0
-        assert module == self.base and not owner and not data
+        assert module == self.base and not owner and callback
         count, = struct.unpack('<H', self.cpu.mem_read(template + 8, 2))
-        assert count in (6, 8, 12)
+        self.owner_drawn = bool(data)
+        if self.owner_drawn:
+            assert count in (6, 10) and STACK - 1024 <= data <= STACK - 24
+            assert not self.word(data) and not self.word(data + 16)
+            assert self.word(template) == 0x86000000
+        else:
+            assert count in (6, 8, 12)
         self.audio_options = count >= 8
         self.acceleration_options = count == 12
         title = self.text(template + 22)
@@ -1660,6 +1671,18 @@ class Settings(Machine):
             labels.append(label)
             controls.append((control, kind, control_type, style & 15))
             cursor = (cursor + 26 + len(label.encode('utf-16-le')) + 3) & ~3
+        if self.owner_drawn:
+            self.audio_options = True
+            self.acceleration_options = count == 10
+            expected = [(1003, 'USB 연결 시'), (1004, '부팅 시'),
+                        (1005, '순정 블루투스 우선'), (1006, 'USB 오디오')]
+            if self.acceleration_options:
+                expected += [(1007, '기본'), (1008, 'CPU 가속'), (1009, '표시 가속'), (1010, '영상 가속 (시험)')]
+            expected += [(1, '저장'), (2, '닫기')]
+            assert controls == [(control, 0xffff, 0x80, 11) for control, _ in expected]
+            assert labels == [label for _, label in expected]
+            self.dialog = callback - self.base
+            return 2
         expected = [(1003, 0xffff, 0x80, 3), (1005, 0xffff, 0x80, 3)]
         if self.audio_options:
             expected += [(1006, 0xffff, 0x80, 9), (1007, 0xffff, 0x80, 9)]
@@ -1679,8 +1702,29 @@ class Settings(Machine):
         return control
 
     def SetWindowPos(self, window, sibling, x, y, width, height, flags):
+        if self.owner_drawn:
+            assert sibling == 0 and flags == 4 and window not in self.positions
+            self.positions[window] = (x, y, width, height)
+            return 1
         top = 12 if self.acceleration_options else (84 if self.audio_options else 116)
         assert (window, sibling, x, y, width, height, flags) == (20, 0, 194, top, 0, 0, 0x15)
+        return 1
+
+    def GetWindowLongW(self, window, index, *_):
+        assert self.owner_drawn and (window, index) == (20, 0xffffffeb)
+        return self.view
+
+    def SetWindowLongW(self, window, index, view, *_):
+        assert self.GetWindowLongW(window, index) == 0 and view == RAM + 0x3000
+        self.view = view
+        return 0
+
+    def CreateFontIndirectW(self, font, *_):
+        assert struct.unpack('<5i', self.cpu.mem_read(font, 20)) == (-22, 0, 0, 0, 400)
+        return 77
+
+    def InvalidateRect(self, window, rect, erase, *_):
+        assert self.owner_drawn and window in self.positions and not rect and erase in (0, 1)
         return 1
 
     def SendMessageW(self, checkbox, message, selected, reserved, *_):
@@ -1721,6 +1765,9 @@ class Settings(Machine):
 
     def WriteFile(self, handle, source, length, written, overlapped, *_):
         assert (handle, length, overlapped) == (202, 1, 0)
+        if self.short_write:
+            self.put(written, 0)
+            return 1
         self.acceleration_file = bytes(self.cpu.mem_read(source, length))
         self.put(written, length)
         return 1
@@ -1738,7 +1785,11 @@ class Settings(Machine):
         return 0
 
     def EndDialog(self, window, selection, *_):
-        assert (window, selection) == (20, 1)
+        if self.owner_drawn:
+            assert window == 20 and selection in (1, 2) and self.ended is None
+            self.ended = selection
+        else:
+            assert (window, selection) == (20, 1)
         return 1
 
     def SetDlgItemTextW(self, window, control, status, *_):
@@ -1895,9 +1946,88 @@ class Settings(Machine):
                 'result': self.messages[-1] if self.messages else 'skipped', 'status_resets': self.resets,
                 'files': sorted(self.files)}
 
+    def exercise_owner_drawn_preferences(self):
+        # Entry has already returned. Keep the callback state outside its expired stack frame.
+        view = RAM + 0x3000
+        expected = {20: (0, 0, 800, 480), 1003: (225, 111, 257, 56), 1004: (494, 111, 258, 56),
+                    1005: (225, 201, 257, 56), 1006: (494, 201, 258, 56),
+                    2: (508, 403, 118, 54), 1: (638, 403, 118, 54)}
+        if self.acceleration_options:
+            expected.update({1007: (225, 291, 101, 56), 1008: (338, 291, 116, 56),
+                             1009: (466, 291, 117, 56), 1010: (595, 291, 157, 56)})
+
+        def reopen(usb, boot, audio, mode='S'):
+            self.view, self.ended = 0, None
+            self.positions.clear()
+            self.cpu.mem_write(view, bytes(24))
+            assert self.run(self.dialog, (20, 0x110, 0, view)) == 1
+            assert self.view == view and self.positions == expected
+            assert struct.unpack('<5I', self.cpu.mem_read(view, 20)) == (77, usb, boot, audio, 0)
+            if self.acceleration_options:
+                assert self.word(view + 20) == ord(mode)
+
+        def choose(control, end=1):
+            before = self.files.copy(), self.acceleration_file
+            assert self.run(self.dialog, (20, 0x111, control, 0)) == 1
+            assert self.ended is None and (self.files, self.acceleration_file) == before
+            assert self.run(self.dialog, (20, 0x111, end, 0)) == 1
+            assert self.ended == end and not self.word(view + 16)
+
+        auto, boot = r'\DiskA\i30auto.opt', r'\DiskA\i30boot.opt'
+        audio, accel = r'\DiskA3\i30-aa-usb-audio.opt', r'\DiskA3\i30-aa-accel.opt'
+        reopen(0, 0, 0)
+        choose(1003, end=2)
+        assert not self.files
+        reopen(0, 0, 0)
+        choose(1003)
+        assert self.files == {auto}
+        reopen(1, 0, 0)
+        choose(1004)
+        assert self.files == {auto, boot}
+        reopen(1, 1, 0)
+        choose(1003)
+        assert self.files == {boot}
+        reopen(0, 1, 0)
+        choose(1004)
+        assert not self.files
+        reopen(0, 0, 0)
+        choose(1006)
+        assert self.files == {audio}
+        reopen(0, 0, 1)
+        choose(1005)
+        assert not self.files
+        reopen(0, 0, 0)
+        if self.acceleration_options:
+            legacy = r'\DiskA3\i30-aa-neon-bgra.opt'
+            self.files.add(legacy)
+            reopen(0, 0, 0, 'N')
+            for control, mode in ((1010, 'X'), (1009, 'D'), (1008, 'N'), (1007, 'S')):
+                choose(control)
+                assert self.files == {legacy, accel} and self.acceleration_file == mode.encode()
+                reopen(0, 0, 0, mode)
+            self.acceleration_file = b'XX'
+            reopen(0, 0, 0)
+            # A successful WriteFile with zero bytes must not enable auto-start.
+            self.short_write = True
+            for control in (1003, 1004, 1010, 1):
+                assert self.run(self.dialog, (20, 0x111, control, 0)) == 1
+            assert self.ended is None and self.word(view + 16) == 1
+            assert self.files == {legacy, accel} and self.acceleration_file == b''
+            self.short_write = False
+            reopen(0, 0, 0)
+        # The current dialog removed the legacy test button. The manual
+        # launch path is exercised by the separate timeout case in main().
+        assert not self.values and not self.registrations
+        return {'owner_drawn': True, 'controls': len(expected) - 1, 'cancel_preserved': True,
+                'independent_auto_flags': True, 'audio_routes': 2,
+                'acceleration_modes': 4 if self.acceleration_options else 0,
+                'zero_write_blocked_auto_start': True if self.acceleration_options else None}
+
     def exercise_preferences(self):
         self.start()
         assert self.dialog is not None
+        if self.owner_drawn:
+            return self.exercise_owner_drawn_preferences()
         audio_defaults = {1006: 1, 1007: 0} if self.audio_options else {}
         accel_checks = {i: int(i == 1008) for i in range(1008, 1012)} if self.acceleration_options else {}
         all_defaults = {**audio_defaults, **accel_checks}
@@ -2027,7 +2157,7 @@ def test_separate_video_config(path, files, peer, access_unit):
 
 
 def test_stress(path, openssl, rounds):
-    sys.path.insert(0, str(FORMAT.parents[2] / 'src'))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
     from i30_receiver.mock import test_identity
 
     with test_identity(openssl) as (cert, key, peer):
@@ -2208,7 +2338,7 @@ def arm_h264_function_profile(guest, path):
 
 
 def test_continuous(path, openssl, seconds, fps, progress, motion, profile, internal_profile=False):
-    sys.path.insert(0, str(FORMAT.parents[2] / 'src'))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
     from i30_receiver.mock import test_identity
 
     packets = stress_frames(fps, count=seconds * fps, motion=motion)
@@ -2406,7 +2536,9 @@ def verify_usb_client(dll):
 
 
 def main():
+    global FORMAT
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--rom-exports', type=Path, default=FORMAT, help='Local GD13MY ROM export inventory')
     parser.add_argument('artifacts', type=Path)
     parser.add_argument('--tls-openssl', type=Path, help='Exercise the native TLS build with an ephemeral test identity')
     parser.add_argument('--local-mtls-test', type=Path,
@@ -2426,6 +2558,7 @@ def main():
     parser.add_argument('--reject-rgb565', action='store_true',
                         help='Reject one 16-bit DIB to verify the BGRA fallback (RGB565 builds only)')
     args = parser.parse_args()
+    FORMAT = args.rom_exports.resolve(strict=True)
     if not args.tls_openssl and (args.stress_rounds or args.continuous_seconds):
         parser.error('ARM stress and continuous video require --tls-openssl')
     if args.local_mtls_test and not args.tls_openssl:
@@ -2450,6 +2583,7 @@ def main():
                              'existing-key', 'boot-disabled', 'clock-boot', 'resident')}
     assert 'Phone answered' in settings['version-ok']['result']
     assert 'No supported phone' in settings['timeout']['result']
+    assert not settings['cancel']['registrations'] and not settings['cancel']['files']
     assert len(settings['create-failure']['registrations']) == 5
     assert len(settings['write-failure']['registrations']) == 6
     # A stale key from an earlier abnormal exit is reused, not fatal; this run
