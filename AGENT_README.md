@@ -2,6 +2,8 @@
 
 ## renew-27 개인 본체 시험 후보
 
+손상된 비상 복구 매체는 순정 설치기의 오류 반환 전에도 DiskA에 기록됐다. 자동 복구는 승인 조건을 충족하지 못해 `renew-27`과 실기 HOLD를 유지한다. [손상 매체와 DiskA 재생성 시험](docs/testing/GD13MY_RENEW27_AUTOMATIC_RECOVERY_GATE.md)
+
 USB 읽기 실패와 FAT 차이 사본의 강제 복구를 확인했다. APP 전체 누락 사본에서 중단한 비상 복구의 재시도도 공식 APP 119개를 복원했다. 실제 강제 진입 절차는 미확인으로 설치는 HOLD다. [독립 복구 후속 검증](docs/testing/GD13MY_RENEW27_RECOVERY_FOLLOWUP.md)
 
 APP 적용 중단 사본은 로더 생성 뒤 시스템 장애 상태에 머물렀다. USB 읽기 오류에서도 부분 기록이 남았다. 실기 설치는 HOLD다. [장애 주입·보호 영역·복구 재개 기록](docs/testing/GD13MY_RENEW27_FAULT_RECHECK.md)
