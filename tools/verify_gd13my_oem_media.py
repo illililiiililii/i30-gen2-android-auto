@@ -379,11 +379,14 @@ def installer_stage_passed(stage, report):
         return False
     if stage == 'prepared':
         return ({'files_verified', 'prepare_after_checks', 'handoff_second_send'} <= trace.keys()
-                and trace.get('handoff_first_return', {}).get('r0') == '0x1')
+                and trace.get('handoff_first_return', {}).get('r0') == '0x1'
+                and trace.get('handoff_second_return', {}).get('r0') == '0x1')
+    if 'app_header_md5_ok' not in trace:
+        return False
     if stage == 'app-started':
         return ('app_member_dispatch' in trace and 'apply_completion_status' not in trace
                 and 'marker_delete_return' not in trace)
-    return ({'app_member_dispatch', 'apply_completion_status'} <= trace.keys()
+    return (stage == 'applied' and {'app_member_dispatch', 'apply_completion_status'} <= trace.keys()
             and trace.get('apply_common_return_one', {}).get('r0') == '0x1'
             and trace.get('marker_delete_return', {}).get('r0') == '0x1')
 

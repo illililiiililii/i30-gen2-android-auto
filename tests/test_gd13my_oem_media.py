@@ -105,6 +105,17 @@ class OemMediaRunTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'readback failed'):
                     staged_usb_32k(source, root, stack)
 
+    def test_preparation_requires_both_micom_returns(self):
+        trace = {'files_verified': {}, 'prepare_after_checks': {}, 'handoff_second_send': {},
+                 'handoff_first_return': {'r0': '0x1'}}
+        report = {'stop': 'guest_stopped', 'media': {'write_outcomes': {'started': 1, 'completed': 1}},
+                  'native_installer': trace}
+        self.assertFalse(installer_stage_passed('prepared', report))
+        trace['handoff_second_return'] = {'r0': '0x0'}
+        self.assertFalse(installer_stage_passed('prepared', report))
+        trace['handoff_second_return']['r0'] = '0x1'
+        self.assertTrue(installer_stage_passed('prepared', report))
+
     def test_completion_branch_does_not_hide_failed_marker_removal(self):
         report = {'stop': 'guest_stopped', 'media': {'write_outcomes': {'started': 10, 'completed': 10}},
                   'native_installer': {
@@ -114,7 +125,10 @@ class OemMediaRunTests(unittest.TestCase):
         report['native_installer']['marker_delete_return']['r0'] = '0x1'
         self.assertFalse(installer_stage_passed('applied', report))
         report['native_installer']['app_member_dispatch'] = {}
+        self.assertFalse(installer_stage_passed('applied', report))
+        report['native_installer']['app_header_md5_ok'] = {}
         self.assertTrue(installer_stage_passed('applied', report))
+        self.assertFalse(installer_stage_passed('unknown', report))
         report['media']['write_outcomes']['completed'] = 9
         self.assertFalse(installer_stage_passed('applied', report))
         report['media']['write_outcomes']['completed'] = 10
