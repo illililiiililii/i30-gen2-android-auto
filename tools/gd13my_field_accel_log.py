@@ -14,6 +14,7 @@ FALLBACK = {1: 'unsupported stream', 2: 'history limit', 3: 'input limit',
             7: 'state allocation failed', 8: 'return not confirmed', 9: 'presentation failed'}
 DETAIL = {'vid_init_try_ok', 'vid_decode_try_ok', 'vid_fail_sw_pictures', 'vid_return_ok_unknown',
           'ddraw_submit_ok', 'ddraw_unavailable', 'presentation_samples_ms', 'presentation_max_ms'}
+AUDIO = {'pcm_rx_queued_bytes', 'pcm_busy_unfocused_bytes', 'mic_sent_bytes_acks'}
 BASE = {'decode_calls_ms', 'display_dropped_suppressed', 'system_busy_ms_ram_free', 'ram_total_va_free'}
 
 
@@ -25,9 +26,13 @@ def summarize(data):
     cleanups = []
     fallback = Counter()
     sample = {}
-    for line in data.splitlines():
-        row = ROW.fullmatch(line)
-        if row is None:
+    for line in data.splitlines(keepends=True):
+        # A torn final record may end in a valid-looking prefix of a number.
+        row = ROW.fullmatch(line.rstrip(b'\r\n')) if line.endswith(b'\n') else None
+        if row is None or max(int(row[index]) for index in (1, 3, 4)) > 0xffffffff:
+            if BASE <= sample.keys():
+                windows.append(sample)
+            sample = {}
             continue
         tick, event, a, b = row.groups()
         event, a, b = event.decode('ascii'), int(a), int(b)
@@ -41,7 +46,7 @@ def summarize(data):
             if BASE <= sample.keys():
                 windows.append(sample)
             sample = {'tick': tick, 'elapsed_ms': a, 'presented_frames': b}
-        elif sample.get('tick') == tick and event in BASE | DETAIL:
+        elif sample.get('tick') == tick and event in BASE | DETAIL | AUDIO:
             sample[event] = (a, b)
     if BASE <= sample.keys():
         windows.append(sample)
@@ -50,6 +55,7 @@ def summarize(data):
     detail = [row for row in windows if DETAIL <= row.keys()]
     results = {
         'requested_modes': requested or 'UNKNOWN',
+        'audio': 'UNKNOWN',
         'rendered_fps': round(frames * 1000 / elapsed, 3) if elapsed else 'UNKNOWN',
         'measured_seconds': elapsed / 1000,
         'fallback_events': dict(fallback),
@@ -64,6 +70,17 @@ def summarize(data):
     if cpu:
         results['system_cpu_busy_percent'] = round(100 * sum(busy for _, busy in cpu) /
                                                     sum(period for period, _ in cpu), 2)
+    audio = [row for row in windows if AUDIO <= row.keys()]
+    if audio:
+        results['audio'] = {
+            'windows': len(audio),
+            'pcm_received_bytes': sum(row['pcm_rx_queued_bytes'][0] for row in audio),
+            'waveout_queued_bytes': sum(row['pcm_rx_queued_bytes'][1] for row in audio),
+            'waveout_busy_blocks': sum(row['pcm_busy_unfocused_bytes'][0] for row in audio),
+            'pcm_unfocused_bytes': sum(row['pcm_busy_unfocused_bytes'][1] for row in audio),
+            'mic_sent_bytes': sum(row['mic_sent_bytes_acks'][0] for row in audio),
+            'mic_acks': sum(row['mic_sent_bytes_acks'][1] for row in audio),
+        }
     if detail:
         sums = {event: [sum(row[event][i] for row in detail) for i in (0, 1)] for event in DETAIL}
         dec_ms = sum(row['elapsed_ms'] for row in detail)

@@ -8,6 +8,7 @@ typedef struct I30FieldDiag {
     uint32_t bytes, sample_tick, idle_ms, pictures, decode_ms, decode_calls;
     uint32_t dropped, suppressed;
 #ifdef I30_FIELD_ACCEL_DETAIL
+    uint32_t pcm_received, pcm_queued, pcm_busy, pcm_unfocused, mic_sent, mic_acks;
     uint32_t vid_init_attempts, vid_init_ok, vid_requests, vid_completed, vid_failed;
     uint32_t vid_return_ok, vid_return_unconfirmed, software_pictures;
     uint32_t dd_attempts, dd_presented, dd_unavailable;

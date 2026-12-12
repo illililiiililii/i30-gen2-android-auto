@@ -127,7 +127,7 @@ void i30_field_sample(I30FieldDiag *diag, uint32_t pictures, int final)
     GlobalMemoryStatus(&memory);
     /* Keep the sample together when the bounded log rolls over. */
 #ifdef I30_FIELD_ACCEL_DETAIL
-    char records[13 * EVENT_LINE_CAPACITY];
+    char records[16 * EVENT_LINE_CAPACITY];
 #else
     char records[5 * EVENT_LINE_CAPACITY];
 #endif
@@ -137,6 +137,9 @@ void i30_field_sample(I30FieldDiag *diag, uint32_t pictures, int final)
     end = append_event(end, now, "system_busy_ms_ram_free", busy, memory.avail_phys);
     end = append_event(end, now, "ram_total_va_free", memory.total_phys, memory.avail_virtual);
 #ifdef I30_FIELD_ACCEL_DETAIL
+    end = append_event(end, now, "pcm_rx_queued_bytes", diag->pcm_received, diag->pcm_queued);
+    end = append_event(end, now, "pcm_busy_unfocused_bytes", diag->pcm_busy, diag->pcm_unfocused);
+    end = append_event(end, now, "mic_sent_bytes_acks", diag->mic_sent, diag->mic_acks);
     end = append_event(end, now, "vid_init_try_ok", diag->vid_init_attempts, diag->vid_init_ok);
     end = append_event(end, now, "vid_decode_try_ok", diag->vid_requests, diag->vid_completed);
     end = append_event(end, now, "vid_fail_sw_pictures", diag->vid_failed, diag->software_pictures);
@@ -153,6 +156,8 @@ void i30_field_sample(I30FieldDiag *diag, uint32_t pictures, int final)
     diag->decode_calls = diag->decode_ms = 0;
     diag->dropped = diag->suppressed = 0;
 #ifdef I30_FIELD_ACCEL_DETAIL
+    diag->pcm_received = diag->pcm_queued = diag->pcm_busy = diag->pcm_unfocused = 0;
+    diag->mic_sent = diag->mic_acks = 0;
     diag->vid_init_attempts = diag->vid_init_ok = 0;
     diag->vid_requests = diag->vid_completed = diag->vid_failed = 0;
     diag->vid_return_ok = diag->vid_return_unconfirmed = diag->software_pictures = 0;

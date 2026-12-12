@@ -751,8 +751,8 @@ static int audio_focus(Projection *video, const uint8_t *message, unsigned lengt
         i30_projection_surface() == video->window) {
         if (!video->audio_output)
             video->audio_output = i30_playback_acquire();
-        if (video->audio_output)
-            video->audio_focused = 1;
+        /* STOP can retain focus but return the device. Recheck the lease. */
+        video->audio_focused = video->audio_output != NULL;
     } else {
         release_audio(video);
     }
@@ -786,6 +786,7 @@ static int audio_message(Projection *video, unsigned flags, unsigned code,
     if (code == DATA) {
         if (video->audio_state != STREAMING || length <= 10U || (length - 10U) % 4U)
             return 0;
+        I30_FIELD_COUNT(video->diag, pcm_received, length - 10U);
         unsigned offset = 10U;
         while (video->audio_focused && offset < length) {
             if (!yield_preempted_audio(video))
@@ -823,6 +824,8 @@ static int audio_message(Projection *video, unsigned flags, unsigned code,
             /* WaveOut copies into its retained driver-owned slot before queuing. */
             MMRESULT result = i30_playback_write(video->audio_output, pcm, I30_PLAYBACK_BYTES);
             video->audio_used = 0;
+            I30_FIELD_COUNT(video->diag, pcm_queued, result == MMSYSERR_NOERROR ? I30_PLAYBACK_BYTES : 0U);
+            I30_FIELD_COUNT(video->diag, pcm_busy, result == WAVERR_STILLPLAYING);
 #if I30_AA_DIAGNOSTICS
             if (result == MMSYSERR_NOERROR && !video->first_audio_queued) {
                 video->first_audio_queued = 1;
@@ -836,6 +839,7 @@ static int audio_message(Projection *video, unsigned flags, unsigned code,
             }
         }
         uint8_t ack[10] = {0x80, 4, 8};
+        I30_FIELD_COUNT(video->diag, pcm_unfocused, length - offset);
         uint8_t *end = put_varint(ack + 3, video->audio_session);
         *end++ = 16;
         *end++ = 1;
@@ -906,7 +910,10 @@ static int pump_microphone(Projection *video)
     for (unsigned i = 0; i < 8; ++i)
         frame[9U - i] = (uint8_t)(stamp >> (i * 8U));
     video->mic_pending = 1;
-    return video->wire->send(video->wire->context, I30_PROJECTION_MIC_CHANNEL, 0, frame, 10U + recorded);
+    if (!video->wire->send(video->wire->context, I30_PROJECTION_MIC_CHANNEL, 0, frame, 10U + recorded))
+        return 0;
+    I30_FIELD_COUNT(video->diag, mic_sent, recorded);
+    return 1;
 }
 
 static int microphone_message(Projection *video, unsigned flags, unsigned code,
@@ -941,8 +948,10 @@ static int microphone_message(Projection *video, unsigned flags, unsigned code,
         return 1;
     }
     if (code == 0x8004U) {
-        if (present == 3 && one == video->mic_session && two)
+        if (present == 3 && one == video->mic_session && two && video->mic_pending) {
+            I30_FIELD_COUNT(video->diag, mic_acks, 1);
             video->mic_pending = 0;
+        }
         return 1;
     }
     if (code != 0x8005U)
@@ -1186,7 +1195,9 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
     OutputDebugStringW(L"I30_AA_DIAG event=projection_receive_loop_started\r\n");
     debug_number(L"I30_AA_DIAG guest_tick=", GetTickCount());
 #endif
-    while (update_focus(wire, &video, 1) && offer_stock_focus(&video) && poll_touch(&video)) {
+    /* Staged data and immediately completed USB reads skip the wait callback.
+     * Service capture and sensors between messages even under continuous video. */
+    while (poll_projection(&video)) {
 #ifdef I30_FIELD_DIAGNOSTICS
         i30_field_sample(video.diag, video.diag_presented, 0);
 #endif
@@ -1195,11 +1206,8 @@ int i30_projection_video(const I30SecureChannel *wire, CE_HANDLE window, int inp
         I30ReadPoll poll = video.requested_focus || video.stock_focus_pending ? poll_projection :
                            (video.input_bound ? poll_touch : 0);
 #ifdef I30_CE_WAVE_NATIVE
-        if (video.audio_focused || video.requested_focus) {
-            if (!yield_preempted_audio(&video))
-                break;
+        if (video.audio_focused)
             poll = poll_projection;
-        }
 #endif
 #ifdef I30_PROJECTION_NIGHT_SENSOR
         if (video.sensor_subscribed)

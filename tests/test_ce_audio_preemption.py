@@ -19,6 +19,10 @@ class AudioPreemption(unittest.TestCase):
         self.run_arm('ce_audio_preemption.c')
 
     @unittest.skipUnless(CC.is_file(), 'ARM GNU compiler required')
+    def test_native_pcm_counters_and_mic_ack(self):
+        self.run_arm('ce_audio_preemption.c', '-DI30_FIELD_DIAGNOSTICS', '-DI30_FIELD_ACCEL_DETAIL')
+
+    @unittest.skipUnless(CC.is_file(), 'ARM GNU compiler required')
     def test_field_log_disable_quota_and_short_write(self):
         self.run_arm('ce_field_diag.c')
 

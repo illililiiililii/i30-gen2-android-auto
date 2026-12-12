@@ -1,9 +1,53 @@
 /* Compile the production focus and PCM handlers against an isolated LCD and wave lease. */
 #define I30_CE_WAVE_NATIVE 1
+#define I30_CE_WAVE_CAPTURE 1
 #define I30_VIRTUAL_LCD_BENCH 1
 #include "../src/ce/ce_aa_projection.c"
 
+#ifdef I30_FIELD_DIAGNOSTICS
+static I30FieldDiag counters = {.file = (CE_HANDLE)1};
+void i30_field_begin_samples(I30FieldDiag *diag) { (void)diag; }
+void i30_field_event(I30FieldDiag *diag, const char *event, uint32_t a, uint32_t b)
+{
+    (void)diag; (void)event; (void)a; (void)b;
+}
+void i30_field_sample(I30FieldDiag *diag, uint32_t pictures, int final)
+{
+    (void)diag; (void)pictures; (void)final;
+}
+void i30_video_measure(I30Video *video, I30FieldDiag *diag) { (void)video; (void)diag; }
+uint32_t i30_field_decode_start(const I30FieldDiag *diag) { (void)diag; return 0; }
+#endif
+
 static I30Playback device;
+static int deny_acquire;
+static unsigned mic_frames, mic_reads, mic_closes;
+static I30Capture capture;
+uint32_t GetTickCount(void) { return 500; }
+int32_t SendMessageTimeout(CE_HANDLE window, unsigned message, uint32_t request, int32_t data,
+                           unsigned flags, unsigned timeout, uint32_t *result)
+{
+    (void)window; (void)message; (void)request; (void)data;
+    (void)flags; (void)timeout; (void)result;
+    return 0;
+}
+I30Capture *i30_capture_acquire(void) { return &capture; }
+MMRESULT i30_capture_release(I30Capture *in)
+{
+    if (in != &capture)
+        return MMSYSERR_INVALHANDLE;
+    ++mic_closes;
+    return MMSYSERR_NOERROR;
+}
+MMRESULT i30_capture_read(I30Capture *in, BYTE *pcm, DWORD capacity, DWORD *size)
+{
+    if (in != &capture || capacity != I30_CAPTURE_BYTES)
+        return MMSYSERR_INVALPARAM;
+    ++mic_reads;
+    pcm[0] = 67;
+    *size = capacity;
+    return MMSYSERR_NOERROR;
+}
 static unsigned acquires, releases, writes, losses, gains, acks, stock_focus_replies, video_gains;
 static unsigned video_stops, decoder_closes;
 static Projection session;
@@ -25,7 +69,7 @@ int EventModify(CE_HANDLE event, uint32_t action)
 I30Playback *i30_playback_acquire(void)
 {
     ++acquires;
-    return &device;
+    return deny_acquire ? 0 : &device;
 }
 MMRESULT i30_playback_release(I30Playback *out)
 {
@@ -43,13 +87,52 @@ MMRESULT i30_playback_write(I30Playback *out, const BYTE *pcm, DWORD size)
     ++writes;
     return MMSYSERR_NOERROR;
 }
+CE_HANDLE CreateEventW(void *security, int manual, int initial, const CE_WCHAR *name)
+{
+    (void)security; (void)manual; (void)initial; (void)name;
+    return 0;
+}
+int CloseHandle(CE_HANDLE handle) { (void)handle; return 1; }
+CE_HANDLE GetDC(CE_HANDLE window) { (void)window; return 0; }
+int ReleaseDC(CE_HANDLE window, CE_HANDLE dc) { (void)window; (void)dc; return 1; }
+I30Video *i30_video_open(void) { return 0; }
+int i30_video_push(I30Video *video, const I30VideoTarget *target, uint8_t *bytes, unsigned size)
+{
+    (void)video; (void)target; (void)bytes; (void)size;
+    return -1;
+}
+
+static int immediate_receive(void *context, unsigned *channel, unsigned *flags, uint8_t **message,
+                             I30ReadPoll poll, void *poll_context)
+{
+    static uint8_t notification[] = {0, 17, 8, 1};
+    static uint8_t goodbye[] = {0, 15};
+    static unsigned count;
+    (void)context; (void)poll; /* The USB transfer already completed. */
+    *channel = *flags = 0;
+    if (!count++) {
+        Projection *video = poll_context;
+        video->mic_active = 1;
+        video->mic_input = &capture;
+        video->mic_state = CONFIGURED;
+        *message = notification;
+        return sizeof(notification);
+    }
+    *message = goodbye;
+    return sizeof(goodbye);
+}
+
 static int record(void *context, unsigned channel, unsigned flags, const uint8_t *data, unsigned size)
 {
     (void)context;
     if (flags)
         return 0;
+    if (!channel && size == 2 && data[1] == 16)
+        return 1;
     if (channel == I30_PROJECTION_AUDIO_CHANNEL && size == 6 && data[1] == 4)
         ++acks;
+    else if (channel == I30_PROJECTION_MIC_CHANNEL && size == 10 + I30_CAPTURE_BYTES && data[10] == 67)
+        ++mic_frames;
     else if (!channel && size == 6 && data[1] == 19 && data[3] == 3 && data[5] == 1)
         ++losses;
     else if (!channel && size == 6 && data[1] == 19 && data[3] == 6 && data[5] == 0)
@@ -68,6 +151,9 @@ int exercise(void)
     static const I30SecureChannel channel = {.send = record};
     const uint8_t focus[] = {0, 18, 8, 1};
     const uint8_t pcm[14] = {0};
+#ifdef I30_FIELD_DIAGNOSTICS
+    session.diag = &counters;
+#endif
     session.wire = &channel;
     session.window = (CE_HANDLE)1;
     session.state = CONFIGURED;
@@ -162,5 +248,43 @@ int exercise(void)
     if (session.state != CONFIGURED || session.requested_focus ||
         !update_focus(&channel, &session, 1) || video_gains != grants_before + 1)
         return 21;
+    /* STOP released the wave handle while retaining the previous focus.
+     * Repeating GAIN cannot acknowledge a device that is now busy. */
+    if (!audio_focus(&session, focus, sizeof(focus)) ||
+        !audio_message(&session, 0, STOP, stop, sizeof(stop)) ||
+        session.audio_output || !session.audio_focused)
+        return 22;
+    deny_acquire = 1;
+    if (!audio_focus(&session, focus, sizeof(focus)) || session.audio_focused ||
+        session.audio_output || stock_focus_replies != 2)
+        return 23;
+
+    /* One unacknowledged frame at most, including continuously readable USB. */
+    session.mic_active = 1;
+    session.mic_input = &capture;
+    session.mic_state = CONFIGURED;
+    session.mic_session = 3;
+    if (!poll_projection(&session) || !poll_projection(&session) ||
+        mic_frames != 1 || mic_reads != 1 || !session.mic_pending)
+        return 24;
+    const uint8_t ack[] = {0x80, 4, 8, 3, 16, 1};
+    if (!microphone_message(&session, 0, 0x8004, ack, sizeof(ack)) ||
+        !poll_projection(&session) || mic_frames != 2 || mic_reads != 2)
+        return 25;
+    session.window = (CE_HANDLE)2;
+    if (!poll_projection(&session) || mic_reads != 2 || mic_closes != 1 ||
+        session.mic_input || session.mic_active || session.mic_pending)
+        return 26;
+#ifdef I30_FIELD_ACCEL_DETAIL
+    if (counters.pcm_received != 4 * I30_PLAYBACK_BYTES + 20 ||
+        counters.pcm_queued != 3 * I30_PLAYBACK_BYTES ||
+        counters.pcm_unfocused != I30_PLAYBACK_BYTES + 12 || counters.pcm_busy ||
+        counters.mic_sent != 2 * I30_CAPTURE_BYTES || counters.mic_acks != 1)
+        return 28;
+#endif
+    const I30SecureChannel stream = {.send = record, .receive = immediate_receive};
+    if (!i30_projection_video(&stream, (CE_HANDLE)1, 0, 0, 1, 0, 0, NULL) ||
+        mic_frames != 3 || mic_reads != 3 || mic_closes != 2)
+        return 27;
     return 0;
 }

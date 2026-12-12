@@ -2374,6 +2374,37 @@ def test_stock_touch_route(path):
     return results
 
 
+def verify_usb_client(dll):
+    """Run the USB client checks independently of the settings dialog ABI."""
+    usb_cases = ('switch', 'version', 'not-armed', 'storage', 'unsupported', 'wrong-interface',
+                 'second-pipe-fails', 'timeout', 'read-timeout', 'version-disconnect', 'pid-2d04', 'pid-2d05',
+                 'audio-only', 'adb-first', 'extra-endpoints', 'missing-bulk', 'malformed-interface',
+                 'malformed-endpoint', 'reserved-endpoint', 'unrelated-vendor', 'version-options', 'version-short',
+                 'version-overlength', 'version-status', 'version-unsupported', 'version-old-minor')
+    client = {case: UsbClient(dll, case).attach() for case in usb_cases}
+    assert client['switch']['accepted'] and client['switch']['controls'] == [51, 52, 52, 52, 52, 53]
+    assert client['version']['accepted'] and client['version']['signals'] == ['Switch', 'Ready']
+    assert client['version']['inputs'] == ['00030006000100010006']
+    for case in ('pid-2d04', 'pid-2d05', 'adb-first', 'extra-endpoints', 'version-options'):
+        assert client[case]['accepted'] and client[case]['signals'] == ['Switch', 'Ready'], case
+        assert client[case]['opened'] == [0x81, 0x01], case
+    for case in ('timeout', 'read-timeout', 'version-disconnect', 'version-short', 'version-overlength',
+                 'version-status', 'version-unsupported', 'version-old-minor'):
+        assert client[case]['accepted'] and client[case]['signals'] == ['Switch', 'Failure'], case
+    assert all(not client[case]['accepted'] for case in ('not-armed', 'storage', 'unsupported',
+                                                        'wrong-interface', 'second-pipe-fails',
+                                                        'audio-only', 'missing-bulk',
+                                                        'malformed-interface', 'malformed-endpoint', 'reserved-endpoint',
+                                                        'unrelated-vendor'))
+    assert not client['reserved-endpoint']['opened']
+    assert client['read-timeout']['closed_transfers'] == 2
+    assert any('read deadline reached' in message for message in client['read-timeout']['debug'])
+    assert any('write deadline reached' in message for message in client['timeout']['debug'])
+    assert client['adb-first']['controls'] == []
+    assert client['timeout']['wait_ms'] == 3000 and client['timeout']['closed_transfers'] == 1
+    return client
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('artifacts', type=Path)
@@ -2412,32 +2443,7 @@ def main():
         parser.error('Video options require --continuous-seconds')
     client = {}
     if not args.local_mtls_test and not args.custom_peer_validation:
-        usb_cases = ('switch', 'version', 'not-armed', 'storage', 'unsupported', 'wrong-interface',
-                     'second-pipe-fails', 'timeout', 'read-timeout', 'version-disconnect', 'pid-2d04', 'pid-2d05',
-                     'audio-only', 'adb-first', 'extra-endpoints', 'missing-bulk', 'malformed-interface',
-                     'malformed-endpoint', 'reserved-endpoint', 'unrelated-vendor', 'version-options', 'version-short',
-                     'version-overlength', 'version-status', 'version-unsupported', 'version-old-minor')
-        client = {case: UsbClient(args.artifacts / 'i30usb.dll', case).attach() for case in usb_cases}
-        assert client['switch']['accepted'] and client['switch']['controls'] == [51, 52, 52, 52, 52, 53]
-        assert client['version']['accepted'] and client['version']['signals'] == ['Switch', 'Ready']
-        assert client['version']['inputs'] == ['00030006000100010006']
-        for case in ('pid-2d04', 'pid-2d05', 'adb-first', 'extra-endpoints', 'version-options'):
-            assert client[case]['accepted'] and client[case]['signals'] == ['Switch', 'Ready'], case
-            assert client[case]['opened'] == [0x81, 0x01], case
-        for case in ('timeout', 'read-timeout', 'version-disconnect', 'version-short', 'version-overlength',
-                     'version-status', 'version-unsupported', 'version-old-minor'):
-            assert client[case]['accepted'] and client[case]['signals'] == ['Switch', 'Failure'], case
-        assert all(not client[case]['accepted'] for case in ('not-armed', 'storage', 'unsupported',
-                                                            'wrong-interface', 'second-pipe-fails',
-                                                            'audio-only', 'missing-bulk',
-                                                            'malformed-interface', 'malformed-endpoint', 'reserved-endpoint',
-                                                            'unrelated-vendor'))
-        assert not client['reserved-endpoint']['opened']
-        assert client['read-timeout']['closed_transfers'] == 2
-        assert any('read deadline reached' in message for message in client['read-timeout']['debug'])
-        assert any('write deadline reached' in message for message in client['timeout']['debug'])
-        assert client['adb-first']['controls'] == []
-        assert client['timeout']['wait_ms'] == 3000 and client['timeout']['closed_transfers'] == 1
+        client = verify_usb_client(args.artifacts / 'i30usb.dll')
     settings = {case: Settings(args.artifacts / 'i30aa.exe', case).start()
                 for case in ('version-ok', 'version-failed', 'timeout', 'no-accessory-reenumeration', 'usb-auto', 'wake',
                              'cancel', 'missing-driver', 'already-running', 'create-failure', 'write-failure',

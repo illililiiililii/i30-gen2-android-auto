@@ -57,7 +57,7 @@ class Kernel:
         return cpu.mem_read(self.output, length), self.instructions
 
 
-def compare(scalar, neon):
+def compare(scalar, neon, *, bgra_only=False):
     rng = random.Random(0xa8)
     frames = []
     for w, h in ((8, 2), (24, 6), (320, 240), (800, 480)):
@@ -68,6 +68,8 @@ def compare(scalar, neon):
         assert actual == golden and actual[3::4] == bytes([255]) * (w * h)
         frames.append(dict(width=w, height=h, sha256=sha256(actual).hexdigest(),
                            scalar_instructions=before, neon_instructions=after))
+    if bgra_only:
+        return dict(scalar_dll=scalar.digest, neon_dll=neon.digest, bgra_frames=frames, chroma_cases=0)
     cases = 0
     for rows, stride in ((2, 11), (4, 24), (8, 400)):
         plane = stride * (rows + 1)
@@ -93,5 +95,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('scalar', type=Path)
     parser.add_argument('neon', type=Path)
+    parser.add_argument('--bgra-only', action='store_true', help='Skip experimental H.264 chroma kernels')
     args = parser.parse_args()
-    print(json.dumps(compare(Kernel(args.scalar), Kernel(args.neon)), indent=2))
+    print(json.dumps(compare(Kernel(args.scalar), Kernel(args.neon), bgra_only=args.bgra_only), indent=2))
