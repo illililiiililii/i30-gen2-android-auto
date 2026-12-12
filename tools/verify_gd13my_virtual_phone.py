@@ -152,6 +152,18 @@ def packed_rgb(frame):
     return b''.join(raw[row * pitch:row * pitch + frame.width * 3] for row in range(frame.height))
 
 
+def clear_virtual_phone_inputs(files, navi):
+    # Only operate on the disposable FAT copy. CE prefers DER to PEM, so
+    # leaving any DER file can silently select the previous test identity.
+    # Remove old chains first to avoid stale FREE_CLUSTER entries on overwrite.
+    names = ['i30-aare.opt', 'i30-aare-peer-sha256.txt']
+    for stem in ('ca', 'client', 'client-key'):
+        names.extend(f'i30-aare-{stem}.{ext}' for ext in ('der', 'pem'))
+    for name in names:
+        if files.exists(navi + name):
+            files.remove(navi + name)
+
+
 class VirtualPhone:
     """An AOA accessory with a mutual TLS server and one H.264 source."""
 
@@ -1625,13 +1637,7 @@ def verify(args):
                 if name != 'i30ddraw.dll' or files.exists(navi + name):
                     files.remove(navi + name)
                 files.writebytes(navi + name, data)
-            # Replacing an existing compacted FAT chain in place can hit stale
-            # FREE_CLUSTER entries. Remove each old file before writing its replacement.
-            aare_names = ('i30-aare.opt', 'i30-aare-ca.pem', 'i30-aare-client.pem',
-                          'i30-aare-client-key.pem', 'i30-aare-peer-sha256.txt')
-            for name in aare_names:
-                if files.exists(navi + name):
-                    files.remove(navi + name)
+            clear_virtual_phone_inputs(files, navi)
             if not args.stock_ui:
                 files.writebytes(navi + 'i30-aare.opt', b'1\n')
             if args.startup_fault == 'missing-usb':

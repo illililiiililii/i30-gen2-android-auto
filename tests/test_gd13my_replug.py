@@ -17,13 +17,36 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from verify_gd13my_virtual_phone import (
     AV_PATH, DISK_START_LBA, DISPLAY_RELEASED, GUEST_TICKS_PER_SECOND,
     LISTENER_STOPPED, MANUAL_DESTROYED, NAVIGATION_MENU_ACK, NAVIGATION_MENU_PACKET,
-    NativeIntegrationRun, NativeMenuVideoRun, bench_settings, load_ce_candidate,
+    NativeIntegrationRun, NativeMenuVideoRun, bench_settings, clear_virtual_phone_inputs, load_ce_candidate,
     read_field_log, sample_uyvy_overlay, verify_display_publishers,
 )
 
 
 def touch(action, x, y, stamp):
     return dict(action=action, x=x, y=y, timestamp_us=stamp)
+
+
+class PhoneStagingTests(unittest.TestCase):
+    def test_clear_prior_der_and_pem_only_in_staging_directory(self):
+        with TemporaryDirectory() as tmp:
+            volume = Path(tmp) / 'stage.img'
+            volume.touch()
+            formatter = PyFat()
+            formatter.mkfs(str(volume), PyFat.FAT_TYPE_FAT12, size=1440 * 1024)
+            formatter.close()
+            with PyFatFS(str(volume), preserve_case=True) as fs:
+                fs.makedir('/NAVI')
+                for suffix in ('ca.der', 'ca.pem', 'client.der', 'client.pem',
+                               'client-key.der', 'client-key.pem', 'peer-sha256.txt'):
+                    fs.writebytes('/NAVI/i30-aare-' + suffix, b'old')
+                fs.writebytes('/NAVI/i30-aare.opt', b'1')
+                fs.writebytes('/NAVI/i30usb.dll', b'unchanged')
+                fs.writebytes('/i30-aare-ca.der', b'outside')
+                clear_virtual_phone_inputs(fs, '/NAVI/')
+                clear_virtual_phone_inputs(fs, '/NAVI/')
+                self.assertEqual(fs.listdir('/NAVI'), ['i30usb.dll'])
+                self.assertEqual(fs.readbytes('/NAVI/i30usb.dll'), b'unchanged')
+                self.assertEqual(fs.readbytes('/i30-aare-ca.der'), b'outside')
 
 
 class ReplugTests(unittest.TestCase):
