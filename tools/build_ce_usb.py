@@ -246,7 +246,9 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
           night_sensor=False, audio_playback=False, audio_capture=False, neon_bgra=False,
           h264_neon_chroma=False, directdraw_output=False, video_decoder='h264bsd', neon_uyvy=False,
           neon_bgra_opt_in=False, runtime_acceleration=False, field_accel_detail=False,
-          settings_only=False, rom_evidence=None):
+          settings_only=False, rom_evidence=None, video_fast_poll=False):
+    if video_fast_poll and not field_accel_detail:
+        raise ValueError('Experimental video polling requires field acceleration diagnostics')
     if field_accel_detail and not runtime_acceleration:
         raise ValueError('Field acceleration counters require the selectable native video build')
     if runtime_acceleration and (neon_bgra or h264_neon_chroma):
@@ -307,7 +309,7 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
         for target, unit, api, is_dll in targets:
             tls = target == DRIVER and tls_library is not None
             if runtime_acceleration and target == 'i30aa.exe':
-                api = (*api, 'WriteFile')
+                api = (*api, 'WriteFile', 'FlushFileBuffers')
             if tls:
                 api = (*api, *TLS_API)
             video = tls and h264_source is not None
@@ -377,6 +379,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                         units.extend(('-DI30_FIELD_DIAGNOSTICS', source / 'ce_aa_field_diag.c'))
                     if field_accel_detail:
                         units.append('-DI30_FIELD_ACCEL_DETAIL')
+                        if video_fast_poll:
+                            units.append('-DI30_VIDEO_FAST_POLL')
                     if directdraw_output:
                         units.extend(('-DI30_CE_DDRAW_OUTPUT', '-DI30_VIDEO_UYVY_STAGING'))
                     if dsp_video:
@@ -456,6 +460,8 @@ def build(compiler, output, bearssl_source=None, h264_source=None, virtual_lcd_b
                 report[target]['audio_capture'] = bool(audio_capture)
                 if field_accel_detail:
                     report[target]['field_accel_detail'] = True
+                    if video_fast_poll:
+                        report[target]['video_fast_poll'] = True
                 report[target]['h264_fast_copy'] = h264_fast_copy
                 report[target]['ui_config_experiment'] = bool(ui_config_experiment)
                 report[target]['ui_config_discovery'] = bool(ui_config_discovery)
@@ -567,6 +573,8 @@ def main():
                         help='Advertise a WaveIn microphone that opens on a projected voice request')
     parser.add_argument('--runtime-acceleration', action='store_true',
                         help='Build the stock settings selector and all optional video paths with software as the safe default')
+    parser.add_argument('--video-fast-poll', action='store_true',
+                        help='Diagnostic only: retry pending projection USB IN after 1 ms once')
     parser.add_argument('--field-accel-detail', action='store_true',
                         help='Build a separate diagnostic image with bounded acceleration counters')
     parser.add_argument('output', type=Path)
@@ -602,6 +610,8 @@ def main():
     if args.runtime_acceleration and ((not args.h264_source and not args.settings_only) or args.virtual_lcd_bench or
                                       args.neon_bgra or args.h264_neon_chroma):
         parser.error('--runtime-acceleration requires native h264bsd and runtime-gated NEON')
+    if args.video_fast_poll and not args.field_accel_detail:
+        parser.error('--video-fast-poll requires --field-accel-detail')
     if args.field_accel_detail and not args.runtime_acceleration:
         parser.error('--field-accel-detail requires --runtime-acceleration')
     try:
@@ -628,6 +638,8 @@ def main():
         output = output.with_name(suffix)
     if args.field_accel_detail:
         output = output.with_name(f'{output.name}-field-diagnostic')
+    if args.video_fast_poll:
+        output = output.with_name(f'{output.name}-fast-poll')
     report = build(args.compiler.resolve(strict=True), output,
                    args.bearssl_source.resolve(strict=True) if args.bearssl_source else None,
                    args.h264_source.resolve(strict=True) if args.h264_source else None, args.virtual_lcd_bench,
@@ -648,7 +660,7 @@ def main():
                    video_decoder=args.video_decoder, neon_uyvy=args.neon_uyvy,
                    neon_bgra_opt_in=args.neon_bgra_opt_in, runtime_acceleration=args.runtime_acceleration,
                    settings_only=args.settings_only, rom_evidence=args.rom_exports,
-                   field_accel_detail=args.field_accel_detail)
+                   field_accel_detail=args.field_accel_detail, video_fast_poll=args.video_fast_poll)
     print(json.dumps(report, indent=2))
 
 

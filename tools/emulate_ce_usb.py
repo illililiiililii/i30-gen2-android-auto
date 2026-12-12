@@ -1611,6 +1611,7 @@ class Settings(Machine):
         self.acceleration_options = False
         self.acceleration_file = b''
         self.short_write = False
+        self.flush_fault = None
         self.projection_owner = None
         self.checks = {}
         self.files = set()
@@ -1771,6 +1772,12 @@ class Settings(Machine):
         self.acceleration_file = bytes(self.cpu.mem_read(source, length))
         self.put(written, length)
         return 1
+
+    def FlushFileBuffers(self, handle, *_):
+        assert handle == 202
+        if self.flush_fault == 'corrupt':
+            self.acceleration_file = b'!'
+        return int(self.flush_fault != 'fail')
 
     def SetSystemTime(self, value, *_):
         assert self.case == 'clock-boot'
@@ -2014,6 +2021,14 @@ class Settings(Machine):
             assert self.ended is None and self.word(view + 16) == 1
             assert self.files == {legacy, accel} and self.acceleration_file == b''
             self.short_write = False
+            for self.flush_fault in ('fail', 'corrupt'):
+                self.acceleration_file = b'N'
+                reopen(0, 0, 0, 'N')
+                for control in (1003, 1004, 1007, 1):
+                    assert self.run(self.dialog, (20, 0x111, control, 0)) == 1
+                assert self.ended is None and self.word(view + 16) == 1
+                assert self.files == {legacy, accel}
+            self.flush_fault = None
             reopen(0, 0, 0)
         # The current dialog removed the legacy test button. The manual
         # launch path is exercised by the separate timeout case in main().
@@ -2021,7 +2036,8 @@ class Settings(Machine):
         return {'owner_drawn': True, 'controls': len(expected) - 1, 'cancel_preserved': True,
                 'independent_auto_flags': True, 'audio_routes': 2,
                 'acceleration_modes': 4 if self.acceleration_options else 0,
-                'zero_write_blocked_auto_start': True if self.acceleration_options else None}
+                'zero_write_blocked_auto_start': True if self.acceleration_options else None,
+                'flush_and_readback_failures_blocked_auto_start': True if self.acceleration_options else None}
 
     def exercise_preferences(self):
         self.start()

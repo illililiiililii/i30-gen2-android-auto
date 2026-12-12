@@ -139,6 +139,7 @@ static int save_settings(const SettingsView *view)
         return 0;
 #ifdef I30_RUNTIME_ACCELERATION
     int WriteFile(CE_HANDLE, const void *, uint32_t, uint32_t *, void *);
+    int FlushFileBuffers(CE_HANDLE);
     if (view->acceleration != i30_acceleration_preference()) {
         const uint8_t value = (uint8_t)view->acceleration;
         uint32_t count;
@@ -146,6 +147,17 @@ static int save_settings(const SettingsView *view)
         if (file == (CE_HANDLE)-1)
             return 0;
         int complete = WriteFile(file, &value, sizeof(value), &count, 0) && count == sizeof(value);
+        if (complete)
+            complete = FlushFileBuffers(file);
+        if (!CloseHandle(file) || !complete)
+            return 0;
+        /* A failed read must not be mistaken for the software default. */
+        file = CreateFileW(I30_ACCELERATION_PATH, 0x80000000U, 1, 0, 3, 0x80, 0);
+        if (file == (CE_HANDLE)-1)
+            return 0;
+        uint8_t stored[2];
+        complete = ReadFile(file, stored, sizeof(stored), &count, 0) &&
+                   count == sizeof(value) && stored[0] == value;
         if (!CloseHandle(file) || !complete)
             return 0;
     }
