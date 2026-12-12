@@ -1,4 +1,4 @@
-"""Read-only evidence check for the held RC1 no-format control, not a deployment gate."""
+"""Read-only evidence check for the held RC no-format control, not a deployment gate."""
 
 import argparse
 from hashlib import file_digest, sha256
@@ -220,8 +220,69 @@ def verify(control, run):
             row.update(layout(metadata))
             seeds += sum(counts)
         results[stage] = row
-    if evidence.hexdigest() != EVIDENCE:
-        raise ValueError('Held RC1 reports, serial logs or raw sector journals changed')
+    packages = {EVIDENCE: 'RC1',
+                'fe54eb22f6ec39dbb5753e38272160953abfd1d29e0df4ca786f2eee1e7c8e22': 'RC2'}
+    if evidence.hexdigest() not in packages:
+        raise ValueError('Held reports, serial logs or raw sector journals changed')
+    results['candidate'] = packages[evidence.hexdigest()]
+    return results
+
+
+def verify_retries(control, run, media, stock):
+    """Check the two distinct restart histories against the canonical APP bytes."""
+    from audit_gd13my_oem_app import audit
+    from build_gd13my_app_archive import ARCHIVE_NAMES, stock_members
+    stock_members(*[(stock / name).read_bytes() for name in ARCHIVE_NAMES])
+    with control.open('rb') as src:
+        if file_digest(src, 'sha256').hexdigest() != CONTROL:
+            raise ValueError('Wrong PC control')
+        src.seek(0)
+        parts = disk_partition_ranges(src.read(512))
+    results = {}
+    for retry, cold, intermediate in (
+            ('retry-original', 'cold-retry', ()),
+            ('retry-after-cut', 'cold-retry2', ('fault-boot', 'cut-restore'))):
+        seeds, journals = 0, []
+        for stage in ('fresh-prepare', 'late-read', *intermediate, retry, cold):
+            folder = run / stage
+            report = json.loads((folder / 'report.json').read_bytes())
+            counts = check_ranges(report['overlay_lba_ranges'], parts, stage)
+            measured = [dict(p, overlay_sectors=counts[p['index']]) for p in parts]
+            writes = report['media']['write_outcomes']
+            trace = report.get('native_installer') or {}
+            if (report['rom_sha256'] != ROM_SHA or report['update_seed_sectors'] != seeds or
+                    report['disk_write_errors'] or measured != report['internal_partitions'] or
+                    not writes.get('completed') or writes != dict.fromkeys(('started', 'completed'), writes['completed'])):
+                raise ValueError(f'Unexpected state or write scope at {stage}')
+            if stage == cold:
+                if (report['stop'] != 'guest_stopped' or report['usb_storage'] is not None or
+                        not report['stock_menu'].get('menu_rendered')):
+                    raise ValueError(f'No verified USB-less boot at {stage}')
+                break
+            if stage == 'fresh-prepare':
+                if not installer_stage_passed('prepared', report):
+                    raise ValueError('Missing preparation')
+            elif stage == 'fault-boot':
+                if (report['usb_storage'] is not None or report['stock_menu'].get('menu_rendered') or
+                        b'CStateSystemFault::onTimer' not in (folder / 'oem.serial.log').read_bytes()):
+                    raise ValueError('Missing failed intermediate boot')
+            elif stage == 'late-read':
+                serial = (folder / 'oem.serial.log').read_bytes()
+                if (b'ScsiReadWrite ERROR:1785' not in serial or b'APP.spd.000(read:' not in serial or
+                        'app_member_dispatch' not in trace or 'apply_completion_status' in trace):
+                    raise ValueError('Late read failure not established')
+            else:
+                checkpoint = 'applied' if stage == retry else 'app-started'
+                if (not installer_stage_passed(checkpoint, report) or counts[2] or
+                        'app_normal_format_test' not in trace or
+                        {'app_force_format_call', 'app_normal_format_enabled', 'app_format_helper'} & trace.keys()):
+                    raise ValueError(f'Unexpected format or installer stage at {stage}')
+            seeds += sum(counts)
+            journals.append(folder / 'writes.bin')
+        summary = audit(media, control, stock, journals)
+        if summary['app_members'] != 119 or summary['fat_views_verified'] != 2 or not summary['fats_equal']:
+            raise ValueError('Incomplete stock APP')
+        results[retry] = summary
     return results
 
 
@@ -231,8 +292,10 @@ if __name__ == '__main__':
     parser.add_argument('installer', type=Path)
     parser.add_argument('control', type=Path)
     parser.add_argument('run', type=Path)
+    parser.add_argument('--retries', type=Path, nargs=2, metavar=('MEDIA', 'STOCK_APP'))
     args = parser.parse_args()
     print(json.dumps({'storage_geometry': compare_layouts(args.kernel.read_bytes()),
                       'arm_format_matrix': decision_matrix(args.installer.read_bytes()),
                       'pc_control': verify(args.control, args.run),
+                      'retry_checks': verify_retries(args.control, args.run, *args.retries) if args.retries else None,
                       'hardware': 'unverified'}, indent=2))

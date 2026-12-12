@@ -362,6 +362,7 @@ class StreamingPhone(VirtualPhone):
         super().__init__(context, None, close_after_frame=False)
         self.frames, self.fps = frames, fps
         self.clock = lambda: 0
+        self.after_reverse = False
         self.encoder = av.CodecContext.create('libx264', 'w')
         self.encoder.width, self.encoder.height = LCD_SIZE
         self.encoder.pix_fmt = 'yuv420p'
@@ -413,7 +414,9 @@ class StreamingPhone(VirtualPhone):
         if (self.encoder is not None and not self.video_paused and self.focus == 1 and self.in_flight is None and
                 self.sent < self.frames and ticks >= self.next_tick):
             frame = av.VideoFrame(*LCD_SIZE, 'yuv420p')
-            values = (145, 54, 34) if self.feedback else (81, 90, 240)
+            # Only post-reverse frames are blue. A retained green surface or
+            # a focus response without a new picture must not pass this test.
+            values = (41, 240, 110) if self.after_reverse else (145, 54, 34) if self.feedback else (81, 90, 240)
             for plane, color in zip(frame.planes, values):
                 plane.update(bytes((color,)) * plane.buffer_size)
             # A moving 64x32 marker changes P-frames without obscuring the LCD sample points.
@@ -1454,6 +1457,9 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             self.closing.set()
         elif self.stage == 'camera-return' and phone.focus == 1:
             self.camera_resumed_tick = ticks
+            phone.after_reverse = True
+            self.camera_return_acks = phone.sent
+            phone.frames = max(phone.frames, phone.sent + 2)
             self.log_milestone('camera-returned', touch_suppressed=self.camera_touch_suppressed)
             self.stage = 'drain'
         elif self.stage == 'camera-return' and ticks - self.camera_focus_tick >= 12 * GUEST_TICKS_PER_SECOND:
@@ -1461,10 +1467,17 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             self.closing.set()
         if (camera_cycle and self.stage == 'drain' and self.camera_resumed_tick is not None and
                 self.camera_projection_tick is None and phone.acks > self.camera_return_acks and
-                pixels and (all(r < 35 and g > 210 and b < 35 for r, g, b in pixels) or
-                            all(r > 210 and g < 35 and b < 35 for r, g, b in pixels))):
+                pixels and all(r < 35 and g < 35 and b > 210 for r, g, b in pixels)):
             self.camera_projection_tick = ticks
             self.log_milestone('camera-projection-visible', acks=phone.acks)
+        if (camera_cycle and self.stage == 'drain' and self.camera_resumed_tick is not None and
+                self.camera_projection_tick is None and not self.reverse_held_on_detach):
+            if ticks - self.camera_resumed_tick >= 12 * GUEST_TICKS_PER_SECOND:
+                self.camera_error = 'Focus recovered but the LCD did not show a new projection frame'
+                self.closing.set()
+            elif phone.sent < self.camera_return_acks + 12:
+                phone.frames = max(phone.frames, phone.sent + 1)
+            return
         if self.soak_seconds and self.stage == 'drain' and not self.reverse_held_on_detach:
             deadline = self.soak_started + self.soak_seconds * (len(self.completed) + 1) / self.cycles
             if monotonic() < deadline:
@@ -1480,7 +1493,7 @@ class NativeIntegrationRun(NativeMenuVideoRun):
                 'feedback_frame': phone.feedback_frame, 'before_rgb': self.red, 'after_rgb': self.green,
                 'touches': phone.touches, 'frame_timing': phone.timing, 'focus': phone.focus_history,
                 'touch_cases_passed': self.touches_valid(phone.touches, not self.completed),
-                'camera_resumed': self.camera_resumed_tick is not None and self.camera_touch_suppressed,
+                'camera_resumed': self.camera_projection_tick is not None and self.camera_touch_suppressed,
                 'detached_in_reverse': self.reverse_held_on_detach and self.camera_touch_suppressed,
                 **({
                     'camera_preempt_ms': guest_elapsed_ms(self.camera_sent_tick, self.camera_focus_tick),
@@ -1977,7 +1990,7 @@ def verify(args):
                   all(c.get('manual_session_destroyed') for c in status['cycles']))) and
                 (not args.reopen or (status['manual_closed'] and status['manual_reopened'])) and
                 (not (args.reopen and args.capture_guest_pcm) or status['manual_reopen_av']) and
-                (not args.camera or (status['camera_resumed_tick'] is not None and status['camera_touch_suppressed'])))
+                (not args.camera or (status['camera_projection_tick'] is not None and status['camera_touch_suppressed'])))
     if image is not None:
         return bool(status['mutual_tls'] and status['media_acks'] and run.lcd_mean_error is not None and
                     run.lcd_mean_error <= LCD_RGB_ERROR_LIMIT)

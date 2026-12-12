@@ -103,8 +103,17 @@ def trial(args, rest):
             if self.step == 0:
                 self.original_tap(688, 106)
             elif self.step == 1:
-                if frame.getpixel((685, 131)) != (74, 134, 181):
-                    if self.retries >= 3 or frame.getpixel((685, 131)) != (231, 239, 247):
+                tab = frame.getpixel((685, 131))
+                if tab != (74, 134, 181):
+                    # The press can span several host seconds under CPU load.
+                    # Wait for release without sending a second touch or accepting
+                    # a pressed tab as selected.
+                    if tab == (189, 207, 231) and frame.getpixel((106, 131)) == (74, 134, 181):
+                        if self.retries >= 3:
+                            raise RuntimeError('Other tab remained pressed')
+                        self.retries += 1
+                        return
+                    if self.retries >= 3 or tab != (231, 239, 247):
                         raise RuntimeError('Other tab not visible')
                     self.retries += 1
                     self.original_tap(688, 106)
@@ -151,6 +160,8 @@ def trial(args, rest):
                 report = super().run_window(seconds)
                 log = phone.read_field_log(disk, self.card, state['staging'])
             (out/'field.log').write_bytes(log)
+            if self.step != 7:
+                raise RuntimeError(f'Settings UI did not finish (step {self.step}, stop {report.get("stop")})')
             with PyFatFS(str(state['staging']/'settings-partition.img'), read_only=True) as fs:
                 mode = fs.readbytes(MODE_PATH)
                 if mode != args.mode.encode() or not fs.isfile('/i30-aa-usb-audio.opt'):
@@ -160,7 +171,7 @@ def trial(args, rest):
                 if state['first'] <= sector < state['end']:
                     data.extend(struct.pack('<I512s', sector, block))
             verify_sessions(previous, log, args.mode)
-            if self.step != 7 or not self.manual_reopened:
+            if not self.manual_reopened:
                 raise RuntimeError('Settings and projection sequence incomplete')
             pending = args.journal.with_name(args.journal.name + '.next')
             with pending.open('xb') as dest:

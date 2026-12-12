@@ -29,6 +29,8 @@ PC_CAPACITY_PROFILES = {
     # PC FAT32 control only. See GD13MY_RC28_GATE.md for device limitations.
     ('f024233d66df39fbfcd1bb9c4b1d467c0c0f71ff11d8d8a3ab2e3e77f822496b',
      '49860de6a02d05e87a7cb19d820c8e7ca5f731171ff4595498ff299cb377367a'): 'renew-28-rc1-pc-fat32',
+    ('b4f7dce37a4a758a284a7ee2e51d473b2ad00685d9fc5b718f94b8d4e657df9b',
+     '05571d6df59fccd77b73132c6bfa6c94962688819211811bdf177780ac075563'): 'renew-28-rc2-pc-fat32',
 }
 
 
