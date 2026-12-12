@@ -1,7 +1,7 @@
 """Verify a locked, local GD13MY .061 recovery image before a PC bench boot."""
 
 from contextlib import contextmanager
-from hashlib import file_digest, md5, sha256
+from hashlib import md5, sha256
 import json
 import os
 from pathlib import Path
@@ -21,6 +21,55 @@ ROM_SHA256 = '272b17f49f8c3dd9854755b25a7e6f0173bffb9b53798126c1ecb3f025f7c91e'
 MANIFEST_SHA256 = 'a20699142efc22b8765c793bcd1ed49ee49bccbfa5ea7e5824705e0319fa7fcc'
 RESCUE_SHA256 = 'd23bfd6ff3976f6f53b0d834764beef3ea54919520899374866d5d3f0a79e60c'
 CRC_BLOCK = 32 * 1024 * 1024
+
+
+class CheckedImage:
+    """Bind each guest read to the bytes in the trusted whole-image digest."""
+    BLOCK = 65536
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.size = os.fstat(stream.fileno()).st_size
+        self.hashes = []
+        self.position = 0
+        stream.seek(0)
+        digest = sha256()
+        for start in range(0, self.size, self.BLOCK):
+            data = stream.read(min(self.BLOCK, self.size - start))
+            if len(data) != min(self.BLOCK, self.size - start):
+                raise OSError('Short recovery image read')
+            digest.update(data)
+            self.hashes.append(sha256(data).digest())
+        if digest.hexdigest() != RESCUE_SHA256:
+            raise ValueError('Unverified full recovery image SHA-256')
+
+    def fileno(self):
+        return self.stream.fileno()
+
+    def seek(self, offset):
+        if not 0 <= offset <= self.size:
+            raise ValueError('Recovery image offset out of range')
+        self.position = offset
+        return offset
+
+    def read(self, size):
+        if not 0 <= size <= self.size - self.position:
+            raise OSError('Recovery read outside verified image')
+        start = self.position
+        end = start + size
+        result = bytearray()
+        while start < end:
+            block, skip = divmod(start, self.BLOCK)
+            base = block * self.BLOCK
+            self.stream.seek(base)
+            data = self.stream.read(min(self.BLOCK, self.size - base))
+            if sha256(data).digest() != self.hashes[block]:
+                raise OSError('Recovery image changed or unreadable after verification')
+            piece = data[skip:skip + end - start]
+            result.extend(piece)
+            start += len(piece)
+        self.position = end
+        return bytes(result)
 
 
 @contextmanager
@@ -117,14 +166,11 @@ def verify_recovery_image(stream, manifest, rom):
         raise ValueError('Untrusted recovery manifest')
     expected = json.loads(data)['files']
     del expected['tfat16.exe']  # The separately launched service probe is absent from this fixture.
-    offset = usb_partition_offset(stream)
+    checked = CheckedImage(stream)
+    offset = usb_partition_offset(checked)
     with os.fdopen(os.dup(stream.fileno()), 'rb', buffering=0) as reader:
         with PyFatBytesIOFS(reader, offset=offset, preserve_case=True) as fs:
             result = verify_contents(fs, expected)
-    stream.seek(0)
-    # Pin the partition and FAT bytes too, so the guest sees the audited layout.
-    if file_digest(stream, 'sha256').hexdigest() != RESCUE_SHA256:
-        raise ValueError('Unverified full recovery image SHA-256')
-    stream.seek(0)
+    checked.seek(0)
     result['image_sha256'] = RESCUE_SHA256
-    return result
+    return result, checked

@@ -421,12 +421,24 @@ def read_recovery_series(paths, mbr, media_sectors):
     return combined, mbr
 
 
+def _check_partition_ranges(partitions, media_sectors=None):
+    """Reject ambiguous ownership before allowing any journal replay."""
+    previous = DISK_START_LBA
+    for first, last in sorted(entry['lba'] for entry in partitions):
+        if first <= previous or last < first:
+            raise ValueError('Partition range is invalid or overlaps another partition or MBR')
+        if media_sectors is not None and last >= DISK_START_LBA + media_sectors:
+            raise ValueError('Partition extends past the end of the image')
+        previous = last
+
+
 def iter_recovery_journal(path, mbr, media_sectors):
     if len(mbr) != 512 or mbr[510:] != b'\x55\xaa':
         raise ValueError('Invalid recovery source MBR')
     start, count = unpack_from('<II', mbr, 454)
     if not (0 < start <= start + count - 1 < media_sectors):
         raise ValueError('The recovery source requires a valid DiskA partition')
+    _check_partition_ranges(disk_partition_ranges(mbr), media_sectors)
     entries = iter_partition_journal(path, DISK_START_LBA, DISK_START_LBA + start + count - 1)
     first, recovered = next(entries, (None, b''))
     if first != DISK_START_LBA or recovered[:446] != mbr[:446] or recovered[462:] != mbr[462:]:
@@ -436,15 +448,11 @@ def iter_recovery_journal(path, mbr, media_sectors):
     # 256 MiB PC DiskA layout. Allow only the observed .061 TFAT16 relocation.
     relocated = (mbr[450], start, count, recovered[450], new_start, new_count) == (
         0x0c, 2048, 524288, 0x06, 1, 524287)
-    if relocated:
-        lower, upper = DISK_START_LBA + new_start, DISK_START_LBA + new_start + new_count - 1
-        if any(item['index'] != 0 and item['lba'][0] <= upper
-               for item in disk_partition_ranges(mbr)):
-            raise ValueError('Recovered DiskA overlaps another original partition')
-    elif start <= new_start <= new_start + new_count - 1 < start + count:
-        lower, upper = DISK_START_LBA + start, DISK_START_LBA + start + count - 1
-    else:
+    if not relocated and not (start <= new_start <= new_start + new_count - 1 < start + count):
         raise ValueError('Recovered DiskA is outside the original partition')
+    _check_partition_ranges(disk_partition_ranges(recovered), media_sectors)
+    lower = DISK_START_LBA + new_start
+    upper = lower + new_count - 1
     yield first, recovered
     for sector, data in entries:
         if not lower <= sector <= upper:
@@ -454,6 +462,7 @@ def iter_recovery_journal(path, mbr, media_sectors):
 
 def read_update_journal(path, partitions):
     """Read normal OEM update writes limited to APP and settings on the booted layout."""
+    _check_partition_ranges(partitions)
     allowed = [entry['lba'] for entry in partitions if entry['index'] in (0, 2)]
     if not allowed:
         raise ValueError('An update journal requires DiskA or DiskA3')
@@ -622,7 +631,9 @@ def main():
         else:
             usb_source = args.usb_disk.open('rb') if args.usb_disk else nullcontext()
         with (app_source as app, args.media.open('rb') as media, usb_source as removable, ExitStack() as mappings):
-            preflight = verify_recovery_image(removable, args.recovery_preflight, ROM_PATH) if args.recovery_preflight else None
+            preflight = None
+            if args.recovery_preflight:
+                preflight, removable = verify_recovery_image(removable, args.recovery_preflight, ROM_PATH)
             mbr = media.read(512)
             end = DISK_START_LBA + args.media.stat().st_size // 512
             recovery_seed = {}

@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from view_gd13my import DISK_START_LBA, NAVIGATION_MENU_ACK, WindowedRun
 
 if find_spec('pyfatfs') is not None:
+    from audit_gd13my_fat16_recovery import audit_allocation
     from gd13my_usb_32k import staged_usb_32k
     from stage_gd13my_media import inventory, verify_copy
     from verify_gd13my_oem_media import (AppSnapshots, OemMediaRun, installer_stage_passed, read_partition_journal,
@@ -175,22 +176,69 @@ class OemMediaRunTests(unittest.TestCase):
             pack_into('<I', changed_table, 470, 27)
             for invalid in (record(8, bytes(512)), record(0, moved), record(0, changed_table),
                             record(0, recovered) + record(7, bytes(512)),
+                            record(0, recovered) + record(27, bytes(512)),  # old tail, outside new DiskA
                             record(0, recovered) + record(28, bytes(512))):
                 path.write_bytes(invalid)
                 with self.assertRaises(ValueError):
                     read_recovery_journal(path, original, 48)
 
+    def test_raw_fat_allocation_and_guard_intersection(self):
+        root = 33 * 512
+        data = root + 32 * 512
+        volume = bytearray(data + 4094 * 512)
+        volume[21] = 0xf8
+        pack_into('<4H', volume, 512, 0xfff8, 0xffff, 3, 0xffff)
+        volume[root:root + 11] = b'FIRST   BIN'
+        pack_into('<HI', volume, root + 26, 2, 900)
+
+        def check():
+            return audit_allocation(volume, data, 512, 512, 16 * 512, 4032)
+
+        result = check()
+        self.assertEqual(result['owned_clusters'], 2)
+        self.assertEqual(result['guard_intersections'],
+                         [{'short_path': '/FIRST   BIN', 'cluster': 3, 'overlap_lbas': [4098, 4098]}])
+        for tail in (0, 2, 4096, 0xfff7):
+            pack_into('<H', volume, 518, tail)
+            with self.subTest(tail=tail), self.assertRaises(ValueError):
+                check()
+        pack_into('<H', volume, 518, 0xffff)
+        pack_into('<H', volume, 520, 0xffff)
+        with self.assertRaisesRegex(ValueError, 'Unowned'):
+            check()
+        pack_into('<H', volume, 520, 0)
+        volume[root + 32:root + 43] = b'SECOND  BIN'
+        pack_into('<HI', volume, root + 58, 3, 388)
+        with self.assertRaisesRegex(ValueError, 'shared'):
+            check()
+
+    def test_journals_refuse_ambiguous_or_out_of_image_ownership(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'overlap.bin'
+            for adjacent in (0, 27, 29):
+                mbr = bytearray(512)
+                mbr[510:] = bytes.fromhex('55aa')
+                pack_into('<II', mbr, 454, 8, 20)
+                pack_into('<II', mbr, 470, adjacent, 20)
+                path.write_bytes(pack('<I', DISK_START_LBA) + mbr)
+                with self.subTest(adjacent=adjacent), self.assertRaises(ValueError):
+                    read_recovery_journal(path, mbr, 48)
+            path.write_bytes(pack('<I', DISK_START_LBA + 27) + bytes(512))
+            with self.assertRaises(ValueError):
+                read_update_journal(path, [{'index': 0, 'lba': [DISK_START_LBA + 8, DISK_START_LBA + 27]},
+                                           {'index': 1, 'lba': [DISK_START_LBA + 27, DISK_START_LBA + 49]}])
+
     def test_followup_journal_excludes_mbr_and_maps(self):
-        partitions = [{'index': index, 'lba': bounds} for index, bounds in
+        partitions = [{'index': index, 'lba': [DISK_START_LBA + x for x in bounds]} for index, bounds in
                       enumerate(((101, 119), (120, 139), (140, 159)))]
         data = bytes(512)
         with TemporaryDirectory() as folder:
             path = Path(folder) / 'normal-update.bin'
-            path.write_bytes(pack('<I', 105) + data + pack('<I', 142) + data)
-            self.assertEqual(read_update_journal(path, partitions), {105: data, 142: data})
+            path.write_bytes(pack('<I', DISK_START_LBA + 105) + data + pack('<I', DISK_START_LBA + 142) + data)
+            self.assertEqual(read_update_journal(path, partitions), {DISK_START_LBA + 105: data, DISK_START_LBA + 142: data})
             for lba in (100, 120, 139, 160):
                 with self.subTest(lba=lba):
-                    path.write_bytes(pack('<I', lba) + data)
+                    path.write_bytes(pack('<I', DISK_START_LBA + lba) + data)
                     with self.assertRaises(ValueError):
                         read_update_journal(path, partitions)
 

@@ -14,6 +14,65 @@ from verify_gd13my_oem_media import (AppPartitionOverlay, DISK_START_LBA, disk_p
                                      iter_recovery_journal, read_recovery_series, read_update_journal)
 
 
+def audit_allocation(volume, data_offset, cluster_bytes, fat_offset, fat_bytes, partition_start):
+    """Walk raw short entries before following long names through PyFatFS."""
+    clusters = (len(volume) - data_offset) // cluster_bytes
+    if not (4085 <= clusters < 65525 and (clusters + 2) * 2 <= fat_bytes):
+        raise ValueError('Inconsistent FAT16 data capacity')
+    fat = unpack_from(f'<{clusters + 2}H', volume, fat_offset)
+    if fat[0] != (0xff00 | volume[21]) or fat[1] < 0xfff8:
+        raise ValueError('Unexpected reserved FAT16 entries')
+    owners = set()
+    guarded = []
+    root = data_offset - 512 * 32  # Fixed GD13MY root with 512 entries.
+    pending = [('', [root])]
+    while pending:
+        parent, offsets = pending.pop()
+        for offset in offsets:
+            length = cluster_bytes if parent else 512 * 32
+            for pos in range(offset, offset + length, 32):
+                if volume[pos] == 0:
+                    break
+                attributes = volume[pos + 11]
+                if volume[pos] == 0xe5 or attributes & 8:  # Deleted, volume label or LFN.
+                    continue
+                name = bytes(volume[pos:pos + 11])
+                if name in (b'.          ', b'..         '):
+                    continue
+                path = parent + '/' + name.decode('ascii', errors='replace').rstrip()
+                first, size = unpack_from('<HI', volume, pos + 26)
+                directory = bool(attributes & 16)
+                if not first and not directory and not size:
+                    continue
+                chain = []
+                current = first
+                while True:
+                    if not 2 <= current < len(fat) or current in owners:
+                        raise ValueError(f'Invalid, cyclic or shared FAT16 cluster {current} at {path}')
+                    owners.add(current)
+                    address = data_offset + (current - 2) * cluster_bytes
+                    chain.append(address)
+                    start = partition_start + address // 512
+                    end = start + cluster_bytes // 512 - 1
+                    if start <= 4113 and end >= 4098:
+                        guarded.append({'short_path': path, 'cluster': current,
+                                        'overlap_lbas': [max(4098, start), min(4113, end)]})
+                    current = fat[current]
+                    if current >= 0xfff8:
+                        break
+                if directory:
+                    pending.append((path, chain))
+                elif len(chain) != (size + cluster_bytes - 1) // cluster_bytes:
+                    raise ValueError(f'Unexpected FAT16 file allocation at {path}')
+            else:
+                continue
+            break  # End of directory, including any remaining clusters.
+    orphan = next((i for i in range(2, len(fat)) if fat[i] and i not in owners), None)
+    if orphan is not None:
+        raise ValueError(f'Unowned or unusable FAT16 cluster {orphan}')
+    return {'owned_clusters': len(owners), 'guard_intersections': guarded}
+
+
 def audit_geometry(source, journals):
     """Measure successive DiskA layouts using only sectors recorded by the bench."""
     media_sectors = source.stat().st_size // 512
@@ -88,7 +147,7 @@ def audit(source, journal_path, stock, updates=(), disk=None, *, prior_recoverie
     total = unpack_from('<H', volume, 19)[0] or unpack_from('<I', volume, 32)[0]
     first_root = start + reserved + fat_count * sectors_per_fat
     root_sectors = (entries * 32 + 511) // 512
-    if (recovered[450] != 6 or volume[54:62] != b'TFAT16  ' or volume[510:512] != b'\x55\xaa'
+    if (len(volume) != count * 512 or recovered[450] != 6 or volume[54:62] != b'TFAT16  ' or volume[510:512] != b'\x55\xaa'
             or (bytes_per_sector, cluster, fat_count, entries) != (512, 16, 2, 512)
             or total != count or not reserved or not sectors_per_fat or first_root + root_sectors > 4098):
         raise ValueError('Expected a stock TFAT16 boot record and fixed root before the protected sectors')
@@ -109,12 +168,16 @@ def audit(source, journal_path, stock, updates=(), disk=None, *, prior_recoverie
     next_fat = first_fat + fat_bytes
     mirror = volume[next_fat:next_fat + fat_bytes]
     equal = volume[first_fat:next_fat] == mirror
+    data_offset = (first_root + root_sectors - start) * 512
+    allocation = audit_allocation(volume, data_offset, cluster * 512, first_fat, fat_bytes, start)
     check_files()
     if not equal:
+        audit_allocation(volume, data_offset, cluster * 512, next_fat, fat_bytes, start)
         # Let PyFatFS use the second on-disk FAT as its primary on an in-memory copy.
         volume[first_fat:next_fat] = mirror
         check_files()
-    return {'partition_start': start, 'partition_sectors': count, 'bpb': 'TFAT16',
+        raise ValueError('Recovered FAT16 mirrors disagree despite readable APP files')
+    return {**allocation, 'partition_start': start, 'partition_sectors': count, 'bpb': 'TFAT16',
             'cluster_sectors': cluster, 'fixed_root_lbas': [first_root, first_root + root_sectors - 1],
             'fat_mirrors_equal': equal, 'fat_views_verified': 2, 'stock_members': len(expected),
             'loader_reachable': True, 'install_marker_absent': True, 'journal_sectors': len(records) + 1}
