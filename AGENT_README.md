@@ -1,5 +1,7 @@
 # GD13MY Android Auto 에이전트 인계
 
+2026-12-12 [독립 감사](docs/testing/GD13MY_ASTRA_AUDIT.md) · **실기·매체 기록 HOLD**. renew-27 보존. 기존 VendorCo 재독 불일치, 독립 진입 미확인, DiskA 축소 지속. CE 검사기와 AA 수정본은 시험 전용이다.
+
 ## renew-27 개인 본체 시험 후보
 
 WinCE 벤치의 `--recovery-preflight`는 손상된 매체와 다른 모델을 게스트 시작 전에 거부한다. 실기 자동 기동과 DiskA 길이 보존은 미해결이므로 `renew-27`과 HOLD를 유지한다. [사전 검사 및 파티션 재생성](docs/testing/GD13MY_RENEW27_RECOVERY_PREFLIGHT.md)

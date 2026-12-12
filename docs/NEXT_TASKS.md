@@ -1,5 +1,7 @@
 # 다음 작업
 
+2026-12-12 [독립 감사](testing/GD13MY_ASTRA_AUDIT.md) · **실기·매체 기록 HOLD**. renew-27 보존. 기존 VendorCo 재독 불일치, 독립 진입 미확인, DiskA 축소 지속. CE 검사기와 AA 수정본은 시험 전용이다.
+
 `renew-27` 실기 설치는 HOLD다. 해당 본체에서 승인된 독립 복구 입력과 복구 매체, 전원 차단 시 쓰기 내구성, 복원 뒤 콜드 부팅을 확인해야 한다. [장애 재시험과 남은 검증](testing/GD13MY_RENEW27_FAULT_RECHECK.md)
 
 renew-27의 일반 OEM 적용과 순정 복원은 WinCE에서 확인했다. 개인 벤치의 실제 오디오·마이크, 상대폰 신뢰 등록과 물리 USB 승인, 본체 RTC·전원·저장장치·독립 복구 조건을 확인한다. 실제 본체 쓰기는 HOLD다. [최초 벤치 설치 안내](testing/GD13MY_FIRST_BENCH_INSTALL.md)

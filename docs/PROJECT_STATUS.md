@@ -1,5 +1,7 @@
 # 현재 프로젝트 상태
 
+2026-12-12 [독립 감사](testing/GD13MY_ASTRA_AUDIT.md) · **실기·매체 기록 HOLD**. renew-27 보존. 기존 VendorCo 재독 불일치, 독립 진입 미확인, DiskA 축소 지속. CE 검사기와 AA 수정본은 시험 전용이다.
+
 ## renew-27 설치 장애 재시험
 
 APP 적용 중단과 USB 읽기 오류를 WinCE에서 재현했다. 설치 준비 중 DiskA3에 신규 캐시와 로그가 기록됐고 APP 적용 단계의 변경은 DiskA에 한정됐다. [장애 재시험](testing/GD13MY_RENEW27_FAULT_RECHECK.md)

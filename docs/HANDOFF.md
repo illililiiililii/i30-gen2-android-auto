@@ -1,5 +1,7 @@
 # 최신 인계 진입점
 
+2026-12-12 [독립 감사](testing/GD13MY_ASTRA_AUDIT.md) · **실기·매체 기록 HOLD**. renew-27 보존. 기존 VendorCo 재독 불일치, 독립 진입 미확인, DiskA 축소 지속. CE 검사기와 AA 수정본은 시험 전용이다.
+
 `renew-27`의 강제 복구 벤치는 `--recovery-preflight`로 고정된 구조의 USB 이미지를 검증할 수 있다. 사용 조건, 시험 기록, 미해결 실기 시작 경로는 [복구 사전 검사](testing/GD13MY_RENEW27_RECOVERY_PREFLIGHT.md)에 있다.
 
 `renew-27` 유지. APP 부재 상태의 강제 복구 및 재시도 검증과 실기 진입 전 확인 사항은 [독립 복구 후속 기록](testing/GD13MY_RENEW27_RECOVERY_FOLLOWUP.md)에 있다.
