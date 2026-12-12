@@ -468,6 +468,10 @@ class GearheadStartupPhone(StreamingPhone):
         self.mic_status = None
         self.mic_closed = False
         self.mic_bytes = 0
+        self.mic_blocks = 0
+        self.mic_session = None
+        self.mic_timestamp = -1
+        self.mic_nonzero = False
         self.pcm_hz = pcm_hz
         self.pcm_payload = bytes(8 + MUSIC.block_bytes()) if pcm_hz is None else capture_tone(pcm_hz)
         self.pcm_burst = 24 if pcm_hz is not None else 1
@@ -625,12 +629,30 @@ class GearheadStartupPhone(StreamingPhone):
             result = schema.parse('aap_protobuf.service.media.source.message.MicrophoneResponse', data)
             if self.mic_status is None:
                 self.mic_status = result.status
-                self.send(0x8005, b'\x08\x00', channel=self.MIC)
+                if self.av_mode == 'mic-pcm' and result.status == 0:
+                    if not result.HasField('session_id'):
+                        raise ValueError('Missing microphone session id')
+                    self.mic_session = result.session_id
+                else:
+                    self.send(0x8005, b'\x08\x00', channel=self.MIC)
             else:
                 self.mic_closed = result.status == 0
         elif (channel, code) == (self.MIC, 0):
-            assert len(data) > 8 and not (len(data) - 8) % 2
+            if len(data) <= 8 or (len(data) - 8) % 2:
+                raise ValueError('Missing or truncated microphone PCM')
             self.mic_bytes += len(data) - 8
+            if self.av_mode == 'mic-pcm':
+                stamp = int.from_bytes(data[:8], 'big')
+                if self.mic_session is None or stamp <= self.mic_timestamp or self.mic_closed:
+                    raise ValueError('Unexpected microphone session or timestamp')
+                self.mic_timestamp = stamp
+                self.mic_blocks += 1
+                self.mic_nonzero |= any(data[8:])
+                ack = schema.message('aap_protobuf.service.media.source.message.Ack')(
+                    session_id=self.mic_session, ack=1)
+                self.send(0x8004, ack.SerializeToString(), channel=self.MIC)
+                if self.mic_blocks == 3:
+                    self.send(0x8005, b'\x08\x00', channel=self.MIC)
         else:
             super().handle(message)
 
@@ -640,7 +662,7 @@ class GearheadStartupPhone(StreamingPhone):
             if self.av_mode in ('playback', 'both'):
                 self.pcm_start_tick = self.clock()
                 self.start_playback(36)
-            if self.av_mode in ('microphone', 'both'):
+            if self.av_mode in ('microphone', 'both', 'mic-pcm'):
                 self.send(self.SETUP, b'\x08\x01', channel=self.MIC)
 
 
@@ -1484,12 +1506,20 @@ class NativeIntegrationRun(NativeMenuVideoRun):
             self.stage = 'quiesce'
 
 
+def microphone_passed(phone):
+    """Legacy open/close checks do not establish PCM delivery."""
+    if phone.av_mode not in ('microphone', 'both', 'mic-pcm'):
+        return True
+    return (phone.mic_status == 0 and phone.mic_closed and
+            (phone.av_mode != 'mic-pcm' or phone.mic_blocks >= 3))
+
+
 def gearhead_av_passed(phone):
     if not isinstance(phone, GearheadStartupPhone):
         return None
     playback = (phone.av_mode not in ('playback', 'both') or
                 (phone.playback_restart_ack and (phone.pcm_hz is None or phone.pcm_stopped)))
-    microphone = phone.av_mode not in ('microphone', 'both') or (phone.mic_status == 0 and phone.mic_closed)
+    microphone = microphone_passed(phone)
     return bool(phone.video_started and playback and microphone)
 
 
@@ -1857,6 +1887,7 @@ def verify(args):
                                           playback_ack=phone.playback_ack,
                                           playback_restart_ack=phone.playback_restart_ack, mic_status=phone.mic_status,
                                           mic_closed=phone.mic_closed, mic_bytes=phone.mic_bytes,
+                                          mic_blocks=phone.mic_blocks, mic_nonzero=phone.mic_nonzero,
                                           waveout_queued=b'event=first_pcm_playback_queued' in run.uart.output)
             if args.soak_seconds:
                 status['soak_requested_seconds'] = args.soak_seconds
@@ -1914,7 +1945,7 @@ def verify(args):
     if args.gearhead_startup:
         if not phone.video_started or (args.gearhead_av in ('playback', 'both') and not phone.playback_restart_ack):
             return False
-        if args.gearhead_av in ('microphone', 'both') and (phone.mic_status != 0 or not phone.mic_closed):
+        if not microphone_passed(phone):
             return False
         if args.audio_route in ('stock-bt', 'stock-bt-compat') and status['gearhead']['waveout_queued']:
             return False
@@ -2026,7 +2057,7 @@ def main():
                         help='Drive native touches during this many 800x480 H.264 frames')
     parser.add_argument('--gearhead-startup', choices=('request', 'await'),
                         help='Replay the stock handset handshake, then send or wait for video focus')
-    parser.add_argument('--gearhead-av', choices=('inactive', 'playback', 'microphone', 'both'), default='inactive',
+    parser.add_argument('--gearhead-av', choices=('inactive', 'playback', 'microphone', 'both', 'mic-pcm'), default='inactive',
                         help='Exercise WaveOut or WaveIn after the replayed startup')
     parser.add_argument('--capture-guest-pcm', choices=('wave', 'dma'),
                         help='Require nonzero virtual-phone PCM in a bounded host WAV and skip microphone exercise')
